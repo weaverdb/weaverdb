@@ -1,10 +1,12 @@
 package org.weaverdb;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -37,7 +39,7 @@ public final class NativeBuild {
      * the postgres child instead of being waited on forever.
      */
     public static void initdb(Path initdb, Path data, int timeoutSeconds) throws Exception {
-        ProcessBuilder init = new ProcessBuilder("setsid", initdb.toString(), "-D", data.toString());
+        ProcessBuilder init = new ProcessBuilder(sessionCommand(initdb, data));
         init.redirectErrorStream(true);
         Process proc = init.start();
         String output = read(proc, timeoutSeconds);
@@ -60,6 +62,38 @@ public final class NativeBuild {
             throw new IllegalStateException("git rev-parse HEAD failed in " + repo);
         }
         return head;
+    }
+
+    /**
+     * Linux has setsid(1). macOS does not; /usr/bin/perl is on the base
+     * system. setsid(2) runs only when this process is not already a group
+     * leader, then exec keeps that pid as the leader killGroup signals.
+     */
+    private static List<String> sessionCommand(Path initdb, Path data) {
+        String bin = initdb.toString();
+        String dir = data.toString();
+        if (onPath("setsid")) {
+            return List.of("setsid", bin, "-D", dir);
+        }
+        if (!Files.isExecutable(Path.of("/usr/bin/perl"))) {
+            throw new IllegalStateException("initdb needs setsid or /usr/bin/perl to start in its own process group");
+        }
+        return List.of("/usr/bin/perl", "-e",
+                "use POSIX qw(setsid); if (getpgrp() != $$) { setsid() or die \"setsid: $!\"; } exec @ARGV or die \"exec: $!\";",
+                bin, "-D", dir);
+    }
+
+    private static boolean onPath(String name) {
+        String path = System.getenv("PATH");
+        if (path == null) {
+            return false;
+        }
+        for (String dir : path.split(File.pathSeparator)) {
+            if (!dir.isEmpty() && Files.isExecutable(Path.of(dir, name))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void killGroup(long pid) throws Exception {
