@@ -464,7 +464,7 @@ void* SyncWriter(void *jones) {
         pthread_mutex_unlock(&sync_group->checkpoint);
         
         if ( !stopped ) {
-            SyncBuffers(sync_group,false);
+            SyncBuffers(sync_group,true);
         }
         
         pthread_mutex_lock(&sync_group->checkpoint);
@@ -521,7 +521,7 @@ int FlushWriteGroup(WriteGroup cart) {
     }
 
     sync_buffers += MergeWriteGroups(cart, sync);
-    release += SyncBuffers(cart, false);
+    release += SyncBuffers(cart, true);
 
     elog(DEBUG, "flushed out %d buffers", release);
      
@@ -583,7 +583,7 @@ void* DBWriter(void *jones) {
             fflush(stderr);
         }
         
-        while (CheckWriteGroupState(cart, (sync_buffers > 0) || cart->cioHolds > 0)) {
+        while (CheckWriteGroupState(cart, (sync_buffers > 0)) || cart->cioHolds > 0) {
             if ( cart->currstate == FLUSHING ) {
                 FlushWriteGroup(cart);
             }
