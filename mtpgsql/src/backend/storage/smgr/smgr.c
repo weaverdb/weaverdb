@@ -265,10 +265,8 @@ smgropen(int16 which, char *dbname, char *relname,Oid dbid, Oid relid)
  */
 int
 smgrclose(SmgrInfo info) {
-    IOStatus status = SM_SUCCESS;
     if ((*(smgrsw[info->which].smgr_close)) (info) != SM_SUCCESS) {
         elog(WARN, "cannot close %s-%s", NameStr(info->relname), NameStr(info->dbname));
-        status = SM_FAIL;
     }
 
     pfree(info);

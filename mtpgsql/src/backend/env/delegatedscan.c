@@ -62,7 +62,6 @@ typedef void* (*thread_func)(void*);
 
 static int TransferMax = (16 * 1024);
 
-static void CollectReadyForMore(Marker marker);
 static bool CollectPointers(Marker marker);
 static void CleanupDelegate(Delegate delegate);
 static int DelegateWait(Delegate delegate,CollectionState collection);
@@ -139,17 +138,6 @@ DelegatedScanNext(Marker marker, ItemPointer  ret_item) {
         marker->pointer += 1;
         
         return true;
-}
-
-static void CollectReadyForMore(Marker marker) {
-        Delegate delegate = &marker->delegate;
-	
-	DelegateLock(delegate);
-
-	delegate->collector_more = true;
-
-	DelegateUnlock(delegate);
-
 }
 
 void
@@ -400,9 +388,6 @@ DelegateWait(Delegate delegate, CollectionState state) {
 bool
 DelegatedGetTuple(Marker marker, Relation rel, Snapshot time, TupleTableSlot* slot, ItemPointer pointer, Buffer * buffer)
 {
-	int             result;
-	TransactionId   xid;
-	int             len = 0;
 	HeapTupleData   tp;
 
 	tp.t_self = *pointer;

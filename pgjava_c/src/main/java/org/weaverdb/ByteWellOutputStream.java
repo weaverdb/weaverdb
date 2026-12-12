@@ -10,12 +10,6 @@
  *-------------------------------------------------------------------------
  */
 
-/*
- * ByteWellOutputStream.java
- *
- * Created on September 14, 2004, 8:24 PM
- */
-
 package org.weaverdb;
 
 import java.io.ByteArrayOutputStream;

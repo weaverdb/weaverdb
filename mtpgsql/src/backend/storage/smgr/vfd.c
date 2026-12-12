@@ -62,7 +62,6 @@ typedef struct shadowlogfile {
 
 static char     log_directory[MAXPGPATH];
 static long     log_file_seq = 0;
-static long     pid;
 
 #ifdef MACOSX
 #define O_LARGEFILE 0x0
@@ -1024,15 +1023,13 @@ vfdlog(SmgrInfo info,BlockNumber block, char* buffer) {
     
 int
 _vfddumplogtodisk() {
-    int ret = 0;
-    
     if ( SegmentStore.header.count == 0 ) return 0;
     
     SegmentStore.header.segment_magic = SEGMENT_MAGIC;
     SegmentStore.header.seg_id = LogBuffer.LogHeader.segments++;
     FilePin(log_file,0);
-    ret += FileWrite(log_file,SegmentStore.data,BLCKSZ);
-    ret += FileWrite(log_file,scratch_space,scratch_loc);
+    FileWrite(log_file,SegmentStore.data,BLCKSZ);
+    FileWrite(log_file,scratch_space,scratch_loc);
     scratch_loc = 0;
     SegmentStore.header.count = 0;
     FileUnpin(log_file,0); 

@@ -855,8 +855,6 @@ WFetch(OpaquePreparedStatement plan) {
     }
     READY(connection, err, false);
 
-    int pos = 0;
-
     if (plan->stage != STMT_FETCH) {
         elog(ERROR, "statement must be executed first executed");
     }

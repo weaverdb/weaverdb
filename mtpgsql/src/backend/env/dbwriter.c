@@ -188,7 +188,6 @@ static int ClearLogs(WriteGroup list);
 static int LogBuffers(WriteGroup list);
 static int SyncBuffers(WriteGroup list, bool forcommit);
 static void ResetWriteGroup(WriteGroup cart);
-static void TransferDeferredWriteMarks(WriteGroup src);
 static int ForgetPathCache(Oid relid, Oid dbid);
 
 static int MergeWriteGroups(WriteGroup target, WriteGroup src);
@@ -567,7 +566,6 @@ void* DBWriter(void *jones) {
     cart = GetNextTarget(NULL);
     
     while (!stopped) {
-        int     releasecount = 0;
         bool    primed = false;
                 
         if (setjmp(env->errorContext) != 0) {
@@ -598,7 +596,7 @@ void* DBWriter(void *jones) {
         
         UnlockWriteGroup(cart);
 
-        releasecount = LogWriteGroup(cart);
+        LogWriteGroup(cart);
 
         if ( GetProcessingMode() == NormalProcessing && cart->loggable && (sync_buffers < max_logcount) && !primed ) {
             /*  move buffer syncs to the sync cart */
@@ -611,7 +609,7 @@ void* DBWriter(void *jones) {
             MergeWriteGroups(cart, sync);
             ResetWriteGroup(sync);
             sync_buffers = 0;
-            releasecount += SyncWriteGroup(cart);
+            SyncWriteGroup(cart);
         }
 
         FinishWriteGroup(cart);
@@ -762,7 +760,6 @@ void AdvanceWriteGroupQueue(WriteGroup cart) {
 
 int LogWriteGroup(WriteGroup cart) {
     int releasecount = 0;
-    int x=0;
     
     if ( cart->loggable ) {
         releasecount = LogBuffers(cart);
@@ -793,8 +790,6 @@ int WakeWaitingThreads(WriteGroup cart, bool sync) {
 int SyncWriteGroup(WriteGroup cart) {
     /*  syncing the buffers */
     int releases = 0;
-    int trans_logged = 0;
-    int x=0;
 
     releases = SyncBuffers(cart,true);
 
@@ -1318,7 +1313,6 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
         fflush(stderr);
     }
     for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
-        bool written = false;
       /* Ignore buffers that were not dirtied by me */
         if (!list->buffers[i] || list->defers[i] > 0)
             continue;
@@ -1356,7 +1350,6 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     Relation target = RelationIdGetRelation(bufHdr->tag.relId.relId,DEFAULTDBOID);
                     Block blk = AdvanceBufferIO(list->generation, bufHdr, true);
                     status = smgrflush(target->rd_smgr, bufHdr->tag.blockNum, blk);
-                    written = true;
                     
                     if (status == SM_FAIL) {
                         ErrorBufferIO(iostatus, bufHdr);
@@ -1418,7 +1411,6 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     }
                     status = smgrwrite(cache->smgrinfo, bufHdr->tag.blockNum,
                             blk);
-                    written = true;
                     
                     if ( status == SM_FAIL ) {
                         ErrorBufferIO(iostatus, bufHdr);

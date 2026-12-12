@@ -21,10 +21,7 @@ extern "C" {
 typedef struct javacache {
     jclass                          exception;
     jclass                          truncation;
-    jclass                          talker;
-    jclass                          boundin;
     jclass                          boundinchannel;
-    jclass                          boundout;
     jclass                          boundoutchannel;
     jclass                          boundoutreceiver;
 

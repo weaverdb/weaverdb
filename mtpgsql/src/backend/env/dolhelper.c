@@ -97,7 +97,6 @@ static void CancelJump(void* arg);
 */
 PG_EXTERN void InitializeDol(void) {
 	struct sched_param sched;
-	int             sched_policy;
 	
         memset(&dolprops, 0, sizeof(pthread_attr_t));
 	memset(&sched, 0, sizeof(struct sched_param));
@@ -134,10 +133,6 @@ PG_EXTERN DolConnection GetDolConnection(void) {
 static DolConnection 
 CreateDolConnection(Env* parent)
 {
-	int             sqlError = 0;
-	long            opCode;
-	char            dbpath[512];
-	Oid             dbid = InvalidOid;
         DolHelperInfo*  info = GetDolHelperInfo();
         int             spin = 0;
         
@@ -156,7 +151,6 @@ CreateDolConnection(Env* parent)
         connection->env = CreateEnv(parent);
 
 	if (connection->env == NULL) {
-		sqlError = 99;
 		strncpy(connection->env->errortext, "unsuccessful connection -- too many connections", 255);
 		strncpy(connection->env->state, "DISCONNECTED", 39);
 		return connection;
@@ -205,7 +199,6 @@ InitDolConnection(void* connection) {
 
         pthread_mutex_lock(&conn->guard);
         while ( conn->state != DOL_SHUTDOWN ) {
-            bool switched = false;
             MemoryContext  dol_cxt;
             long sqlerr = 0;
             Assert(GetEnv() == conn->env);
@@ -254,12 +247,10 @@ InitDolConnection(void* connection) {
                     clearerror(conn->env);
 
                     MemoryContextSwitchTo(dol_cxt);
-                    switched = true;
 
                     conn->result = conn->start(conn->args);
 
                     MemoryContextSwitchTo(MemoryContextGetTopContext());
-                    switched = false;
                     MemoryContextDelete(dol_cxt);
 
                     conn->start = NULL;
@@ -379,8 +370,6 @@ CloseDolConnection(DolConnection conn) {
 static void
 DolCreateThread(DolConnection connect)
 {
-	int             prio;
-
         memset(&connect->thread,0x00,sizeof(pthread_t));
         connect->start = NULL;
         connect->args = NULL;

@@ -460,7 +460,7 @@ WriteBuffer(Relation rel, Buffer buffer) {
      */
     DirtyBufferIO(bufHdr);
     bool defer = bufenv->pinned_generation > 0; /*  anything over zero has a live writegroup */
-    long generation = RegisterBufferWrite(bufHdr, defer, bufenv->PrivateRefCount[bufHdr->buf_id] == 1);
+    RegisterBufferWrite(bufHdr, defer, bufenv->PrivateRefCount[bufHdr->buf_id] == 1);
     if (defer) {
         bufenv->CriticalMark[bufHdr->buf_id] += 1;
     }

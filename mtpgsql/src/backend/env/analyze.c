@@ -130,8 +130,6 @@ typedef struct {
 /* Default statistics target (GUC parameter) */
 int             default_statistics_target = 10;
 
-static SectionId analyze_section_id = SECTIONID("ANLZ");
-
 /* context information for compare_scalars() */
 typedef struct {
 	FmgrInfo       *datumCmpFn;
@@ -147,7 +145,6 @@ TLS AnalyzeGlobals* analyze_globals = NULL;
 #endif
 
 static AnalyzeGlobals *AnalyzeInitEnv(void);
-static void     AnalyzeDestroyEnv(void);
 static AnalyzeGlobals *AnalyzeGetEnv(void);
 static void  analyze_log(Relation rel,const char* pattern, ...);
 
@@ -170,7 +167,6 @@ compute_scalar_stats(AnalyzeAttrStats * stats,
 		     Relation onerel, double totalrows,
 		  HeapTuple * rows, int numrows, MemoryContext anl_context);
 static void     update_attstats(Oid relid, int natts, AnalyzeAttrStats ** vacattrstats);
-static int     reasonable_read_check(void *args);
 static HeapTuple find_tuple_on_page(Relation onerel, Buffer targbuf, Offset targoffset);
 
 /*
@@ -346,10 +342,7 @@ examine_attribute(Relation onerel, int attnum)
 {
 	Form_pg_attribute attr = onerel->rd_att->attrs[attnum - 1];
 	Operator        func_operator;
-	Oid             oprrest;
 	HeapTuple       typtuple;
-	Oid             eqopr = InvalidOid;
-	Oid             eqfunc = InvalidOid;
 	/* Oid			ltopr = InvalidOid; */
 	AnalyzeAttrStats *stats;
 	Form_pg_operator pgopform;
@@ -1144,7 +1137,6 @@ compute_scalar_stats(AnalyzeAttrStats * stats,
 		HeapTuple       tuple = rows[i];
 		Datum           value;
 		bool            isnull;
-		bool            free_value = false;
 
 		value = heap_getattr(tuple, stats->attnum, tupDesc, &isnull);
 
@@ -1161,7 +1153,6 @@ compute_scalar_stats(AnalyzeAttrStats * stats,
                     !isnull &&
 		    ISINDIRECT(value)) {
 			value = PointerGetDatum(rebuild_indirect_blob(value));
-			free_value = true;
 		}
 		/*
 		 * If it's a variable-width field, add up widths for average
@@ -1666,7 +1657,6 @@ update_attstats(Oid relid, int natts, AnalyzeAttrStats ** vacattrstats)
 
 		for (k = 0; k < STATISTIC_NUM_SLOTS; k++) {
 			float4          cv = 0.0;
-			FmgrValues      args;
 
 			if (stats->stakind[k] == 0) {
 
@@ -1757,13 +1747,6 @@ AnalyzeInitEnv(void)
 {
         analyze_globals = (AnalyzeGlobals *) palloc(sizeof(AnalyzeGlobals));
         return analyze_globals;
-}
-
-void
-AnalyzeDestroyEnv(void)
-{
-	pfree(analyze_globals);
-        analyze_globals = NULL;
 }
 
 AnalyzeGlobals *

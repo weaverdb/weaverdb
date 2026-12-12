@@ -42,28 +42,31 @@ javacache*  CreateCache(JNIEnv* env) {
         CachedClasses.suppressed = (*env)->GetMethodID(env,CachedClasses.exception,"addSuppressed","(Ljava/lang/Throwable;)V");
         CachedClasses.truncation = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BinaryTruncation"));
         /*  boundary objects */
-        CachedClasses.talker = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BaseWeaverConnection"));
-        CachedClasses.boundin = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BoundInput"));
+        jclass talker = (*env)->FindClass(env,"org/weaverdb/base/BaseWeaverConnection");
+        jclass boundin = (*env)->FindClass(env,"org/weaverdb/base/BoundInput");
         CachedClasses.boundinchannel = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BoundInputChannel"));
-        CachedClasses.boundout = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BoundOutput"));
+        jclass boundout = (*env)->FindClass(env,"org/weaverdb/base/BoundOutput");
         CachedClasses.boundoutchannel = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BoundOutputChannel"));
         CachedClasses.boundoutreceiver = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"org/weaverdb/base/BoundOutputReceiver"));
         /*  field ids  */
-        CachedClasses.nativePointer = (*env)->GetFieldID(env,CachedClasses.talker,"nativePointer","J");
+        CachedClasses.nativePointer = (*env)->GetFieldID(env,talker,"nativePointer","J");
 
-	CachedClasses.oindex = (*env)->GetFieldID(env,CachedClasses.boundout, "index","I");
-	CachedClasses.oname = (*env)->GetFieldID(env,CachedClasses.boundout, "columnName","Ljava/lang/String;");
-	CachedClasses.ovalue = (*env)->GetFieldID(env,CachedClasses.boundout, "value","Ljava/lang/Object;");
+	CachedClasses.oindex = (*env)->GetFieldID(env,boundout, "index","I");
+	CachedClasses.oname = (*env)->GetFieldID(env,boundout, "columnName","Ljava/lang/String;");
+	CachedClasses.ovalue = (*env)->GetFieldID(env,boundout, "value","Ljava/lang/Object;");
 
-	CachedClasses.iname = (*env)->GetFieldID(env,CachedClasses.boundin, "name","Ljava/lang/String;");
-	CachedClasses.ivalue = (*env)->GetFieldID(env,CachedClasses.boundin,"value","Ljava/lang/Object;");
+	CachedClasses.iname = (*env)->GetFieldID(env,boundin, "name","Ljava/lang/String;");
+	CachedClasses.ivalue = (*env)->GetFieldID(env,boundin,"value","Ljava/lang/Object;");
         
-        CachedClasses.pipein = (*env)->GetMethodID(env,CachedClasses.boundin,"pipeIn","(Ljava/nio/ByteBuffer;)I");
-        CachedClasses.pipeout = (*env)->GetMethodID(env,CachedClasses.boundout,"pipeOut","(Ljava/nio/ByteBuffer;)I");
-        CachedClasses.infoin = (*env)->GetMethodID(env,CachedClasses.talker,"pipeIn","([B)I");
-        CachedClasses.infoout = (*env)->GetMethodID(env,CachedClasses.talker,"pipeOut","([B)I");
-        CachedClasses.itypeid = (*env)->GetMethodID(env,CachedClasses.boundin,"getTypeId","()I");
-        CachedClasses.otypeid = (*env)->GetMethodID(env,CachedClasses.boundout,"getTypeId","()I");
+        CachedClasses.pipein = (*env)->GetMethodID(env,boundin,"pipeIn","(Ljava/nio/ByteBuffer;)I");
+        CachedClasses.pipeout = (*env)->GetMethodID(env,boundout,"pipeOut","(Ljava/nio/ByteBuffer;)I");
+        CachedClasses.infoin = (*env)->GetMethodID(env,talker,"pipeIn","([B)I");
+        CachedClasses.infoout = (*env)->GetMethodID(env,talker,"pipeOut","([B)I");
+        CachedClasses.itypeid = (*env)->GetMethodID(env,boundin,"getTypeId","()I");
+        CachedClasses.otypeid = (*env)->GetMethodID(env,boundout,"getTypeId","()I");
+        (*env)->DeleteLocalRef(env, talker);
+        (*env)->DeleteLocalRef(env, boundin);
+        (*env)->DeleteLocalRef(env, boundout);
         /*  output types */
         CachedClasses.floattype = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"java/lang/Float"));
         CachedClasses.floatvalue = (*env)->GetMethodID(env,CachedClasses.floattype,"floatValue","()F");
@@ -106,10 +109,6 @@ javacache*  DropCache(JNIEnv* env) {
 	/* exceptions  */
         (*env)->DeleteGlobalRef(env,CachedClasses.exception);
         (*env)->DeleteGlobalRef(env,CachedClasses.truncation);
-        /*  boundary objects */
-        (*env)->DeleteGlobalRef(env,CachedClasses.talker);
-        (*env)->DeleteGlobalRef(env,CachedClasses.boundin);
-        (*env)->DeleteGlobalRef(env,CachedClasses.boundout);
         /*  output types */
         (*env)->DeleteGlobalRef(env,CachedClasses.floattype);       
         (*env)->DeleteGlobalRef(env,CachedClasses.doubletype);       
