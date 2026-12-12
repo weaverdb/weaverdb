@@ -11,7 +11,6 @@
  */
 
 
-#include <stdint.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <signal.h>
@@ -27,14 +26,8 @@
 #include "env/env.h"
 #include "env/properties.h"
 #include "miscadmin.h"
-#include "utils/catcache.h"
-#include "access/xact.h"
-#include "optimizer/cost.h"
-#include "utils/relcache.h"   /* defines DEFAULTDBOID */
-#include "catalog/catname.h"	/* defines LogRelationName */
 #include "utils/memutils.h"
 #include "utils/inval.h"
-#include "storage/multithread.h"
 
 
 
@@ -82,7 +75,6 @@ int            UnBlockSig,
 
 
 typedef struct global_env_entry {
-    SectionId	env_id;
     void*	global_pointer;
     int		global_size;
 } EnvEntry;
@@ -510,9 +502,6 @@ int MasterReadLock()
 		masterlock->readcount--;
 		env->masterlock &= ~READLOCK_MASK;
 	}
-	if ( env->masterlock & TRANSACTIONLOCK_MASK ) {
-
-	}
 	while ( masterlock->writelock || masterlock->blocked ) {
 		masterlock->waitcount++;
 		pthread_cond_wait(&masterlock->gate,&masterlock->guard);
@@ -545,9 +534,6 @@ int MasterUnLock()
 			pthread_cond_broadcast(&masterlock->gate);
 		}
 		env->masterlock &= ~READLOCK_MASK;
-	}
-	if ( env->masterlock & TRANSACTIONLOCK_MASK ) {
-
 	}
 	pthread_mutex_unlock(&masterlock->guard);
 
@@ -783,8 +769,6 @@ bool IsTransactionCareful() {
                 default:
                     return false;
         }
-        return false;
-	
 }
 
 bool IsLoggable(void) {
@@ -832,8 +816,6 @@ bool IsTransactionFriendly() {
             default:
                 return true;
         }
-        return true;
-	
 }
 
 CommitType GetTransactionCommitType() {
@@ -991,7 +973,7 @@ PrintEnvMemory( void ) {
                 size_t amt = MemoryContextStats(envmap[counter]->global_context);
                 env_log(envmap[counter],"Total env memory: %ld",amt);     
                 pthread_setspecific(envkey,NULL);
-           } else {}
+           }
                 pthread_mutex_unlock(envmap[counter]->env_guard);
            }
     }
@@ -999,11 +981,6 @@ PrintEnvMemory( void ) {
     SetEnv(home);
 }
 
-void 
-PrintUserMemory( void ) {
-        size_t amt = MemoryContextStats(GetEnv()->global_context);
-        env_log(GetEnv(),"Total env memory: %ld",amt);     
-}
 #ifdef _GNU_SOURCE
 void 
 glibc_memory_fail(enum mcheck_status err) {

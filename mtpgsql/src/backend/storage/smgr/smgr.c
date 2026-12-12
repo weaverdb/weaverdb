@@ -22,7 +22,6 @@
 #include "storage/smgr.h"
 #include "storage/smgr_spi.h"
 #include "utils/builtins.h"
-#include "miscadmin.h"
 
 /*  made callable from elsewhere
 static void smgrshutdown(int dummy);

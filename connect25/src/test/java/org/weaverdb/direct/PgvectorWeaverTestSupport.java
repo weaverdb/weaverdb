@@ -10,7 +10,6 @@ package org.weaverdb.direct;
 import java.nio.file.Path;
 import java.util.Properties;
 import org.weaverdb.DBReference;
-import org.weaverdb.ExecutionException;
 import org.weaverdb.NativeBuild;
 import org.weaverdb.Statement;
 

@@ -236,7 +236,6 @@ dropschema(const char *schemaname)
         List*		tables = NULL;
         List*		indexes = NULL;
         List*		seq = NULL;
-        List*		rels = NULL;        
         List*		arg = NULL;
         char		schname[NAMEDATALEN];
         NameData	schema_name;        

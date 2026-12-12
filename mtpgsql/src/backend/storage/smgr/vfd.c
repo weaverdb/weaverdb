@@ -39,8 +39,6 @@
 #include "env/properties.h"
 #include "utils/lzf.h"
 
-#undef DIAGNOSTIC
-
 static File     log_file = -1;
 
 static long     log_count;

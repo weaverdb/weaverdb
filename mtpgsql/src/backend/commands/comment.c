@@ -404,15 +404,16 @@ CommentDatabase(char *database, char *comment)
 {
 
 	Relation	pg_database;
-	HeapTuple	dbtuple,
-				usertuple;
+	HeapTuple	dbtuple;
 	ScanKeyData entry;
 	HeapScanDesc scan;
 	Oid			oid;
+#ifdef USEACL
+	HeapTuple	usertuple;
 	bool		superuser;
-//	int4		dba,
 	int4			userid;
 	char	   *username;
+#endif
 
 	/*** First find the tuple in pg_database for the database ***/
 
@@ -476,9 +477,9 @@ CommentRewrite(char *rule, char *comment)
 
 	HeapTuple	rewritetuple;
 	Oid			oid;
+#ifdef USEACL
 	char	   *user,
 			   *relation;
-#ifdef USEACL
         int			aclcheck;
 
 
@@ -525,7 +526,9 @@ CommentType(char *type, char *comment)
 
 	HeapTuple	typetuple;
 	Oid			oid;
+#ifdef USEACL
 	char	   *user;
+#endif
 
 	/*** First, validate user ***/
 
@@ -571,7 +574,9 @@ CommentAggregate(char *aggregate, char *argument, char *comment)
 	Oid			baseoid,
 				oid;
 	bool		defined;
+#ifdef USEACL
 	char	   *user;
+#endif
 
 	/*** First, attempt to determine the base aggregate oid ***/
 
@@ -644,8 +649,10 @@ CommentProc(char *function, List *arguments, char *comment)
 				functuple;
 	Oid			oid,
 				argoids[FUNC_MAX_ARGS];
-	char	   *user,
-			   *argument;
+	char	   *argument;
+#ifdef USEACL
+	char	   *user;
+#endif
 	int			i,
 				argcount;
 
@@ -723,9 +730,11 @@ CommentOperator(char *opername, List *arguments, char *comment)
 				rightoid = InvalidOid;
 	bool		defined;
 	char		oprtype = 0,
-			   *user,
 			   *lefttype = NULL,
 			   *righttype = NULL;
+#ifdef USEACL
+	char	   *user;
+#endif
 
 	/*** Initialize our left and right argument types ***/
 
@@ -820,7 +829,9 @@ CommentTrigger(char *trigger, char *relname, char *comment)
 	HeapScanDesc scan;
 	ScanKeyData entry;
 	Oid			oid = InvalidOid;
+#ifdef USEACL
 	char	   *user;
+#endif
 
 	/*** First, validate the user's action ***/
 

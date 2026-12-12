@@ -72,7 +72,6 @@
 #endif
 
 static Env* 				env;
-static int 				PostPortName  = 5432;
 static IpcMemoryKey                     ipc_key;
 static 	bool				master;
 static  bool				isPrivate = true;
@@ -108,7 +107,6 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
         char*       dbname = NULL;
 	char	   *reason;
 	char	   datpath[MAXPGPATH],control[MAXPGPATH],xlogdir[MAXPGPATH];
-        char*       lasts;
         char       *tofree, *token, *cursor;
 #ifdef USEGC
         GC_INIT();

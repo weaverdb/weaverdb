@@ -37,7 +37,7 @@
 #include "env/freespace.h"
 #include "utils/syscache.h"
 
-/* Working state for btbuild and its callback */
+/* Working state for btbuild */
 typedef struct {
     bool usefast;
     bool isUnique;
@@ -51,18 +51,9 @@ typedef struct {
 
 #define BuildingBtree 	GetIndexGlobals()->BuildingBtree
 
-static BlockNumber
-_bt_check_pagelinks(Relation rel, BlockNumber target);
-
 static int
 cmp_itemptr(const void *left, const void *right);
 static void _bt_restscan(IndexScanDesc scan);
-static void btbuildCallback(Relation index,
-        HeapTuple htup,
-        Datum *attdata,
-        char *nulls,
-        bool tupleIsAlive,
-        void *state);
 
 /*
  * AtEOXact_nbtree() --- clean up nbtree subsystem at xact abort or commit.
@@ -381,47 +372,6 @@ btbuild(Relation heap, Relation index, int natts,
 }
 
 /*
- * Per-tuple callback from IndexBuildHeapScan
- */
-static void
-btbuildCallback(Relation index,
-        HeapTuple htup,
-        Datum *attdata,
-        char *nulls,
-        bool tupleIsAlive,
-        void *state) {
-    BTBuildState *buildstate = (BTBuildState *) state;
-    IndexTuple itup;
-    BTItem btitem;
-    InsertIndexResult res;
-
-    /* form an index tuple and point it at the heap tuple */
-    itup = index_formtuple(RelationGetDescr(index), attdata, nulls);
-    itup->t_tid = htup->t_self;
-
-    btitem = _bt_formitem(itup);
-
-    /*
-     * if we are doing bottom-up btree build, we insert the index into a
-     * spool file for subsequent processing.  otherwise, we insert into
-     * the btree.
-     */
-    if (buildstate->usefast) {
-        _bt_spool(btitem, buildstate->spool);
-    } else {
-        res = _bt_doinsert(index, btitem,
-                buildstate->isUnique, buildstate->heapRel);
-        if (res)
-            pfree(res);
-    }
-
-    buildstate->indtuples += 1;
-
-    pfree(btitem);
-    pfree(itup);
-}
-
-/*
  *	btinsert() -- insert an index tuple into a btree.
  *
  *		Descend the tree recursively, find the appropriate location for our
@@ -457,9 +407,6 @@ btinsert(Relation rel, Datum *datum, char *nulls, ItemPointer ht_ctid, Relation 
  */
 bool
 btgettuple(IndexScanDesc scan, ScanDirection dir) {
-    BTScanOpaque so = (BTScanOpaque) scan->opaque;
-    Page page;
-    OffsetNumber offnum;
     bool res;
     Relation rel = scan->relation;
 
@@ -713,14 +660,10 @@ btrecoverpage(Relation rel, BlockNumber block) {
     Buffer buffer;
     Page page;
     BTPageOpaque opaque;
-    bool changed = false;
     bool empty = false;
-    OffsetNumber offset;
     BlockNumber next = P_NONE;
     BlockNumber prev = P_NONE;
 
-
-    bool dryrun = IsReadOnlyProcessingMode();
     /*  notthing to check on meta */
     if (block == BTREE_METAPAGE) {
 	return LongGetDatum(InvalidBlockNumber);

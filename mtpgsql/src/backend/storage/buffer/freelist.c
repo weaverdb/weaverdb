@@ -25,19 +25,12 @@
  * Sync: all routines in this file assume that the buffer
  *		semaphore has been acquired by the caller.
  */
-#include <signal.h>
 #include <errno.h>
-#include <sys/time.h>
 
 #include "postgres.h"
 #include "env/env.h"
 
 #include "env/dbwriter.h"
-#ifdef SPIN_IS_MUTEX
-#include "storage/m_lock.h"
-#else
-#include "storage/s_lock.h"
-#endif
 #include "env/properties.h"
 #include "storage/bufmgr.h"
 
@@ -56,7 +49,6 @@ typedef struct flush_manager {
     pthread_cond_t      flush_wait;
     pthread_mutex_t     flush_gate;
     int                 flush_count;
-    long                flush_time;
 } FlushManager;
 
 
@@ -89,9 +81,6 @@ static BufferDesc* GetHead(Relation rel) {
     struct timespec t1,t2;
    
     clock_gettime(WHICH_CLOCK,&t1);
- /*   
-    FreeList* which = ( rel->rd_rel->relkind == RELKIND_INDEX && IndexList != NULL ) ? IndexList : MasterList;
-*/
     FreeList* which = MasterList;
     
     pthread_mutex_lock(&which->guard);

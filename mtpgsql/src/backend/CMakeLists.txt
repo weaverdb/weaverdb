@@ -120,7 +120,7 @@ add_custom_command(
 )
 
 set_target_properties(mtpg PROPERTIES 
-    PUBLIC_HEADER ../include/env/WeaverInterface.h ../include/env/connectionutil.h
+    PUBLIC_HEADER ../include/interface/WeaverInterface.h ../include/interface/connectionutil.h
     VERSION ${PROJECT_VERSION}
     SOVERSION 1
     OUTPUT_NAME "mtpg"

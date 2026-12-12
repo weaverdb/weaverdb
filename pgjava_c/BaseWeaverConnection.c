@@ -35,7 +35,6 @@
 #define BINDDATE  org_weaverdb_base_BaseWeaverConnection_bindDate
 #define BINDLONG  org_weaverdb_base_BaseWeaverConnection_bindLong
 #define BINDFUNCTION  org_weaverdb_base_BaseWeaverConnection_bindFunction
-#define BINDSLOT org_weaverdb_base_BaseWeaverConnection_bindSlot
 #define BINDJAVA  org_weaverdb_base_BaseWeaverConnection_bindJava
 #define BINDTEXT  org_weaverdb_base_BaseWeaverConnection_bindText
 #define BINDSTREAM  org_weaverdb_base_BaseWeaverConnection_bindStream

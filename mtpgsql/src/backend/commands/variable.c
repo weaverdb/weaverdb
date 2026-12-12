@@ -1989,7 +1989,6 @@ parse_prune(char *value)
             heap_rescan(scan,NULL);
             dbtuple = heap_getnext(scan);
             while ( HeapTupleIsValid(dbtuple) ) {
-                    Form_pg_database info = (Form_pg_database)GETSTRUCT(dbtuple);
                     AddWaitRequest(GetDatabaseName(),dbtuple->t_data->t_oid);                    
                     dbtuple = heap_getnext(scan);
             }

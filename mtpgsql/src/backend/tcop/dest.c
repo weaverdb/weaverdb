@@ -89,9 +89,6 @@ static DestReceiver donothingDR = {
 static DestReceiver printtup_internalDR = {
 	printtup_internal, donothingSetup, donothingCleanup
 };
-static DestReceiver be_printtupDR = {
-	be_printtup, donothingSetup, donothingCleanup
-};
 static DestReceiver debugtupDR = {
 	debugtup, donothingSetup, donothingCleanup
 };
@@ -112,11 +109,9 @@ BeginCommand(char *pname,
 			 char *tag,
 			 CommandDest dest)
 {
-	PortalEntry *entry;
 	Form_pg_attribute *attrs = tupdesc->attrs;
 	int			natts = tupdesc->natts;
 	int			i;
-	char	   *p;
         DestGlobals*   global = GetDestGlobals();
 
 	switch (dest)

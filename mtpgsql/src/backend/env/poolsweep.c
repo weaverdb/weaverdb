@@ -12,11 +12,8 @@
 
 
 #include <pthread.h>
-#include <signal.h>
 #include <time.h>
 #include <errno.h>
-
-
 
 #include "postgres.h"
 #include "env/env.h"

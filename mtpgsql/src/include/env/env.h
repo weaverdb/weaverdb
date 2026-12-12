@@ -268,7 +268,6 @@ void ResetTransactionCommitType(void);
 
 MemoryContext GetEnvMemoryContext(void);
 void PrintEnvMemory(void);
-void PrintUserMemory(void);
 
 ProcessingMode GetProcessingMode(void);
 void SetProcessingMode(ProcessingMode mode);

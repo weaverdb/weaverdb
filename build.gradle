@@ -1,8 +1,4 @@
 
-plugins {
-
-}
-
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 

@@ -11,34 +11,24 @@
  */
 
 #include <pthread.h>
-#include <signal.h>
-#include <time.h>
-#include <errno.h>
 
-
-
-#include "c.h"
 #include "postgres.h"
 
 #include "env/env.h"
 #include "env/freespace.h"
 #include "access/blobstorage.h"
 #include "env/poolsweep.h"
-#include "env/dbwriter.h"
 #include "access/genam.h"
 #include "access/heapam.h"
 #include "catalog/pg_extent.h"
 #include "catalog/indexing.h"
 #include "catalog/catalog.h"
 
-#include "config.h"
 #include "miscadmin.h"
 #include "utils/rel.h"
-#include "utils/relcache.h"
 #include "utils/memutils.h"
 #include "storage/bufmgr.h"
 #include "storage/smgr.h"
-#include "storage/buffile.h"
 
 
 static HTAB*  			freetable;
@@ -73,7 +63,6 @@ typedef struct freespace {
     BlockNumber                         index[INDEX_SIZE];
     Size                                index_size[INDEX_SIZE];
     
-    int                                 skip;
     int                                 min_request;
     int                                 max_request;
     int                                 extent;
