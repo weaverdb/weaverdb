@@ -19,12 +19,12 @@ public final class JavaCallProtocol {
 
     // ====================== Type Tags (match Weaver type Oids where sensible) ======================
 
-    public static final int TAG_INT4       = 23;     // int
-    public static final int TAG_INT8       = 20;     // long
-    public static final int TAG_FLOAT8     = 701;    // double
-    public static final int TAG_BOOL       = 16;
-    public static final int TAG_VARCHAR    = 1043;
-    public static final int TAG_JAVA_OBJECT= 1830;   // complex Java object (serialized via WeaverObjectLoader style)
+    public static final int TAG_INT4       = DirectWeaverConnection.INT;
+    public static final int TAG_INT8       = DirectWeaverConnection.LONG;
+    public static final int TAG_FLOAT8     = DirectWeaverConnection.DOUBLE;
+    public static final int TAG_BOOL       = DirectWeaverConnection.BOOLEAN;
+    public static final int TAG_VARCHAR    = DirectWeaverConnection.STRING;
+    public static final int TAG_JAVA_OBJECT= DirectWeaverConnection.JAVA;
 
     // Special internal tags
     public static final int TAG_NULL       = -1;

@@ -29,7 +29,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Date;
-import java.util.Properties;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,7 +38,6 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Assertions;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 @ExtendWith({InstallNative.class})
@@ -48,62 +46,6 @@ public class JNITest {
     public JNITest() {
     }
 
-    @Disabled
-    @org.junit.jupiter.api.BeforeAll
-    public static void setUpClass() throws Exception {
-//                ProcessBuilder b = new ProcessBuilder("pwd");
-//                b.inheritIO();
-//                Process p = b.start();
-//                p.waitFor();
-//                b = new ProcessBuilder("tar", "xvf", "../mtpgsql/src/mtpg.tar.bz2", "-C", "build");
-//                b.inheritIO();
-//                p = b.start();
-//                p.waitFor();
-//                b = new ProcessBuilder("rm", "-rf", System.getProperty("user.dir") + "/build/testdb");
-//                b.inheritIO();
-//                p = b.start();
-//                p.waitFor();
-//                b = new ProcessBuilder("build/mtpg/bin/initdb", "-D", System.getProperty("user.dir") + "/build/testdb");
-//                b.inheritIO();
-//                p = b.start();
-//                p.waitFor();
-//                b = new ProcessBuilder("build/mtpg/bin/postgres", "-D", System.getProperty("user.dir") + "/build/testdb", "template1");
-//                p = b.start();
-//                try (Writer w = p.outputWriter()) {
-//                    w.append("create database test;\n").flush();
-//                }
-//                p.waitFor();
-//        b = new ProcessBuilder("cp","libweaver.dylib", System.getProperty("user.dir") + "/build/libs/");
-//        b.inheritIO();
-//        p = b.start();
-//        p.waitFor();
-                Properties prop = new Properties();
-                prop.setProperty("datadir", System.getProperty("user.dir") + "/build/testdb");
-                prop.setProperty("allow_anonymous", "true");
-                prop.setProperty("start_delay", "10");
-                prop.setProperty("debuglevel", "DEBUG");
-                prop.setProperty("stdlog", "TRUE");
-//        prop.setProperty("index_corruption", "IGNORE");
-//        prop.setProperty("heap_corruption", "IGNORE");
-                prop.setProperty("disable_crc", "TRUE");
-//        prop.setProperty("usegc", "FALSE");
-                WeaverInitializer.initialize(prop);
-    }
-
-    /*
-     * Do not shut down here. InstallNative starts one shared engine for the
-     * whole Gradle JVM; @Disabled does not skip @AfterAll, and closing the
-     * backend leaves later classes with a null DBReference.
-     */
-
-    @org.junit.jupiter.api.BeforeEach
-    public void setUp() throws Exception {
-    }
-
-    @org.junit.jupiter.api.AfterEach
-    public void tearDown() throws Exception {
-    }
-    
         @org.junit.jupiter.api.Test
     public void testBasicFunction() throws Exception {
         try (DBReference conn = DBReferenceManager.connect("template1")) {

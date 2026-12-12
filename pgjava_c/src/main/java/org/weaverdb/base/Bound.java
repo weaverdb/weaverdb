@@ -99,10 +99,7 @@ class Bound<T> {
         Boolean(BaseWeaverConnection.bindBoolean),
         Date(BaseWeaverConnection.bindDate),
         Long(BaseWeaverConnection.bindLong),
-        Function(BaseWeaverConnection.bindFunction),
-        Slot(BaseWeaverConnection.bindSlot),
         Java(BaseWeaverConnection.bindJava),
-        Text(BaseWeaverConnection.bindText),
         Stream(BaseWeaverConnection.bindStream),
         Direct(BaseWeaverConnection.bindDirect),
         Null(BaseWeaverConnection.bindNull);
