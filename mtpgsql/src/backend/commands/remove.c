@@ -50,7 +50,9 @@ RemoveOperator(char *operatorName,		/* operator name */
 	Oid			typeId1 = InvalidOid;
 	Oid			typeId2 = InvalidOid;
 	bool		defined;
+#ifdef USEACL
 	char	   *userName;
+#endif
 	char		oprtype;
 
 	if (typeName1)
@@ -260,7 +262,9 @@ RemoveType(char *typeName)		/* type name to be removed */
 	HeapTuple	tup;
 	Oid			typeOid;
 	char	   *shadow_type;
+#ifdef USEACL
 	char	   *userName;
+#endif
 
 #ifdef USEACL
 	userName = GetPgUserName();
@@ -321,10 +325,11 @@ RemoveFunction(char *functionName,		/* function name to be removed */
 	Relation	relation;
 	HeapTuple	tup;
 	Oid			argList[FUNC_MAX_ARGS];
+#ifdef USEACL
 	char	   *userName;
+#endif
 	char	   *typename;
 	int			i;
-	Oid 		rettype;
 
 	if (nargs > FUNC_MAX_ARGS)
 		elog(ERROR, "functions cannot have more than %d arguments",
@@ -391,7 +396,9 @@ RemoveAggregate(char *aggName, char *aggType)
 {
 	Relation	relation;
 	HeapTuple	tup;
+#ifdef USEACL
 	char	   *userName;
+#endif
 	Oid			basetypeID = InvalidOid;
 	bool		defined;
 

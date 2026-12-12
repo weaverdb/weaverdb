@@ -39,11 +39,11 @@ public class WeaverInitializer {
     private static synchronized native void close();
     
     public static void initialize(Properties props) throws java.lang.UnsatisfiedLinkError  {
+        if ( loaded ) return;
+
         StringBuilder vars = new StringBuilder();
         
-        if ( loaded ) return;
-        
-        java.util.Enumeration it = props.keys();
+        java.util.Enumeration<?> it = props.keys();
         while ( it.hasMoreElements() ) {
             String key = it.nextElement().toString();
             vars.append(key).append("=").append(props.getProperty(key)).append(";");
@@ -67,7 +67,7 @@ public class WeaverInitializer {
             return;
         }
         Instant start = Instant.now();
-        boolean wasInterruped = false;
+        boolean wasInterrupted = false;
 
         try {
             while (DBReferenceManager.hasLiveConnections() && start.plus(timeout).isAfter(Instant.now())) {
@@ -80,9 +80,9 @@ public class WeaverInitializer {
                 loaded = false;
             }
         } catch (InterruptedException ie) {
-            wasInterruped = true;
+            wasInterrupted = true;
         } finally {
-            if (wasInterruped) {
+            if (wasInterrupted) {
                 Thread.currentThread().interrupt();
             }            
         }

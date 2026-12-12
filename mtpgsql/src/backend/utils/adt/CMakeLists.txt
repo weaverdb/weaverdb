@@ -1,7 +1,4 @@
 
-find_package(JNI REQUIRED)
-
-# create the executable
 add_library(adt OBJECT bool.c cash.c char.c 
 	date.c datetime.c datum.c filename.c float.c 
 	int.c int8.c like.c lztext.c 
@@ -15,9 +12,5 @@ add_library(adt OBJECT bool.c cash.c char.c
     ruleutils.c ri_triggers.c java.c wrapdatum.c md5.c sha2.c
 )
 
-add_dependencies(adt JNI::JNI fmgrtab)
-
-if (JNI_FOUND)
-    message ("JNI found")
-    target_include_directories(adt PRIVATE ${JNI_INCLUDE_DIRS})
-endif()
+add_dependencies(adt fmgrtab)
+target_include_directories(adt PRIVATE ${JNI_INCLUDE_DIRS})

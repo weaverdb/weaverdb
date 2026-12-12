@@ -117,10 +117,13 @@ simd_sum_float8(const double *values, int n, double *result)
 static inline float
 simd_hsum_f32_avx(__m256 v)
 {
-	float		tmp[8];
+	__m128		lo = _mm256_castps256_ps128(v);
+	__m128		hi = _mm256_extractf128_ps(v, 1);
+	__m128		sum4 = _mm_add_ps(lo, hi);
+	__m128		sum2 = _mm_add_ps(sum4, _mm_movehl_ps(sum4, sum4));
+	__m128		sum1 = _mm_add_ss(sum2, _mm_shuffle_ps(sum2, sum2, 1));
 
-	_mm256_storeu_ps(tmp, v);
-	return tmp[0] + tmp[1] + tmp[2] + tmp[3] + tmp[4] + tmp[5] + tmp[6] + tmp[7];
+	return _mm_cvtss_f32(sum1);
 }
 #endif
 

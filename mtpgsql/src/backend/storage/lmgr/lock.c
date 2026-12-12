@@ -30,18 +30,13 @@
  *-------------------------------------------------------------------------
  */
 
-#include <unistd.h>
-#include <signal.h>
-
 #include "postgres.h"
 #include "env/env.h"
 #include "env/properties.h"
 
-#include "access/xact.h"
 #include "miscadmin.h"
 #include "storage/multithread.h"
 #include "utils/memutils.h"
-#include "utils/ps_status.h"
 
 static int	WaitOnLock(LOCKMETHOD lockmethod, LOCKMODE lockmode,
 					   LOCK *lock, HOLDER *holder);
@@ -151,9 +146,6 @@ HOLDER_PRINT(const char * where, const HOLDER * holderP)
 #endif /* not LOCK_DEBUG */
 
 
-
-SPINLOCK	LockMgrLock;		/* in Shmem or created in
-								 * CreateSpinlocks() */
 
 /* This is to simplify/speed up some bit arithmetic */
 

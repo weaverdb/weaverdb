@@ -6,7 +6,7 @@ _WPrepareStatement
 _WRegisterJavaFunctionInvoker
 _WDestroyPreparedStatement
 _WStatement
-_WBindTransfer 
+_WBindTransfer
 _WOutputTransfer
 _WExec
 _WFetch

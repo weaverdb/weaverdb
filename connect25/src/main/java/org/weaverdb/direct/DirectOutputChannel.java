@@ -15,7 +15,6 @@
 package org.weaverdb.direct;
 
 import java.io.IOException;
-import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -26,7 +25,6 @@ import java.nio.channels.WritableByteChannel;
 import java.util.concurrent.Future;
 import org.weaverdb.ExecutionException;
 import org.weaverdb.Output;
-import org.weaverdb.Statement;
 import org.weaverdb.StreamingTransformer;
 
 
@@ -48,7 +46,7 @@ class DirectOutputChannel<T> extends DirectOutput<WritableByteChannel> {
     private final Output.Channel<? extends T> type;
     private Future<T> futurevalue;
 
-    DirectOutputChannel(Statement fc, StreamingTransformer engine, int index, Output.Channel<T> type) throws ExecutionException {
+    DirectOutputChannel(StreamingTransformer engine, int index, Output.Channel<T> type) throws ExecutionException {
         super(index, WritableByteChannel.class);
         this.transformer = engine;
         this.type = type;
@@ -107,9 +105,8 @@ class DirectOutputChannel<T> extends DirectOutput<WritableByteChannel> {
             }
             return -1;
         }
-        try (Arena arena = Arena.ofConfined()) {
-            var = var.reinterpret(varSize, arena, null);
-            ByteBuffer bb = var.asByteBuffer();
+        try {
+            ByteBuffer bb = var.reinterpret(varSize).asByteBuffer();
             int size = 0;
             while (size < varSize) {
                 int wrote = w.write(bb);

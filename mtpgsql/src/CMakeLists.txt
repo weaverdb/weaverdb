@@ -41,7 +41,6 @@ get_filename_component(INSTALL "install-sh" ABSOLUTE)
 
 set_property(GLOBAL PROPERTY INSTALL ${INSTALL})
 set_property(GLOBAL PROPERTY INSTALL_EXE_OPTS -m 755)
-set_property(GLOBAL PROPERTY INSTLOPTS -m 644)
 
 
 execute_process(

@@ -14,18 +14,20 @@
 
 package org.weaverdb;
 
-import org.weaverdb.base.*;
-import org.weaverdb.*;
-import java.io.*;
-import java.lang.reflect.*;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamConstants;
+import java.lang.reflect.Constructor;
 
 /**
  *
  * @author  mscott
  */
-public class WeaverObjectLoader extends ThreadLocal<WeaverObjectLoader> implements ObjectStreamConstants {
+public class WeaverObjectLoader implements ObjectStreamConstants {
     
-    static WeaverObjectLoader loc = new WeaverObjectLoader();
+    private static final ThreadLocal<WeaverObjectLoader> loc =
+            ThreadLocal.withInitial(WeaverObjectLoader::new);
     
     
     ByteWellInputStream in;
@@ -46,10 +48,6 @@ public class WeaverObjectLoader extends ThreadLocal<WeaverObjectLoader> implemen
         } catch ( IOException ioe ) {
             ioe.printStackTrace();
         }
-    }
-    
-    public WeaverObjectLoader initialValue() {
-        return new WeaverObjectLoader();
     }
     
     public Object out(byte[] input) {

@@ -11,9 +11,6 @@ jar {
 }
 
 dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.7.1'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    testImplementation 'com.drewnoakes:metadata-extractor:2.19.0'
     testImplementation 'org.junit.platform:junit-platform-suite:1.10.2'
     implementation project(':pgjava_c')
     testImplementation project(path: ':pgjava_c', configuration: 'tests')
@@ -22,15 +19,6 @@ dependencies {
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
-    }
-}
-
-jar {
-    manifest {
-        attributes (
-            "Runtime-Version": Runtime.version(),
-            "Language-Version": project.java.toolchain.languageVersion
-        )
     }
 }
 
@@ -54,12 +42,6 @@ tasks.named('test', Test) {
 
     testLogging {
         events "passed"
-    }
-}
-
-task printClasspath {
-    doLast {
-        configurations.testRuntimeClasspath.each { println it }
     }
 }
 

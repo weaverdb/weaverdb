@@ -112,7 +112,7 @@ enum TransferType {
                         throw new ExecutionException("empty character");
                     }
                     byte[] chars = new byte[varLen];
-                    MemorySegment.copy(val, 0, MemorySegment.ofArray(chars), 0, varLen);
+                    MemorySegment.copy(val, ValueLayout.JAVA_BYTE, 0, chars, 0, varLen);
                     String text = new String(chars, StandardCharsets.UTF_8);
                     if (text.isEmpty()) {
                         throw new ExecutionException("empty character");
@@ -224,7 +224,7 @@ enum TransferType {
                 case DirectWeaverConnection.STRING:
                 case DirectWeaverConnection.TEXT:
                     byte[] chars = new byte[varLen];
-                    MemorySegment.copy(val, 0, MemorySegment.ofArray(chars), 0, varLen);
+                    MemorySegment.copy(val, ValueLayout.JAVA_BYTE, 0, chars, 0, varLen);
                     return new String(chars, StandardCharsets.UTF_8);
                 default:
                     throw new ExecutionException("unable to convert");
@@ -237,7 +237,7 @@ enum TransferType {
             if (bytes.length > varLen) {
                 throw new ExecutionException("string value exceeds transfer buffer");
             }
-            MemorySegment.copy(MemorySegment.ofArray(bytes), 0, val, 0, bytes.length);
+            MemorySegment.copy(bytes, 0, val, ValueLayout.JAVA_BYTE, 0, bytes.length);
             return bytes.length;
         }
     },
@@ -324,7 +324,7 @@ enum TransferType {
                 case DirectWeaverConnection.BLOB:
                 case DirectWeaverConnection.STREAM:
                     byte[] buf = new byte[varLen];
-                    MemorySegment.copy(val, 0, MemorySegment.ofArray(buf), 0, varLen);
+                    MemorySegment.copy(val, ValueLayout.JAVA_BYTE, 0, buf, 0, varLen);
                     return buf;
                 default:
                     throw new ExecutionException("unable to convert");
@@ -337,7 +337,7 @@ enum TransferType {
             if (bytes.length > varLen) {
                 throw new ExecutionException("bytea value exceeds transfer buffer");
             }
-            MemorySegment.copy(MemorySegment.ofArray(bytes), 0, val, 0, bytes.length);
+            MemorySegment.copy(bytes, 0, val, ValueLayout.JAVA_BYTE, 0, bytes.length);
             return bytes.length;
         }
     },
@@ -395,7 +395,7 @@ enum TransferType {
         @Override
         Object read(int type, MemorySegment val, int varLen) throws ExecutionException {
             byte[] buf = new byte[varLen];
-            MemorySegment.copy(val, 0, MemorySegment.ofArray(buf), 0, varLen);
+            MemorySegment.copy(val, ValueLayout.JAVA_BYTE, 0, buf, 0, varLen);
             return WeaverObjectLoader.java_out(buf);
         }
 
@@ -408,12 +408,12 @@ enum TransferType {
             if (bytes.length > varLen) {
                 throw new ExecutionException("java value exceeds transfer buffer");
             }
-            MemorySegment.copy(MemorySegment.ofArray(bytes), 0, val, 0, bytes.length);
+            MemorySegment.copy(bytes, 0, val, ValueLayout.JAVA_BYTE, 0, bytes.length);
             return bytes.length;
         }
     };
     
-    public static Map<Class<?>, TransferType> types = Map.ofEntries(
+    private static final Map<Class<?>, TransferType> types = Map.ofEntries(
         Map.entry(Boolean.class, TransferType.BOOLEAN),
         Map.entry(Byte.class, TransferType.BYTE),
         Map.entry(Character.class, TransferType.CHAR),
@@ -434,7 +434,7 @@ enum TransferType {
     
     public static TransferType type(Class<?> type) {
         if (type.isPrimitive()) {
-            type = convertPrimative(type);
+            type = convertPrimitive(type);
         }
         if (type != null && type.isArray() && type.getComponentType() == byte.class) {
             return TransferType.BINARY;
@@ -449,7 +449,7 @@ enum TransferType {
         return null;
     }
     
-    private static <P> Class convertPrimative(Class type) {
+    private static <P> Class convertPrimitive(Class type) {
         if (type == Boolean.TYPE) {
             return Boolean.class;
         } else if (type == Byte.TYPE) {

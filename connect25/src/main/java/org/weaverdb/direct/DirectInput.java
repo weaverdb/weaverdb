@@ -12,14 +12,13 @@
 package org.weaverdb.direct;
 
 import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.charset.StandardCharsets;
 import org.weaverdb.ExecutionException;
 import org.weaverdb.WeaverObjectLoader;
 
@@ -45,6 +44,7 @@ class DirectInput<T> {
     private MemorySegment upcall;
     private String column;
     private T value;
+    private byte[] cachedBytes;
 
     DirectInput(String name, Class<T> type) {
         this.name = name;
@@ -71,24 +71,32 @@ class DirectInput<T> {
                     || var.equals(MemorySegment.NULL)) {
                 if (this.type == TransferType.JAVA) {
                     byte[] serialized = WeaverObjectLoader.java_in(value);
+                    cachedBytes = serialized;
                     return serialized == null ? -1 : serialized.length;
                 }
                 if (value instanceof byte[] bytes) {
                     return bytes.length;
                 }
                 if (value instanceof String s) {
-                    return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                    byte[] utf8 = s.getBytes(StandardCharsets.UTF_8);
+                    cachedBytes = utf8;
+                    return utf8.length;
                 }
                 return 1;
             }
             if (varSize == DirectWeaverConnection.NULL_CHECK_OP) {
                 return value != null ? 1 : -1;
             }
-            try (Arena a = Arena.ofConfined()) {
-                // Native pointers arrive as zero-length segments; expand like DirectOutput.
-                var = var.reinterpret(varSize, a, null);
-                return this.type.write(value, type, var, varSize);
+            // Native pointers arrive as zero-length segments; expand like DirectOutput.
+            var = var.reinterpret(varSize);
+            if (cachedBytes != null && (this.type == TransferType.STRING || this.type == TransferType.JAVA)) {
+                if (cachedBytes.length > varSize) {
+                    throw new ExecutionException("value exceeds transfer buffer");
+                }
+                MemorySegment.copy(cachedBytes, 0, var, JAVA_BYTE, 0, cachedBytes.length);
+                return cachedBytes.length;
             }
+            return this.type.write(value, type, var, varSize);
         } catch (ExecutionException ee) {
 
         }
@@ -96,9 +104,8 @@ class DirectInput<T> {
     }
     
     MemorySegment createUpcallStub() {
-        MethodHandle target = getTransferFunction();
-        target = target.bindTo(this);
-        this.upcall = Linker.nativeLinker().upcallStub(target, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT), Arena.ofAuto());
+        MethodHandle target = getTransferFunction().bindTo(this);
+        this.upcall = Linker.nativeLinker().upcallStub(target, DirectWeaverConnection.TRANSFER_DESC, Arena.ofAuto());
         return this.upcall;
     }
     
@@ -108,6 +115,7 @@ class DirectInput<T> {
     
     void set(T value) {
         this.value = value;
+        this.cachedBytes = null;
     }
     
     T get() {
@@ -120,6 +128,7 @@ class DirectInput<T> {
     
     void reset() {
         value = null;
+        cachedBytes = null;
     }
     
     void deactivate() {

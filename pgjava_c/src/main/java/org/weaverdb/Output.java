@@ -46,17 +46,17 @@ public class Output<T> {
     }
     
     @FunctionalInterface
-    public static interface Getter<T> {
+    public interface Getter<T> {
         T value() throws ExecutionException;
     }
 
     @FunctionalInterface
-    public static interface Channel<T> {
+    public interface Channel<T> {
         T transform(ReadableByteChannel src) throws IOException;
     }
     
     @FunctionalInterface
-    public static interface Stream<T> {
+    public interface Stream<T> {
         T transform(InputStream src) throws IOException;
     }
 }

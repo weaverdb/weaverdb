@@ -107,10 +107,6 @@ static int delete_blob_segments(Relation rel, ItemPointer first);
 static Relation find_storage_relation(Relation rel,HeapTuple tuple,int16 attnum);
 static int  delete_indirect_blob(Datum item);
 
-static bool lock_segment_for_update(Relation relation, Buffer*  buf, HeapTuple tuple);
-
-static void unlock_segment(Relation relation, Buffer buf, HeapTuple tuple);
-
 static void  blob_log(Relation rel, char* pattern, ...);
 
 int
@@ -784,7 +780,6 @@ vacuum_respan_tuple_blob(Relation rel, HeapTuple tuple, bool exclude_self)
 	TupleDesc       atts = rel->rd_att;
 
 	int             c = 0;
-	blob_header    *header;
 	Datum          *values;
 	char           *nulls;
 	char           *replaces;
@@ -959,7 +954,6 @@ store_tuple_blob(Relation rel, HeapTuple tuple,int16 attnum)
 {
 	TupleDesc       atts = rel->rd_att;
 
-	int             c = 0;
 	blob_header    *header;
 	Datum          *values;
 	char           *nulls;
@@ -1056,7 +1050,6 @@ prioritize_blobs(Relation rel, HeapTuple tuple, int16 attnum)
 	blob_list      *header = NULL;
 	bool            isNull = false;
 	Datum           blob;
-	HeapTuple       ret_tuple;
         int t_length = MAXALIGN(tuple->t_len);
 
 	for (c = 0; c < atts->natts; c++) {
@@ -1180,28 +1173,6 @@ find_storage_relation(Relation relation, HeapTuple tuple,int16 attnum) {
          RelationIncrementReferenceCount(relation);
     }
      return relation;
-}
-
-bool
-lock_segment_for_update(Relation relation, Buffer * buf, HeapTuple tuple) {
-    
-    int  result = LockHeapTupleForUpdate(relation, buf, tuple, SnapshotNow);
-    
-    bool valid = (result == HeapTupleMayBeUpdated);
-    if ( !valid ) {
-        if ( BufferIsValid(*buf) ) {
-            UnlockHeapTuple(relation,*buf,tuple);
-            ReleaseBuffer(relation,*buf);
-            *buf = InvalidBuffer;
-        }
-    }
-    
-    return valid;
-}
-
-void 
-unlock_segment(Relation relation, Buffer buf, HeapTuple tuple) {
-    UnlockHeapTuple(relation,buf,tuple);
 }
 
 uint64 *

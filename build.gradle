@@ -1,8 +1,4 @@
 
-plugins {
-
-}
-
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 
@@ -24,7 +20,7 @@ abstract class BuildNative extends DefaultTask {
         execOperations.exec {
             commandLine 'cmake', '--build', buildDir.absolutePath,
                     '-j', String.valueOf(Runtime.runtime.availableProcessors()),
-                    '--target', 'weaver', '--target', 'postgres', '--target', 'weaver_jni'
+                    '--target', 'postgres'
         }
         def head = new ByteArrayOutputStream()
         execOperations.exec {
@@ -44,6 +40,28 @@ tasks.register('buildNative', BuildNative) {
 }
 
 subprojects { sub ->
+    sub.plugins.withId('java') {
+        sub.dependencies {
+            testImplementation 'org.junit.jupiter:junit-jupiter:5.7.1'
+            testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+        }
+
+        sub.tasks.named('jar', Jar) {
+            manifest {
+                attributes(
+                    'Runtime-Version': Runtime.version(),
+                    'Language-Version': sub.java.toolchain.languageVersion
+                )
+            }
+        }
+
+        sub.tasks.register('printClasspath') {
+            doLast {
+                sub.configurations.testRuntimeClasspath.each { println it }
+            }
+        }
+    }
+
     sub.tasks.withType(Test).configureEach {
         systemProperty 'weaver.repo.root', rootDir.absolutePath
         dependsOn rootProject.tasks.named('buildNative')

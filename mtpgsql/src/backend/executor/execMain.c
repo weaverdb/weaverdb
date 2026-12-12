@@ -1872,7 +1872,6 @@ EvalPlanQual(EState *estate, Index rti, ItemPointer tid)
 	Buffer		buffer;
 	HeapTupleData tuple;
 	bool		endNode = true;
-	Env*	env = GetEnv();
         SnapshotHolder*  holder = GetSnapshotHolder();
 
 	Assert(rti != 0);

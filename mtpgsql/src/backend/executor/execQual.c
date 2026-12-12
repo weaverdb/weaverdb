@@ -310,8 +310,6 @@ ExecEvalVar(Var * variable, ExprContext * econtext, bool * isNull, bool * byval,
 	 */
 	if (attnum == InvalidAttrNumber) {
 		TupleTableSlot *tempSlot;
-		TupleDesc       td;
-		HeapTuple       tup;
 
 		tempSlot = ExecCreateTableSlot();
 
@@ -539,7 +537,6 @@ ExecEvalJavaArgs(ExprContext * econtext,
 		 Datum* argV)
 {
 	int             i;
-	bool            nullVect;
 	List           *arg;
 
 	i = 0;
@@ -912,7 +909,6 @@ ExecEvalFunc(Expr * funcClause,
 
 	} else {
 		Java           *javaNode = (Java *) funcClause->oper;
-		bool            done, isn;
 
 		return ExecMakeJavaFunctionResult(javaNode, returnType, funcClause->args, econtext,isNull);
 	}

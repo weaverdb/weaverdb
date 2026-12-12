@@ -24,7 +24,6 @@ import java.time.Instant;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.weaverdb.DBReference;
 import org.weaverdb.DBReferenceManager;
 
 /**

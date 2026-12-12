@@ -468,7 +468,7 @@ InspectWrittenResultSize(const char *buf, int bufSize)
     int totalNeeded = 4;
 
     for (int i = 0; i < num && off + 8 <= bufSize; i++) {
-        int tag = *(int*)(buf + off); off += 4;
+        off += 4;
         int vlen = *(int*)(buf + off); off += 4;
         totalNeeded = off + vlen;
 
@@ -812,12 +812,10 @@ javain(jobject target)
 bytea          *
 javatextin(char *target)
 {
-	void           *env;
 	JNIEnv         *jenv;
 	int             length;
 	bytea          *data;
 	jbyteArray      jb = NULL;
-	jbyte          *prim = NULL;
 
 	GetJavaEnv(&jenv);
 
@@ -847,7 +845,6 @@ javatextout(bytea * target)
 	int             length = VARSIZE(target) - VARHDRSZ;
 	char           *data = VARDATA(target);
 	jbyteArray      jb = NULL;
-	jbyte          *prim = NULL;
 	jstring         result;
 
 	GetJavaEnv(&jenv);
@@ -1138,7 +1135,6 @@ int32
 java_compare(bytea * obj1, bytea * obj2)
 {
 	JNIEnv         *jenv;
-	jmethodID       in;
 	jint            result = 0;
 	jbyteArray      master1 = NULL;
 	jbyteArray      master2 = NULL;

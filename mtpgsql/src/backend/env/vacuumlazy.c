@@ -195,8 +195,6 @@ lazy_record_dead_tuple(LVRelStats * vacrelstats,
 static void 
 lazy_record_free_space(LVRelStats * vacrelstats,
 		       BlockNumber page, Size avail, int unused_pointers);
-static void     lazy_record_sizes(LVRelStats * vacrelstats, Size min, Size max, Size ave);
-static int      vac_cmp_itemptr(const void *left, const void *right);
 static void
                 vac_mkindesc(Relation onerel, int nindices, Relation * Irel, IndDesc ** Idesc);
 
@@ -295,7 +293,6 @@ lazy_respan_blobs_rel(Oid relid, bool force, bool exclude_self)
 /*  only relations are relevant to vacuum, anything else, just let freespace know not to
     record any information or trigger any more scans */
             if (rel->rd_rel->relkind == RELKIND_RELATION) {
-                BlockNumber  blk = 0;
                 FragRepairInfo       repair_info;
 
                 repair_info.xmax_recent = GetCheckpointId();
@@ -324,7 +321,7 @@ lazy_respan_blobs_rel(Oid relid, bool force, bool exclude_self)
         
                 LockRelation(rel, ShareUpdateExclusiveLock);
 
-                blk = lazy_respan_blobs(rel, exclude_self, &repair_info);
+                lazy_respan_blobs(rel, exclude_self, &repair_info);
                 
                 if (repair_info.IRel != NULL) {
                     pfree(repair_info.Idesc);
@@ -368,7 +365,6 @@ lazy_fragmentation_scan_rel(Oid relid,bool force, FragMode blobs, int max)
 /*  only relations are relevant to vacuum, anything else, just let freespace know not to
     record any information or trigger any more scans */
             if (rel->rd_rel->relkind == RELKIND_RELATION) {
-                BlockNumber  blk = 0;
                 FragRepairInfo       repair_info;
 
                 repair_info.xmax_recent = GetCheckpointId();
@@ -397,7 +393,7 @@ lazy_fragmentation_scan_rel(Oid relid,bool force, FragMode blobs, int max)
         
                 LockRelation(rel, ShareUpdateExclusiveLock);
 
-                blk = lazy_repair_fragmentation(rel, &repair_info);
+                lazy_repair_fragmentation(rel, &repair_info);
 
                 if (repair_info.IRel != NULL) {
                     pfree(repair_info.Idesc);
@@ -424,7 +420,6 @@ lazy_freespace_scan_rel(Oid relid)
 */
         if (rel->rd_rel->relkind == RELKIND_RELATION) {
                 LVRelStats     *vacrelstats;
-                TupleCount      vac_count;
        /*  only looking for freespace so don't worry about blocking 
      *  most op's  */
                 LockRelation(rel, AccessShareLock);
@@ -440,7 +435,7 @@ lazy_freespace_scan_rel(Oid relid)
                 vacuum_log(rel,"Checkpoint Id: %d",vacrelstats->reapid);
 
                 /* Do the scan, don't care about indexes */
-                vac_count = lazy_scan_heap(rel, vacrelstats, NULL, 0);
+                lazy_scan_heap(rel, vacrelstats, NULL, 0);
                 
                 RegisterFreespace(rel, vacrelstats->num_free_pages,
                       vacrelstats->free_pages, vacrelstats->free_spaceavail, vacrelstats->free_pointers,
@@ -511,9 +506,7 @@ lazy_vacuum_rel(Relation onerel, bool scanonly, bool force_trim)
 	Relation       *Irel;
 	int             nindexes = 0;
 	bool            hasindex = false;
-	TupleCount      vac_count;
 	double          ratio = 0.0;
-	double          total_dead = 0.0;
 	long            random = 0;
 
 	vacrelstats = (LVRelStats *) palloc(sizeof(LVRelStats));
@@ -529,7 +522,7 @@ lazy_vacuum_rel(Relation onerel, bool scanonly, bool force_trim)
     hasindex = (nindexes > 0);
 
 /* Do the vacuuming */
-    vac_count = lazy_scan_heap(onerel, vacrelstats, Irel, nindexes);
+    lazy_scan_heap(onerel, vacrelstats, Irel, nindexes);
 
 /* Done with indexes */
     vac_close_indexes(nindexes, Irel);
@@ -599,7 +592,6 @@ lazy_scan_heap_page(Relation onerel, Buffer buf, LVRelStats * vacrelstats) {
         Page            page = BufferGetPage(buf);
         OffsetNumber    offnum;
         bool            pgchanged, hastup;
-        TupleCount      page_unused = 0;
         TupleCount      nunused = 0;
         TupleCount      num_tuples = 0;
         TupleCount      tups_live = 0;
@@ -630,7 +622,6 @@ lazy_scan_heap_page(Relation onerel, Buffer buf, LVRelStats * vacrelstats) {
                 if (!ItemIdIsUsed(itemid)) {
                         ItemPointerData unused_tid;
 
-                        page_unused += 1;
                         nunused += 1;
                         /*
                          * Collect unused line pointers so index bulkdelete
@@ -784,7 +775,6 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
 	       Relation * Irel, int nindexes)
 {
 	BlockNumber     nblocks, blkno;
-	char           *relname;
 	TupleCount      tups_vacuumed, tups_aborted, tups_live_segment, tups_dead_segment;
 	int             i;
 
@@ -792,8 +782,6 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
 	char            rubuf[255];
 
 	vac_init_rusage(&ru0);
-
-	relname = RelationGetRelationName(onerel);
 
 	tups_dead_segment = tups_live_segment = tups_aborted = tups_vacuumed = 0;
 
@@ -832,7 +820,7 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
 		    vacrelstats->num_dead_tuples > 0) {
 			/* Remove index entries */
 			for (i = 0; i < nindexes; i++) {
-                            TupleCount i_tup = lazy_vacuum_index(Irel[i], vacrelstats);
+                            lazy_vacuum_index(Irel[i], vacrelstats);
 			}
 			lazy_index_barrier_then_heap(onerel, vacrelstats);
 
@@ -1016,7 +1004,7 @@ lazy_vacuum_heap(Relation onerel, LVRelStats * vacrelstats)
 		BlockNumber     tblk;
 		Buffer          buf;
 		Page            page;
-		long            unused_p, newmax;
+		long            unused_p;
 		Size		freespace;
 
 
@@ -1055,7 +1043,7 @@ lazy_vacuum_heap(Relation onerel, LVRelStats * vacrelstats)
   *  barrier.  Recovery-time index validation remains a
   *  backstop for incomplete cycles.
   */
-                newmax = PageCompactPage(page);
+                PageCompactPage(page);
                 unused_p = PageRepairFragmentation(page);
 		
 		freespace = PageGetFreeSpace(page);
@@ -1092,9 +1080,6 @@ static int
 lazy_vacuum_page(Relation onerel, BlockNumber blkno, Buffer buffer,
 		 int tupindex, LVRelStats * vacrelstats)
 {
-	OffsetNumber    unbuf[BLCKSZ / sizeof(OffsetNumber)];
-	OffsetNumber   *unused = unbuf;
-	long            uncnt;
 	Page            page = BufferGetPage(buffer);
 	ItemId          itemid;
 
@@ -1122,7 +1107,7 @@ lazy_vacuum_page(Relation onerel, BlockNumber blkno, Buffer buffer,
 static          TupleCount
 lazy_scan_index(Relation indrel)
 {
-	TupleCount      nitups, other, recently_dead_tups, live, dead;
+	TupleCount      nitups;
 	long            nipages = 0;
 	long            notemptypages = 0;
 	IndexScanDesc   iscan;
@@ -1160,7 +1145,7 @@ lazy_scan_index(Relation indrel)
 
 	iscan = index_beginscan(indrel, false, 0, (ScanKey) NULL);
 
-	dead = live = nitups = other = recently_dead_tups = 0;
+	nitups = 0;
 
 	while (index_getnext(iscan, ForwardScanDirection)) {
 		nitups++;
@@ -1379,7 +1364,6 @@ repair_page_fragmentation(Relation onerel, Buffer buffer, FragRepairInfo* repair
                 HeapTupleData   tuple;
                 HeapTuple       newtup = NULL;
                 ItemId		lp;
-                bool            has_blob = FALSE;
                 bool            handled = FALSE;
                 BlockNumber     last_block = InvalidBlockNumber;
                 HTSV_Result     state;
@@ -1836,7 +1820,6 @@ static          BlockNumber
 count_nondeletable_pages(Relation onerel, LVRelStats * vacrelstats)
 {
 	BlockNumber     blkno;
-	HeapTupleData   tuple;
 
 	/* Strange coding of loop control is needed because blkno is unsigned */
 	blkno = vacrelstats->rel_pages;
@@ -1844,7 +1827,7 @@ count_nondeletable_pages(Relation onerel, LVRelStats * vacrelstats)
 		Buffer          buf;
 		Page            page;
 		OffsetNumber    offnum, maxoff;
-		bool            pgchanged, hastup;
+		bool            hastup;
 
 		blkno--;
 
@@ -1858,17 +1841,14 @@ count_nondeletable_pages(Relation onerel, LVRelStats * vacrelstats)
 
 		if (PageIsNew(page) || PageIsEmpty(page)) {
                     hastup = false;
-                    pgchanged = false;
 			/* PageIsNew robably shouldn't happen... */
                 } else {
-                    pgchanged = false;
                     hastup = false;
                     maxoff = PageGetMaxOffsetNumber(page);
                     for (offnum = FirstOffsetNumber;
                          offnum <= maxoff;
                          offnum = OffsetNumberNext(offnum)) {
                             ItemId          itemid;
-                            uint16          sv_infomask;
 
                             itemid = PageGetItemId(page, offnum);
 
@@ -1978,14 +1958,6 @@ lazy_record_recently_dead(LVRelStats * vacrelstats,
 	return 0;
 }
 
-
-static void
-lazy_record_sizes(LVRelStats * vacrelstats, Size min, Size max, Size average)
-{
-	vacrelstats->min_size = min;
-	vacrelstats->max_size = max;
-	vacrelstats->ave_size = average;
-}
 
 /*
  * lazy_record_free_space - remember free space on one page
@@ -2100,35 +2072,6 @@ lazy_record_free_space(LVRelStats * vacrelstats,
                 pointers[i] = unused_pointers;
 	}
 }
-/*
- * Comparator routines for use with qsort() and bsearch().
- */
-static int
-vac_cmp_itemptr(const void *left, const void *right)
-{
-	BlockNumber     lblk, rblk;
-	OffsetNumber    loff, roff;
-
-	lblk = ItemPointerGetBlockNumber((ItemPointer) left);
-	rblk = ItemPointerGetBlockNumber((ItemPointer) right);
-
-	if (lblk < rblk)
-		return -1;
-	if (lblk > rblk)
-		return 1;
-
-	loff = ItemPointerGetOffsetNumber((ItemPointer) left);
-	roff = ItemPointerGetOffsetNumber((ItemPointer) right);
-
-	if (loff < roff)
-		return -1;
-	if (loff > roff)
-		return 1;
-
-	return 0;
-}
-
-
 static void
 vac_open_indexes(Relation relation, int *nindexes, Relation ** Irel)
 {
@@ -2423,7 +2366,6 @@ vc_getrels()
 	MemoryContext   old;
 	VRelList        vrl, cur;
 	Datum           d;
-	char           *rname;
 	char            rkind;
 	bool            n;
 	bool            found = false;
@@ -2443,7 +2385,6 @@ vc_getrels()
 		found = true;
 
 		d = HeapGetAttr(tuple, Anum_pg_class_relname, tupdesc, &n);
-		rname = (char *) d;
 
 		d = HeapGetAttr(tuple, Anum_pg_class_relkind, tupdesc, &n);
 

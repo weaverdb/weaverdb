@@ -21,10 +21,7 @@ extern "C" {
 typedef struct javacache {
     jclass                          exception;
     jclass                          truncation;
-    jclass                          talker;
-    jclass                          boundin;
     jclass                          boundinchannel;
-    jclass                          boundout;
     jclass                          boundoutchannel;
     jclass                          boundoutreceiver;
 
@@ -60,13 +57,9 @@ typedef struct javacache {
     jmethodID                        charvalue;   
     jmethodID                        createchar;   
 
-    jmethodID                        floattoint;
-    jmethodID                        inttofloat;
     jmethodID                        floatvalue;
     jmethodID                        createfloat;
 
-    jmethodID                        doubletolong;
-    jmethodID                        longtodouble;
     jmethodID                        doublevalue;
     jmethodID                        createdouble;
     jmethodID                        boolvalue;

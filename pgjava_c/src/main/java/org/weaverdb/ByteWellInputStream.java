@@ -10,15 +10,9 @@
  *-------------------------------------------------------------------------
  */
 
-/*
- * ByteWellInputStream.java
- *
- * Created on September 14, 2004, 8:24 PM
- */
-
 package org.weaverdb;
 
-import java.io.*;
+import java.io.ByteArrayInputStream;
 /**
  *
  * @author  mscott

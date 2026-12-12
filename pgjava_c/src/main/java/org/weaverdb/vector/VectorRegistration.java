@@ -27,37 +27,14 @@ public final class VectorRegistration {
      */
     public static void register(DBReference db) throws Exception {
         FunctionInstaller installer = new FunctionInstaller(db);
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        MethodType binaryMetric = MethodType.methodType(double.class, Vector.class, Vector.class);
 
-        // Register common distance/similarity functions
-        installer.installFunction("cosine_similarity", MethodHandles.lookup().findStatic(
-                VectorFunctions.class,
-                "cosineSimilarity",
-                MethodType.methodType(double.class, Vector.class, Vector.class)
-        ));
-
-        installer.installFunction("cosine_distance", MethodHandles.lookup().findStatic(
-                VectorFunctions.class,
-                "cosineDistance",
-                MethodType.methodType(double.class, Vector.class, Vector.class)
-        ));
-
-        installer.installFunction("euclidean_distance", MethodHandles.lookup().findStatic(
-                VectorFunctions.class,
-                "euclidean",
-                MethodType.methodType(double.class, Vector.class, Vector.class)
-        ));
-
-        installer.installFunction("squared_euclidean", MethodHandles.lookup().findStatic(
-                VectorFunctions.class,
-                "squaredEuclidean",
-                MethodType.methodType(double.class, Vector.class, Vector.class)
-        ));
-
-        installer.installFunction("inner_product", MethodHandles.lookup().findStatic(
-                VectorFunctions.class,
-                "innerProduct",
-                MethodType.methodType(double.class, Vector.class, Vector.class)
-        ));
+        installer.installFunction("cosine_similarity", lookup.findStatic(VectorFunctions.class, "cosineSimilarity", binaryMetric));
+        installer.installFunction("cosine_distance", lookup.findStatic(VectorFunctions.class, "cosineDistance", binaryMetric));
+        installer.installFunction("euclidean_distance", lookup.findStatic(VectorFunctions.class, "euclidean", binaryMetric));
+        installer.installFunction("squared_euclidean", lookup.findStatic(VectorFunctions.class, "squaredEuclidean", binaryMetric));
+        installer.installFunction("inner_product", lookup.findStatic(VectorFunctions.class, "innerProduct", binaryMetric));
     }
 
     /**

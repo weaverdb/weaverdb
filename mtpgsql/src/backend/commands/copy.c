@@ -289,8 +289,8 @@ DoCopy(char *relname, bool binary, bool oids, bool from, bool pipe,
 #ifdef USEACL
 	extern char *UserName;	
 	const AclMode required_access = from ? ACL_WR : ACL_RD;
-#endif
 	int			result;
+#endif
         StringInfoData attribute_buf;
         
         /*
@@ -623,7 +623,6 @@ CopyFrom(StringInfo attribute_buf,Relation rel, bool binary, bool oids, FILE *fp
 	int		   *indexNatts = NULL;
 	char	   *predString;
 	Node	  **indexPred = NULL;
-	TupleDesc	rtupdesc;
 	ExprContext *econtext = NULL;
 	EState	   *estate = makeNode(EState);		/* for ExecConstraints() */
 

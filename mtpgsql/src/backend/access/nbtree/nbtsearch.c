@@ -962,7 +962,6 @@ _bt_endpoint(IndexScanDesc scan, ScanDirection dir)
 	BTScanOpaque so;
 	bool		res;
 	bool		continuescan;
-	bool		changed;
 
 	rel = scan->relation;
 	current = &(scan->currentItemData);

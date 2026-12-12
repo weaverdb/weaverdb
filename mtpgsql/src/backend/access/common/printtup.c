@@ -242,9 +242,7 @@ local_printtup(HeapTuple tuple, TupleDesc typeinfo, DestReceiver *self)
 {
 	DR_printtup *myState = (DR_printtup *) self;
 	StringInfoData buf;
-	int			i,
-				j,
-				k;
+	int			i;
 	char	   *outputstr;
 	Datum		attr;
 	bool		isnull;

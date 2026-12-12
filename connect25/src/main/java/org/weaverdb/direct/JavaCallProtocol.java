@@ -19,12 +19,12 @@ public final class JavaCallProtocol {
 
     // ====================== Type Tags (match Weaver type Oids where sensible) ======================
 
-    public static final int TAG_INT4       = 23;     // int
-    public static final int TAG_INT8       = 20;     // long
-    public static final int TAG_FLOAT8     = 701;    // double
-    public static final int TAG_BOOL       = 16;
-    public static final int TAG_VARCHAR    = 1043;
-    public static final int TAG_JAVA_OBJECT= 1830;   // complex Java object (serialized via WeaverObjectLoader style)
+    public static final int TAG_INT4       = DirectWeaverConnection.INT;
+    public static final int TAG_INT8       = DirectWeaverConnection.LONG;
+    public static final int TAG_FLOAT8     = DirectWeaverConnection.DOUBLE;
+    public static final int TAG_BOOL       = DirectWeaverConnection.BOOLEAN;
+    public static final int TAG_VARCHAR    = DirectWeaverConnection.STRING;
+    public static final int TAG_JAVA_OBJECT= DirectWeaverConnection.JAVA;
 
     // Special internal tags
     public static final int TAG_NULL       = -1;
@@ -72,15 +72,8 @@ public final class JavaCallProtocol {
     }
 
     public static int writeBytes(MemorySegment buf, long offset, byte[] data) {
-        for (int i = 0; i < data.length; i++) {
-            buf.set(ValueLayout.JAVA_BYTE, offset + i, data[i]);
-        }
+        MemorySegment.copy(data, 0, buf, ValueLayout.JAVA_BYTE, offset, data.length);
         return data.length;
-    }
-
-    public static int writeString(MemorySegment buf, long offset, String s) {
-        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
-        return writeBytes(buf, offset, bytes);
     }
 
     // ====================== Simple Reader Helpers ======================
@@ -103,117 +96,13 @@ public final class JavaCallProtocol {
 
     public static byte[] readBytes(MemorySegment buf, long offset, int length) {
         byte[] out = new byte[length];
-        for (int i = 0; i < length; i++) {
-            out[i] = buf.get(ValueLayout.JAVA_BYTE, offset + i);
-        }
+        MemorySegment.copy(buf, ValueLayout.JAVA_BYTE, offset, out, 0, length);
         return out;
     }
 
     public static String readString(MemorySegment buf, long offset, int length) {
         byte[] bytes = readBytes(buf, offset, length);
         return new String(bytes, StandardCharsets.UTF_8);
-    }
-
-    /**
-     * Very small helper to build an argument block.
-     * Not meant to be highly optimized yet.
-     */
-    public static final class ArgBlockBuilder {
-        private final byte[] buffer;
-        private int pos = 4; // leave room for numArgs
-        private int count = 0;
-
-        public ArgBlockBuilder(int estimatedSize) {
-            this.buffer = new byte[estimatedSize];
-        }
-
-        public ArgBlockBuilder addInt4(int v) {
-            ensureCapacity(pos + 12);
-            writeInt4At(pos, TAG_INT4); pos += 4;
-            writeInt4At(pos, 4);        pos += 4;
-            writeInt4At(pos, v);        pos += 4;
-            count++;
-            return this;
-        }
-
-        public ArgBlockBuilder addInt8(long v) {
-            ensureCapacity(pos + 16);
-            writeInt4At(pos, TAG_INT8); pos += 4;
-            writeInt4At(pos, 8);        pos += 4;
-            writeLongAt(pos, v);        pos += 8;
-            count++;
-            return this;
-        }
-
-        public ArgBlockBuilder addFloat8(double v) {
-            ensureCapacity(pos + 16);
-            writeInt4At(pos, TAG_FLOAT8); pos += 4;
-            writeInt4At(pos, 8);          pos += 4;
-            writeDoubleAt(pos, v);        pos += 8;
-            count++;
-            return this;
-        }
-
-        public ArgBlockBuilder addBool(boolean v) {
-            ensureCapacity(pos + 9);
-            writeInt4At(pos, TAG_BOOL); pos += 4;
-            writeInt4At(pos, 1);        pos += 4;
-            buffer[pos++] = (byte) (v ? 1 : 0);
-            count++;
-            return this;
-        }
-
-        public ArgBlockBuilder addVarchar(String s) {
-            byte[] utf8 = (s == null) ? new byte[0] : s.getBytes(StandardCharsets.UTF_8);
-            ensureCapacity(pos + 8 + utf8.length);
-            writeInt4At(pos, TAG_VARCHAR); pos += 4;
-            writeInt4At(pos, utf8.length); pos += 4;
-            System.arraycopy(utf8, 0, buffer, pos, utf8.length);
-            pos += utf8.length;
-            count++;
-            return this;
-        }
-
-        public ArgBlockBuilder addJavaObject(byte[] serialized) {
-            ensureCapacity(pos + 8 + serialized.length);
-            writeInt4At(pos, TAG_JAVA_OBJECT); pos += 4;
-            writeInt4At(pos, serialized.length); pos += 4;
-            System.arraycopy(serialized, 0, buffer, pos, serialized.length);
-            pos += serialized.length;
-            count++;
-            return this;
-        }
-
-        public byte[] build() {
-            writeInt4At(0, count);
-            byte[] result = new byte[pos];
-            System.arraycopy(buffer, 0, result, 0, pos);
-            return result;
-        }
-
-        private void ensureCapacity(int needed) {
-            if (needed > buffer.length) {
-                throw new IllegalStateException("ArgBlockBuilder too small, increase estimated size");
-            }
-        }
-
-        private void writeInt4At(int off, int v) {
-            buffer[off]     = (byte) (v);
-            buffer[off + 1] = (byte) (v >>> 8);
-            buffer[off + 2] = (byte) (v >>> 16);
-            buffer[off + 3] = (byte) (v >>> 24);
-        }
-
-        private void writeLongAt(int off, long v) {
-            for (int i = 0; i < 8; i++) {
-                buffer[off + i] = (byte) (v >>> (i * 8));
-            }
-        }
-
-        private void writeDoubleAt(int off, double v) {
-            long bits = Double.doubleToRawLongBits(v);
-            writeLongAt(off, bits);
-        }
     }
 
     // =====================================================================
@@ -227,17 +116,13 @@ public final class JavaCallProtocol {
     public static void writeError(MemorySegment resultOut, String message) {
         if (message == null) message = "Unknown Java error";
 
-        byte[] msgBytes = message.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] msgBytes = message.getBytes(StandardCharsets.UTF_8);
 
-        // Write protocol header manually (avoiding removed helper)
         writeInt4(resultOut, 0, 1);
         long off = 4;
         writeInt4(resultOut, off, TAG_ERROR); off += 4;
         writeInt4(resultOut, off, msgBytes.length); off += 4;
-
-        for (int i = 0; i < msgBytes.length; i++) {
-            resultOut.set(java.lang.foreign.ValueLayout.JAVA_BYTE, off + i, msgBytes[i]);
-        }
+        writeBytes(resultOut, off, msgBytes);
     }
 
 }

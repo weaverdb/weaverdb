@@ -17,10 +17,14 @@ public final class Vector implements Serializable {
     private final int dimension;
 
     public Vector(float[] values) {
+        this(values, true);
+    }
+
+    Vector(float[] values, boolean defensiveCopy) {
         if (values == null) {
             throw new IllegalArgumentException("Vector data cannot be null");
         }
-        this.data = values.clone();
+        this.data = defensiveCopy ? values.clone() : values;
         this.dimension = values.length;
     }
 
@@ -67,8 +71,7 @@ public final class Vector implements Serializable {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof Vector)) return false;
-        Vector vector = (Vector) o;
+        if (!(o instanceof Vector vector)) return false;
         return Arrays.equals(data, vector.data);
     }
 

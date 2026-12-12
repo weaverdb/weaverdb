@@ -10,7 +10,6 @@ import java.lang.invoke.MethodType;
 import java.util.concurrent.ConcurrentHashMap;
 import org.weaverdb.WeaverObjectLoader;
 import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
 /**
@@ -133,18 +132,10 @@ public final class JavaFunctionInvoker {
             Object[] allArgs = parseArguments(argData, argDataLen, numArgsFromProtocol);
 
             Object result;
-            if (isStaticFlag == 1) {
-                result = mh.invokeWithArguments(allArgs);
-            } else {
-                if (allArgs.length == 0) {
-                    throw new IllegalStateException("Instance method called with no receiver argument");
-                }
-                Object receiver = allArgs[0];
-                Object[] methodArgs = (allArgs.length > 1)
-                        ? java.util.Arrays.copyOfRange(allArgs, 1, allArgs.length)
-                        : new Object[0];
-                result = mh.bindTo(receiver).invokeWithArguments(methodArgs);
+            if (isStaticFlag != 1 && allArgs.length == 0) {
+                throw new IllegalStateException("Instance method called with no receiver argument");
             }
+            result = mh.invokeWithArguments(allArgs);
 
             // Write result back using the same protocol (single value)
             writeResult(resultOut, result);
@@ -272,9 +263,7 @@ public final class JavaFunctionInvoker {
             }
             JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_JAVA_OBJECT); off += 4;
             JavaCallProtocol.writeInt4(resultOut, off, serialized.length); off += 4;
-            for (int i = 0; i < serialized.length; i++) {
-                resultOut.set(JAVA_BYTE, off + i, serialized[i]);
-            }
+            JavaCallProtocol.writeBytes(resultOut, off, serialized);
         }
     }
 

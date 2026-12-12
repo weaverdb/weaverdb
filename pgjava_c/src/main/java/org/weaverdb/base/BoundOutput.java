@@ -17,7 +17,7 @@ import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.WritableByteChannel;
 import org.weaverdb.ExecutionException;
-import org.weaverdb.base.JavaConverter;
+import org.weaverdb.WeaverObjectLoader;
 
 /**
  *
@@ -28,6 +28,7 @@ class BoundOutput<T> extends Bound<T> {
     private final int index;
     private String columnName;
     private Object value;
+    private WritableByteChannel channel;
 
     BoundOutput(int index, Class<T> type) throws ExecutionException {
         super(type);
@@ -44,10 +45,18 @@ class BoundOutput<T> extends Bound<T> {
     
     void reset() throws ExecutionException {
         value = null;
+        channel = null;
     }
     
     void set(T value) {
         this.value = value;
+        if (value instanceof WritableByteChannel writable) {
+            this.channel = writable;
+        } else if (value instanceof OutputStream os) {
+            this.channel = Channels.newChannel(os);
+        } else {
+            this.channel = null;
+        }
     }
 
     T get() throws ExecutionException {
@@ -70,12 +79,6 @@ class BoundOutput<T> extends Bound<T> {
                         return getTypeClass().cast(text.charAt(0));
                     }
                     return getTypeClass().cast(value);
-                case Binary:
-                case String:
-                case Boolean:
-                case Integer:
-                case Long:
-                    return getTypeClass().cast(value);
                 case Date:
                     if (getTypeClass() == java.time.Instant.class) {
                         java.time.Instant instant = value instanceof java.time.Instant i
@@ -88,9 +91,7 @@ class BoundOutput<T> extends Bound<T> {
                     }
                     return getTypeClass().cast(value);
                 case Java:
-                    return getTypeClass().cast(JavaConverter.java_out((byte[]) value));
-                case Double:
-                case Float:
+                    return getTypeClass().cast(WeaverObjectLoader.java_out((byte[]) value));
                 default:
                     return getTypeClass().cast(value);
             }
@@ -104,29 +105,23 @@ class BoundOutput<T> extends Bound<T> {
     }
 
     private int pipeOut(java.nio.ByteBuffer data) throws IOException {
-        WritableByteChannel channel = null;
         if (value == null) {
             return -1;
-        } else if (value instanceof OutputStream os) {
-            channel = Channels.newChannel(os);
-        } else if (value instanceof WritableByteChannel w) {
-            channel = w;
         }
 
         if (data == null) { // close op
             channel.close();
             return -1;
-        } else {
-            int consumed = 0;
-            while (data.hasRemaining()) {
-                int part = channel.write(data);
-                if (part >= 0) {
-                    consumed += part;
-                } else {
-                    return part;
-                }
-            }
-            return consumed;
         }
+        int consumed = 0;
+        while (data.hasRemaining()) {
+            int part = channel.write(data);
+            if (part >= 0) {
+                consumed += part;
+            } else {
+                return part;
+            }
+        }
+        return consumed;
     }
 }

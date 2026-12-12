@@ -18,21 +18,20 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/mtpg/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/mtpg/lib)
 
 find_package(Threads REQUIRED)
+find_package(JNI REQUIRED COMPONENTS JVM)
 
 if (ANDROID)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
     set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
-ENDIF ()
+endif()
 
 add_compile_definitions(PG_EXTERN=)
 
-if (APPLE)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fgnu89-inline")
-elseif (CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+if (APPLE OR CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     # Match historical GNU89 inline expectations still present in some headers.
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fgnu89-inline")
-ENDIF()
+endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Expose POSIX/BSD APIs (strdup, etc.) under C99 on glibc.

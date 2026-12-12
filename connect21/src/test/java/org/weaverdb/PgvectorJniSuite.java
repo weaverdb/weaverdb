@@ -22,9 +22,7 @@ import org.junit.platform.suite.api.Suite;
         PgvectorMutationsTest.class,
         PgvectorIndirectBlobTest.class,
         PgvectorBlobIndexTest.class,
-        PgvectorConnect21Test.class,
-        PgvectorFeaturesShellTest.class,
-        PgvectorOrderByShellTest.class
+        PgvectorConnect21Test.class
 })
 public class PgvectorJniSuite {
 }

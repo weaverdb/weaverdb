@@ -1,6 +1,6 @@
 /*-------------------------------------------------------------------------
  *
- * BaseWeaverConnection.cc
+ * BaseWeaverConnection.c
  *	  Base code to connect weaver to java
  *
  * Copyright (c) 2000-2024, Myron Scott  <myron@weaverdb.org>
@@ -11,13 +11,8 @@
  */
 
 #include <jni.h>
-
-#include <sys/stat.h>
-#include <strings.h>
-#include <unistd.h>
-#include <stdlib.h>
-#include <signal.h>
-#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
 
 #include "connectionutil.h"
 
@@ -40,19 +35,14 @@
 #define BINDDATE  org_weaverdb_base_BaseWeaverConnection_bindDate
 #define BINDLONG  org_weaverdb_base_BaseWeaverConnection_bindLong
 #define BINDFUNCTION  org_weaverdb_base_BaseWeaverConnection_bindFunction
-#define BINDSLOT org_weaverdb_base_BaseWeaverConnection_bindSlot
 #define BINDJAVA  org_weaverdb_base_BaseWeaverConnection_bindJava
 #define BINDTEXT  org_weaverdb_base_BaseWeaverConnection_bindText
 #define BINDSTREAM  org_weaverdb_base_BaseWeaverConnection_bindStream
 #define BINDDIRECT  org_weaverdb_base_BaseWeaverConnection_bindDirect
 
-#define JAVA_ERROR -99
-
 static          javacache*      Cache;
 
 static bool                     shuttingdown = false;
-
-extern int                      DebugLvl;
 
 typedef struct commargs {
     JNIEnv*  env;
@@ -67,22 +57,20 @@ static int pipein(void* args,int type, void* buff,int run);
 static int direct_pipeout(void* args,int type,void* buff,int run);
 static int direct_pipein(void* args,int type,void* buff,int run);
 
-#define GETSTMT(pointer) ((StmtMgr)pointer)
+#define GETSTMT(pointer) ((StmtMgr)(intptr_t)(pointer))
 
 static ConnMgr getConnMgr(JNIEnv* env, jobject talker);
-static bool confirmAgent(JNIEnv* env,jobject talker,StmtMgr stmt);
-static jlong  checkError(JNIEnv* env,jobject talker,StmtMgr link);
-static jlong  reportErrorToJava(JNIEnv* env,jobject talker,jlong code, const char* text, const char* state);
+static jlong  checkError(JNIEnv* env, ConnMgr conn, jobject talker, StmtMgr link);
+static jlong  reportErrorToJava(JNIEnv* env, jobject talker, jlong code, const char* text, const char* state);
 static int   translateType(jint type);
 
-static void setInputLink(JNIEnv* env, jobject talkerObject, jlong linkid, CommArgs* userspace);
-static void setOutputLink(JNIEnv* env, jobject talkerObject, jlong linkid, CommArgs* userspace);
+static void setInputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base, CommArgs* userspace);
+static void setOutputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base, CommArgs* userspace);
 
 static ConnMgr allocateWeaver(JNIEnv* env,jstring username,jstring password,jstring database);
 
 JNIEXPORT void JNICALL Java_org_weaverdb_WeaverInitializer_init(JNIEnv *env,jobject talkerObject, jstring jd)
 {
-    JavaVM*   jvm;
     const char*    variables;
 
     shuttingdown = false;
@@ -183,7 +171,7 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_beginTransac
     ConnMgr ref = getConnMgr(env,talkerObject);
 //	mark the beginning of the transaction
     if ( Begin(ref) ) {
-        checkError(env, talkerObject,NULL);
+        checkError(env, ref, talkerObject, NULL);
         return 0;
     } else {
         return GetTransactionId(ref);
@@ -212,33 +200,29 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_prepareState
             short result = ParseStatement(conn, base,pass_stmt);
             (*env)->ReleaseStringUTFChars(env,statement,pass_stmt);
             if (result) {
-                checkError(env, talkerObject, base);
+                checkError(env, conn, talkerObject, base);
                 DestroyWeaverStmtManager(conn, base);
                 base = NULL;
             }
         } else {
             (*env)->ThrowNew(env,Cache->exception,"statement space exhusted");
         }
-        return (jlong)base;
+        return (jlong)(intptr_t)base;
 }
 
-void setInputLink(JNIEnv* env, jobject talkerObject, jlong linkid, CommArgs* userspace)
+static void setInputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base, CommArgs* userspace)
 {
  	const char*        varname;
 
-        ConnMgr        conn = getConnMgr(env, talkerObject);
-        StmtMgr        base = GETSTMT(linkid);
-//  don't need a local ref
-//  root object is held
         jstring theVar = (*env)->GetObjectField(env, userspace->target, Cache->iname);
         jboolean direct = (*env)->IsInstanceOf(env, userspace->target, Cache->boundinchannel);
 
         if ((*env)->IsSameObject(env, theVar, NULL)) {
-            if (!(*env)->ExceptionOccurred(env) ) 
+            if (!(*env)->ExceptionCheck(env) ) 
                 (*env)->ThrowNew(env,Cache->exception,"bind name is null");
             return;
         } else if ((*env)->GetStringLength(env,theVar) > 63) {
-            if (!(*env)->ExceptionOccurred(env) ) 
+            if (!(*env)->ExceptionCheck(env) ) 
                 (*env)->ThrowNew(env,Cache->exception,"bind name is too long");
             return;
         }
@@ -249,24 +233,19 @@ void setInputLink(JNIEnv* env, jobject talkerObject, jlong linkid, CommArgs* use
 
     (*env)->ReleaseStringUTFChars(env,theVar,varname);
 //  report errors
-	checkError(env,talkerObject,base);
+	checkError(env, conn, talkerObject, base);
 }
 
-void setOutputLink(JNIEnv* env, jobject talkerObject, jlong linkid, CommArgs* userspace)
+static void setOutputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base, CommArgs* userspace)
 {
-        //	get proper agent
     jint index = (*env)->GetIntField(env, userspace->target, Cache->oindex);
-
-    ConnMgr        conn = getConnMgr(env, talkerObject);
-    StmtMgr base = GETSTMT(linkid);
     jboolean direct = (*env)->IsInstanceOf(env, userspace->target, Cache->boundoutchannel) || 
         (*env)->IsInstanceOf(env, userspace->target, Cache->boundoutreceiver);
 
-    
     LinkOutput(conn,base,index,userspace->linkType,userspace,direct ? direct_pipeout : transferout);
 
 //  report errors
-    checkError(env,talkerObject,base);
+    checkError(env, conn, talkerObject, base);
 }
 
 
@@ -285,12 +264,12 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_executeState
         callData[x].env = env;
         callData[x].target = instep;
         callData[x].linkType = translateType((*env)->CallIntMethod(env, instep, Cache->itypeid));
-        setInputLink(env, talkerObject, linkid, &callData[x]);
+        setInputLink(env, conn, talkerObject, ref, &callData[x]);
      }     
 // exec
     if ( Exec(conn, ref) ) {
 // report errors
-        checkError(env,talkerObject,ref);
+        checkError(env, conn, talkerObject, ref);
         return 0;
     } else {
         return Count(ref);
@@ -312,13 +291,13 @@ JNIEXPORT jboolean JNICALL Java_org_weaverdb_base_BaseWeaverConnection_fetchResu
         callData[x].env = env;
         callData[x].target = instep;
         callData[x].linkType = translateType((*env)->CallIntMethod(env, instep, Cache->otypeid));
-        setOutputLink(env, talkerObject, linkid, &callData[x]);
+        setOutputLink(env, conn, talkerObject, ref, &callData[x]);
     }
 //	fetch        
 //  pass results to java if there are no errors
     if ( Fetch(conn, ref) ) {
 // report errors
-        checkError(env,talkerObject,ref);
+        checkError(env, conn, talkerObject, ref);
         return JNI_FALSE;
     } else {
         return JNI_TRUE;
@@ -336,13 +315,11 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_cancelTransac
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_prepareTransaction(JNIEnv *env, jobject talkerObject)
 {
-    //	get proper agent	
-        ConnMgr base = getConnMgr(env,talkerObject);
+    ConnMgr base = getConnMgr(env,talkerObject);
 	
-// prepase statement for commit
+    /* prepare transaction for commit */
 	if ( Prepare(base) ) {
-// report errors
-	    checkError(env,talkerObject,NULL);
+	    checkError(env, base, talkerObject, NULL);
 	}
 }
 
@@ -350,24 +327,22 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_prepareTransa
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_commitTransaction
   (JNIEnv *env, jobject talkerObject)
 {
-    //	get proper agent	
-        ConnMgr base = getConnMgr(env,talkerObject);
+    ConnMgr base = getConnMgr(env,talkerObject);
         
-//  commit the previous statement
+    /* commit the current transaction */
 	if ( Commit(base) ) {
-            checkError(env,talkerObject,NULL);
+        checkError(env, base, talkerObject, NULL);
 	}
 }
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_abortTransaction
   (JNIEnv *env, jobject talkerObject)
 {
-    //	get proper agent	
-        ConnMgr base = getConnMgr(env,talkerObject);
+    ConnMgr base = getConnMgr(env,talkerObject);
 
-//  commit the previous statement
+    /* abort the current transaction */
 	if ( Rollback(base) ) {
-		checkError(env,talkerObject,NULL);
+		checkError(env, base, talkerObject, NULL);
 	}
 }
 
@@ -375,13 +350,11 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_abortTransact
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_beginProcedure
   (JNIEnv *env, jobject talkerObject)
 {
-    //	get proper agent	
-        ConnMgr base = getConnMgr(env,talkerObject);
+    ConnMgr base = getConnMgr(env,talkerObject);
 
-//  commit the previous statement
+    /* begin procedure block */
 	if ( BeginProcedure(base) ) {
-// report errors
-		checkError(env,talkerObject,NULL);
+		checkError(env, base, talkerObject, NULL);
 	}
 }
 
@@ -389,12 +362,11 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_beginProcedur
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_endProcedure
   (JNIEnv *env, jobject talkerObject)
 {
-    //	get proper agent	
-        ConnMgr base = getConnMgr(env,talkerObject);
-//  commit the previous statement
+    ConnMgr base = getConnMgr(env,talkerObject);
+
+    /* end procedure block */
 	if ( EndProcedure(base) ) {
-// report errors
-		checkError(env,talkerObject,NULL);
+		checkError(env, base, talkerObject, NULL);
 	}
 }
 
@@ -440,7 +412,7 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_streamExec
     (*env)->ReleaseStringUTFChars(env,statement,state);
 
     if (rc != 0) {
-        checkError(env,talkerObject,NULL);
+        checkError(env, base, talkerObject, NULL);
     }
 
     DisconnectStdIO(base);
@@ -452,10 +424,10 @@ static ConnMgr getConnMgr(JNIEnv* env, jobject talker) {
         ref = NULL;
     } else {
         jlong pointer = (*env)->GetLongField(env,talker,Cache->nativePointer);
-        ref = (ConnMgr)pointer;
+        ref = (ConnMgr)(intptr_t)pointer;
 
         if ( !IsValid(ref) ) {
-            if (!(*env)->ExceptionOccurred(env) ) {
+            if (!(*env)->ExceptionCheck(env) ) {
                 (*env)->ThrowNew(env,Cache->exception,"agent not valid");   
             }
             ref = NULL;
@@ -464,11 +436,11 @@ static ConnMgr getConnMgr(JNIEnv* env, jobject talker) {
     return ref;
 }
 
-static jlong checkError(JNIEnv* env,jobject talkerObject,StmtMgr base)
+static jlong checkError(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base)
 {
         const char* errtxt;
         const char* statetxt;
-        jlong code = ReportError(getConnMgr(env, talkerObject), base, &errtxt, &statetxt);
+        jlong code = ReportError(conn, base, &errtxt, &statetxt);
         return reportErrorToJava(env, talkerObject, code, errtxt, statetxt);
 }
 
@@ -493,11 +465,6 @@ static jlong reportErrorToJava(JNIEnv* env,jobject talkerObject,jlong code, cons
     }
 	
     return code;
-}
-
-static bool confirmAgent(JNIEnv* env,jobject talker,StmtMgr stmt) {
-    if ( stmt == NULL ) return false;
-    return true;
 }
 
 static int transferin(void* arg,int type, void* buff,int run)

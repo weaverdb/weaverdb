@@ -832,11 +832,11 @@ CreateGroup(CreateGroupStmt *stmt)
 void
 AlterGroup(AlterGroupStmt *stmt, const char *tag)
 {
+#ifndef NOARRAY
 	Relation	pg_group_rel;
 	TupleDesc	pg_group_dsc;
 	HeapTuple	group_tuple;
 
-#ifndef NOARRAY
 	/*
 	 * Make sure the user can do this.
 	 */

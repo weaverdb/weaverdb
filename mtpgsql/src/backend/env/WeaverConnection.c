@@ -53,7 +53,6 @@
 #include "access/printtup.h"
 #include "access/htup.h"
 #include "parser/gramparse.h"
-#include "executor/executor.h"
 #include "catalog/heap.h"
 #include "utils/temprel.h"
 #include "parser/parse_coerce.h"
@@ -855,8 +854,6 @@ WFetch(OpaquePreparedStatement plan) {
         return GETERROR(connection);
     }
     READY(connection, err, false);
-
-    int pos = 0;
 
     if (plan->stage != STMT_FETCH) {
         elog(ERROR, "statement must be executed first executed");

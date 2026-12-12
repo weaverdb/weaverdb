@@ -10,15 +10,10 @@
  *-------------------------------------------------------------------------
  */
 
-/*
- * ByteWellInputStream.java
- *
- * Created on September 14, 2004, 8:24 PM
- */
-
 package org.weaverdb;
 
-import java.io.*;
+import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 /**
  *
  * @author  mscott
@@ -30,8 +25,7 @@ public class ByteWellOutputStream extends ByteArrayOutputStream {
     }
 
     public byte[] getByteWell() {
-        byte[] pass = new byte[count];
-        System.arraycopy(buf,0,pass,0,count);
+        byte[] pass = Arrays.copyOf(buf, count);
         count = 0;
         return pass;
     }

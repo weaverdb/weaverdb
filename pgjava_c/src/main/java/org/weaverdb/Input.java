@@ -40,17 +40,17 @@ public class Input<T> {
     }
     
     @FunctionalInterface
-    public static interface Setter<T> {
+    public interface Setter<T> {
         void value(T value) throws ExecutionException;
     }
     
     @FunctionalInterface
-    public static interface Channel<T> {
+    public interface Channel<T> {
         void transform(T value, WritableByteChannel c) throws IOException;
     }    
     
     @FunctionalInterface
-    public static interface Stream<T> {
+    public interface Stream<T> {
         void transform(T value, OutputStream c) throws IOException;
     }  
 }
