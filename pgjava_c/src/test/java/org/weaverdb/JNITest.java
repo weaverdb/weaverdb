@@ -577,7 +577,13 @@ public class JNITest {
     public void testStreamErrorMessage() throws Exception {
         try (DBReference conn = DBReferenceManager.connect("test")) {
             conn.setStandardOutput(System.out);
-            conn.stream("select * from faketable");
+            try {
+                conn.stream("select * from faketable");
+                Assertions.fail("expected stream of a missing relation to throw");
+            } catch (ExecutionException ee) {
+                ee.printStackTrace();
+                Assertions.assertTrue(ee.getMessage().contains("faketable"));
+            }
         }
     }
     
