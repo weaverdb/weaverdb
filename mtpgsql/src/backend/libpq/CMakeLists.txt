@@ -8,10 +8,10 @@ add_library(libpq OBJECT be-dumpdata.c be-pqexec.c portal.c portalbuf.c
 if (CMAKE_SYSTEM_NAME STREQUAL "Android")
     target_compile_definitions(libpq PRIVATE ANDROID NOCRYPT)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    target_compile_definitions(libpq PRIVATE MACOSX NOCUSERID)
+    target_compile_definitions(libpq PRIVATE NOCUSERID)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # glibc moved crypt() to libcrypt; networking auth is largely unused here.
-    target_compile_definitions(libpq PRIVATE LINUX NOCRYPT)
+    target_compile_definitions(libpq PRIVATE NOCRYPT)
 endif()
 
 add_dependencies(libpq fmgrtab)

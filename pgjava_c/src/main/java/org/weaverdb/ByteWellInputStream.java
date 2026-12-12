@@ -18,7 +18,7 @@
 
 package org.weaverdb;
 
-import java.io.*;
+import java.io.ByteArrayInputStream;
 /**
  *
  * @author  mscott

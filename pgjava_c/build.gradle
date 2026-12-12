@@ -23,10 +23,6 @@ base {
     archivesName = 'weaver'
 }
 
-jar {
-    archiveBaseName = 'weaver'
-}
-
 javadoc {
     source = sourceSets.main.java
     exclude "org/weaverdb/sample/**"
@@ -35,8 +31,6 @@ javadoc {
 }
 
 dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.7.1'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testImplementation 'com.drewnoakes:metadata-extractor:2.19.0'
 }
 
@@ -46,15 +40,6 @@ java {
     }
     withSourcesJar()
     withJavadocJar()
-}
-
-jar {
-    manifest {
-        attributes (
-            "Runtime-Version": Runtime.version(),
-            "Language-Version": project.java.toolchain.languageVersion
-        )
-    }
 }
 
 tasks.named('test', Test) {
@@ -79,7 +64,7 @@ tasks.named('test', Test) {
         languageVersion = JavaLanguageVersion.of(25)
     }
 
-    jvmArgs '-verbose:jni', '--enable-native-access=ALL-UNNAMED'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
     testLogging {
         events "passed"
         if (System.getProperty('weaver.crash.stdlog')) {
@@ -99,7 +84,6 @@ tasks.register('indexHeapCrashLong', Test) {
     }
     maxParallelForks = 1
     systemProperty 'java.library.path', rootProject.file('build_test/mtpg/lib').absolutePath
-    systemProperty 'weaver.repo.root', rootProject.projectDir.absolutePath
     ['weaver.crash.rounds', 'weaver.crash.duration.sec', 'weaver.crash.seed',
      'weaver.crash.scenario', 'weaver.crash.include.writes', 'weaver.crash.keep',
      'weaver.crash.timeout.sec', 'weaver.crash.recover.jvms', 'weaver.sortmem',
@@ -119,12 +103,6 @@ tasks.register('indexHeapCrashLong', Test) {
     testLogging {
         events 'passed', 'failed', 'standardOut', 'standardError'
         showStandardStreams = true
-    }
-}
-
-tasks.register('printClasspath') {
-    doLast {
-        configurations.testRuntimeClasspath.each { println it }
     }
 }
 

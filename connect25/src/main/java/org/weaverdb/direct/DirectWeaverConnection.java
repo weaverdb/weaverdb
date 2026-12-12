@@ -575,12 +575,13 @@ class DirectWeaverConnection implements DBReference {
         }
     }
 
+    static final FunctionDescriptor TRANSFER_DESC =
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
+
     private void streamExec(String statement) throws ExecutionException {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment in = LINKER.upcallStub(PIPEIN.bindTo(this),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT), arena);
-            MemorySegment out = LINKER.upcallStub(PIPEOUT.bindTo(this),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT), arena);
+            MemorySegment in = LINKER.upcallStub(PIPEIN.bindTo(this), TRANSFER_DESC, arena);
+            MemorySegment out = LINKER.upcallStub(PIPEOUT.bindTo(this), TRANSFER_DESC, arena);
             MemorySegment stmtSeg = arena.allocateFrom(statement);
             try {
                 WConnectStdIO.invokeExact(nativePointer, MemorySegment.NULL, in, out);
@@ -624,10 +625,7 @@ class DirectWeaverConnection implements DBReference {
         }
         String msg = null;
         if (!text.equals(MemorySegment.NULL)) {
-            try (Arena a = Arena.ofConfined()) {
-                text = text.reinterpret(256, a, null);
-                msg = text.getString(0);
-            }
+            msg = text.reinterpret(256).getString(0);
         }
         if (msg == null || msg.isEmpty()) {
             if (fetchCode != 0) {
@@ -660,9 +658,6 @@ class DirectWeaverConnection implements DBReference {
 
         private DirectWeaverStatement(String statement) throws ExecutionException {
             link = prepareStatement(statement);
-            if (link.equals(MemorySegment.NULL)) {
-                throw new ExecutionException("statement parsing error");
-            }
             raw = statement;
         }
         
@@ -720,7 +715,7 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
-            DirectOutputChannel<T> channel = new DirectOutputChannel<>(this, transformer, index, transform);
+            DirectOutputChannel<T> channel = new DirectOutputChannel<>(transformer, index, transform);
             Optional.ofNullable(outputs.put(index, channel)).ifPresent(DirectOutput::deactivate);
             try {
                 check((long)WOutputTransfer.invokeExact(link, (short)index, channel.getType(), MemorySegment.NULL, channel.createUpcallStub()));
@@ -739,7 +734,7 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
-            DirectOutputReceiver<T> receiver = new DirectOutputReceiver<>(this, index, cstor);
+            DirectOutputReceiver<T> receiver = new DirectOutputReceiver<>(index, cstor);
             Optional.ofNullable(outputs.put(index, receiver)).ifPresent(DirectOutput::deactivate);
             try {
                 check((long)WOutputTransfer.invokeExact(link, (short)index, receiver.getType(), MemorySegment.NULL, receiver.createUpcallStub()));

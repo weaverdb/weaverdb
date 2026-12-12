@@ -18,7 +18,6 @@ import java.io.InputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.ReadableByteChannel;
 import org.weaverdb.ExecutionException;
-import org.weaverdb.base.JavaConverter;
 
 /**
  *
@@ -50,24 +49,15 @@ class BoundInput<T> extends Bound<T> {
         
         switch (getType()) {
             case BLOB:
+            case Binary:
                 if (value instanceof InputStream is) {
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    byte[] buff = new byte[1024];
-                    try {
-                        int read = is.read(buff);
-                        while (read >= 0) {
-                            out.write(buff, 0, read);
-                            read = is.read(buff);
-                        }
-                    } catch (IOException ioe) {
-                    }
-                    this.value = out.toByteArray();
-                } else if (value instanceof ByteArrayOutputStream is) {
-                    this.value = is.toByteArray();
+                    this.value = readStreamBytes(is);
+                } else if (value instanceof ByteArrayOutputStream baos) {
+                    this.value = baos.toByteArray();
                 } else if (value instanceof byte[]) {
                     this.value = value;
                 } else {
-                    throw new ExecutionException("invalid type conversion for BLOB from " + value.getClass().getName());
+                    throw new ExecutionException("invalid type conversion for " + getType() + " from " + value.getClass().getName());
                 }
                 break;
             case Direct:
@@ -79,29 +69,6 @@ class BoundInput<T> extends Bound<T> {
                     this.value = character;
                 } else {
                     throw new ExecutionException("invalid type conversion for Character from " + value.getClass().getName());
-                }
-                break;
-
-            case Binary:
-                if (value instanceof InputStream is) {
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    byte[] buff = new byte[1024];
-                    try {
-                        int read = is.read(buff);
-                        while (read >= 0) {
-                            out.write(buff, 0, read);
-                            read = is.read(buff);
-                        }
-                    } catch (IOException ioe) {
-                    }
-                    this.value = out.toByteArray();
-                } else if (value instanceof ByteArrayOutputStream) {
-                    ByteArrayOutputStream is = (ByteArrayOutputStream) value;
-                    this.value = is.toByteArray();
-                } else if (value instanceof byte[]) {
-                    this.value = value;
-                } else {
-                    throw new ExecutionException("invalid type conversion for Binary from " + value.getClass().getName());
                 }
                 break;
 
@@ -173,6 +140,14 @@ class BoundInput<T> extends Bound<T> {
             set(getTypeClass().cast(obj));
         } catch (ClassCastException cast) {
             throw new ExecutionException(cast);
+        }
+    }
+
+    private static byte[] readStreamBytes(InputStream is) {
+        try {
+            return is.readAllBytes();
+        } catch (IOException ioe) {
+            return new byte[0];
         }
     }
 

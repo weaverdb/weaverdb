@@ -28,7 +28,8 @@ mtpgsql/src/backend/parser/parse.h
 mtpgsql/src/backend/parser/scan.c
 mtpgsql/src/backend/utils/fmgrtab.c
 mtpgsql/src/include/parser/parse.h
-**/bin/
+/*/bin/
+build/**/bin/
 /pgjava_c/repo/
 /build_test/
 hs_err_*.log

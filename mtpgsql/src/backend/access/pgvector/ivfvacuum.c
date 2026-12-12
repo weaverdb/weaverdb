@@ -392,18 +392,16 @@ ivfflat_recoverpage(Relation index, BlockNumber blkno)
 	if (ndeletable > 0)
 	{
 		PageIndexMultiDelete(page, deletable, ndeletable);
+		empty = PageIsNew(page) || PageIsEmpty(page);
 		IvfflatCommitBuffer(index, buf);
 	}
 	else
+	{
+		empty = PageIsNew(page) || PageIsEmpty(page);
 		UnlockReleaseBuffer(buf);
+	}
 
 	RelationClose(heaprel);
-
-	buf = ReadBuffer(index, blkno);
-	LockBuffer(index, buf, BUFFER_LOCK_SHARE);
-	page = BufferGetPage(buf);
-	empty = PageIsNew(page) || PageIsEmpty(page);
-	UnlockReleaseBuffer(buf);
 
 	return empty ? blkno : InvalidBlockNumber;
 }

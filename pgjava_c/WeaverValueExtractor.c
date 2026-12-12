@@ -10,15 +10,8 @@
  *-------------------------------------------------------------------------
  */
 #include <jni.h>
-
-#include <sys/stat.h>
-#include <strings.h>
+#include <stdio.h>
 #include <string.h>
-#include <unistd.h>
-#include <stdlib.h>
-#include <signal.h>
-#include <pthread.h>
-#include <math.h>
 
 #include "WeaverStmtManager.h"
 #include "WeaverValueExtractor.h"
@@ -73,15 +66,11 @@ javacache*  CreateCache(JNIEnv* env) {
         CachedClasses.otypeid = (*env)->GetMethodID(env,CachedClasses.boundout,"getTypeId","()I");
         /*  output types */
         CachedClasses.floattype = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"java/lang/Float"));
-        CachedClasses.floattoint = (*env)->GetStaticMethodID(env,CachedClasses.floattype,"floatToIntBits","(F)I");
         CachedClasses.floatvalue = (*env)->GetMethodID(env,CachedClasses.floattype,"floatValue","()F");
-        CachedClasses.inttofloat = (*env)->GetStaticMethodID(env,CachedClasses.floattype,"intBitsToFloat","(I)F");
         CachedClasses.createfloat = (*env)->GetMethodID(env,CachedClasses.floattype,"<init>","(F)V");
 
         CachedClasses.doubletype = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"java/lang/Double"));
-        CachedClasses.doubletolong = (*env)->GetStaticMethodID(env,CachedClasses.doubletype,"doubleToLongBits","(D)J");
         CachedClasses.doublevalue = (*env)->GetMethodID(env,CachedClasses.doubletype,"doubleValue","()D");
-        CachedClasses.longtodouble = (*env)->GetStaticMethodID(env,CachedClasses.doubletype,"longBitsToDouble","(J)D");
         CachedClasses.createdouble = (*env)->GetMethodID(env,CachedClasses.doubletype,"<init>","(D)V");
         
         CachedClasses.booltype = (*env)->NewGlobalRef(env,(*env)->FindClass(env,"java/lang/Boolean"));
@@ -142,40 +131,29 @@ int PassInValue(JNIEnv* env,int passType,jobject object,void* data, int length) 
 	{
             case INT2TYPE:
                 return ExtractShortValue(env,object,data,length);
-                break;
             case INT4TYPE:
                 return ExtractIntValue(env,object,data,length);
-                break;
             case VARCHARTYPE:
                 return ExtractStringValue(env,object,data,length);
-                break;
             case CHARTYPE:
                 return ExtractCharacterValue(env,object,data,length);
-                break;
             case BOOLTYPE:
                 return ExtractBooleanValue(env,object,data,length);
-                break;
             case BYTEATYPE:
                 return ExtractByteArrayValue(env,object,data,length);
-                break;
             case TIMESTAMPTYPE:
                 return ExtractDateValue(env,object,data,length);
-                break;
             case DOUBLETYPE:
                 return ExtractDoubleValue(env,object,data,length);
-                break;
             case FLOATTYPE:
                 return ExtractFloatValue(env,object,data,length);
-                break;
             case LONGTYPE:
                 return ExtractLongValue(env,object,data,length);
-                break;
             case BLOBTYPE:
             case TEXTTYPE:
             case SLOTTYPE:
             case JAVATYPE:
                 return ExtractByteArrayValue(env,object,data,length);
-                break;
             case STREAMTYPE:
                 /* should not get here */
                 break;
@@ -222,8 +200,7 @@ int
 ExtractStringValue(JNIEnv* env, jobject target, void* data, int max) {
     jsize           len = 0;
     jstring         value;
-    const char*          buffer;
-    int             written;
+    const char*     buffer;
             
     if ((*env)->IsInstanceOf(env,target,Cache->stringtype)) {
         value = (jstring)target;
@@ -356,16 +333,11 @@ ExtractByteArrayValue(JNIEnv* env, jobject target, void* data, int len) {
 
 static int ExtractBytes(JNIEnv* env,jbyteArray target,void* data, int len) {
     jsize       length = (*env)->GetArrayLength(env,target);
-    jboolean    copy;
-    jbyte*      buffer;
     if (data != NULL) {
         if (len < length) {
             return TRUNCATION_VALUE;
-        } else {
-            buffer = (*env)->GetByteArrayElements(env,target,&copy);
-            MoveData(data,buffer,length);
-            (*env)->ReleaseByteArrayElements(env,target,buffer,JNI_ABORT);
         }
+        (*env)->GetByteArrayRegion(env, target, 0, length, (jbyte*) data);
     }
     return length;
 }

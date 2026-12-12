@@ -1109,18 +1109,14 @@ hnsw_recoverpage(Relation index, BlockNumber blkno)
 	if (checks != NULL)
 		pfree(checks);
 
+	empty = PageIsNew(page) || PageIsEmpty(page);
+
 	if (changed)
 		HnswWriteBuffer(index, buf);
 	else
 		UnlockReleaseBuffer(buf);
 
 	RelationClose(heaprel);
-
-	buf = ReadBuffer(index, blkno);
-	LockBuffer(index, buf, BUFFER_LOCK_SHARE);
-	page = BufferGetPage(buf);
-	empty = PageIsNew(page) || PageIsEmpty(page);
-	UnlockReleaseBuffer(buf);
 
 	return empty ? blkno : InvalidBlockNumber;
 }

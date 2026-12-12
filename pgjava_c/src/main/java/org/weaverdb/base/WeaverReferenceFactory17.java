@@ -1,6 +1,6 @@
 /*-------------------------------------------------------------------------
  *
- *	WeaverConnectionFactory17.java
+ *	WeaverReferenceFactory17.java
  *
  * Copyright (c) 2000-2024, Myron Scott  <myron@weaverdb.org>
  *
@@ -13,8 +13,8 @@
 
 package org.weaverdb.base;
 
-import org.weaverdb.*;
-import org.weaverdb.base.BaseWeaverConnection;
+import org.weaverdb.DBReference;
+import org.weaverdb.DBReferenceFactory;
 
 public class WeaverReferenceFactory17 implements DBReferenceFactory {
     

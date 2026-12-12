@@ -22,7 +22,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.WritableByteChannel;
 import java.util.function.Supplier;
 import org.weaverdb.ExecutionException;
-import org.weaverdb.Statement;
 
 
 class DirectOutputReceiver<T extends WritableByteChannel> extends DirectOutput<WritableByteChannel> {
@@ -41,7 +40,7 @@ class DirectOutputReceiver<T extends WritableByteChannel> extends DirectOutput<W
 
     private final Supplier<T> type;
 
-    DirectOutputReceiver(Statement fc, int index, Supplier<T> type) throws ExecutionException {
+    DirectOutputReceiver(int index, Supplier<T> type) throws ExecutionException {
         super(index, WritableByteChannel.class);
         this.type = type;
     }

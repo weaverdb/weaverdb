@@ -1,4 +1,5 @@
 
+add_subdirectory(utils/simd)
 add_subdirectory(access)
 add_subdirectory(bootstrap)
 add_subdirectory(catalog)
@@ -75,7 +76,6 @@ add_library(weaver SHARED empty.c)
 # WCancel -> JavaInterruptRunningThread -> JNI_GetCreatedJavaVMs (java.c).
 # Darwin ld pulls archive members via the export list. ELF needs
 # --whole-archive, and both need libjvm for that symbol.
-find_package(JNI REQUIRED COMPONENTS JVM)
 if (APPLE)
     target_link_libraries(weaver PRIVATE mtpg JNI::JVM)
 else()
@@ -88,19 +88,13 @@ target_link_libraries(weaver PUBLIC Threads::Threads m)
 
 # Export maps differ by object format: Mach-O uses -exported_symbols_list with
 # underscored names; ELF uses a GNU version script.
+target_compile_definitions(weaver PRIVATE LIB_EXTERN=extern)
 if (APPLE)
-    target_compile_definitions(weaver PRIVATE LIB_EXTERN=extern)
     target_link_options(weaver PRIVATE
         -fvisibility=hidden
         -exported_symbols_list ${CMAKE_CURRENT_SOURCE_DIR}/clang_mapfile.txt)
-elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_compile_definitions(weaver PRIVATE LIB_EXTERN=extern)
-    target_link_options(weaver PRIVATE
-        -fvisibility=hidden
-        "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/mapfile.txt")
 else()
-    # Other ELF-like toolchains: use a GNU version script.
-    target_compile_definitions(weaver PRIVATE LIB_EXTERN=extern)
+    # ELF-like toolchains: use a GNU version script.
     target_link_options(weaver PRIVATE
         -fvisibility=hidden
         "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/mapfile.txt")
@@ -108,10 +102,6 @@ endif()
 
 target_include_directories(mtpg INTERFACE ../include/interface)
 target_include_directories(weaver INTERFACE ../include/interface)
-target_include_directories(mtpg INTERFACE utils/simd)  # for SIMD helpers
-target_include_directories(weaver INTERFACE utils/simd)
-target_include_directories(mtpg INTERFACE access/pgvector)
-target_include_directories(weaver INTERFACE access/pgvector)
 
 add_executable(postgres 
     $<TARGET_OBJECTS:main> 

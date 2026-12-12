@@ -13,7 +13,6 @@
 package org.weaverdb.direct;
 
 import java.io.IOException;
-import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -76,9 +75,8 @@ class DirectInputChannel<T> extends DirectInput<ReadableByteChannel> {
         if (varSize < 0 || var == null || var.address() == 0) {
             return channel != null ? 1 : DirectWeaverConnection.NULL_VALUE;
         }
-        try (Arena a = Arena.ofConfined()) {
-            var = var.reinterpret(varSize, a, null);
-            ByteBuffer bb = var.asByteBuffer();
+        try {
+            ByteBuffer bb = var.reinterpret(varSize).asByteBuffer();
             return channel.read(bb);
         } catch (IOException io) {
             return -1;

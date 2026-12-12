@@ -78,12 +78,35 @@ pgvector_make_indexinfo(int natts, AttrNumber *attnum, FuncIndexInfo *finfo)
 	return info;
 }
 
-typedef struct IvfflatBulkDelState
+typedef struct PgvectorBulkDelState
 {
 	int			delcount;
 	ItemPointerData *items;
-	int			cursor;
-} IvfflatBulkDelState;
+} PgvectorBulkDelState;
+
+static int
+pgvector_cmp_itemptr(const void *left, const void *right)
+{
+	BlockNumber lblk = ItemPointerGetBlockNumber((ItemPointer) left);
+	BlockNumber rblk = ItemPointerGetBlockNumber((ItemPointer) right);
+	OffsetNumber loff,
+				roff;
+
+	if (lblk < rblk)
+		return -1;
+	if (lblk > rblk)
+		return 1;
+
+	loff = ItemPointerGetOffsetNumber((ItemPointer) left);
+	roff = ItemPointerGetOffsetNumber((ItemPointer) right);
+
+	if (loff < roff)
+		return -1;
+	if (loff > roff)
+		return 1;
+
+	return 0;
+}
 
 static InsertIndexResult
 pgvector_new_insert_result(void)
@@ -96,18 +119,15 @@ pgvector_new_insert_result(void)
 }
 
 static bool
-ivfflat_bulkdel_callback(void *tid, void *state)
+pgvector_bulkdel_callback(void *tid, void *state)
 {
-	IvfflatBulkDelState *st = (IvfflatBulkDelState *) state;
-	ItemPointer htid = (ItemPointer) tid;
-	int			i;
+	PgvectorBulkDelState *st = (PgvectorBulkDelState *) state;
 
-	for (i = 0; i < st->delcount; i++)
-	{
-		if (ItemPointerEquals(htid, &st->items[i]))
-			return true;
-	}
-	return false;
+	if (st->delcount <= 0 || st->items == NULL)
+		return false;
+
+	return bsearch(tid, st->items, (size_t) st->delcount,
+				   sizeof(ItemPointerData), pgvector_cmp_itemptr) != NULL;
 }
 
 void
@@ -214,16 +234,19 @@ ivfflatbulkdelete(Relation rel, int delcount, ItemPointerData *del_heappointers)
 {
 	IndexVacuumInfo info;
 	IndexBulkDeleteResult *stats;
-	IvfflatBulkDelState st;
+	PgvectorBulkDelState st;
 
 	memset(&info, 0, sizeof(info));
 	info.index = rel;
 
+	if (delcount > 1 && del_heappointers != NULL)
+		qsort(del_heappointers, (size_t) delcount, sizeof(ItemPointerData),
+			  pgvector_cmp_itemptr);
+
 	st.delcount = delcount;
 	st.items = del_heappointers;
-	st.cursor = 0;
 
-	stats = ivfflat_bulkdeleteindex(&info, NULL, ivfflat_bulkdel_callback, &st);
+	stats = ivfflat_bulkdeleteindex(&info, NULL, pgvector_bulkdel_callback, &st);
 	if (stats == NULL)
 		return 0;
 	return (TupleCount) stats->tuples_removed;
@@ -260,27 +283,6 @@ ivfflatdelete(Relation rel, ItemPointer tid)
 }
 
 /* -------- HNSW PG7 entry points -------- */
-
-typedef struct HnswBulkDelState
-{
-	int			delcount;
-	ItemPointerData *items;
-} HnswBulkDelState;
-
-static bool
-hnsw_bulkdel_callback(void *tid, void *state)
-{
-	HnswBulkDelState *st = (HnswBulkDelState *) state;
-	ItemPointer htid = (ItemPointer) tid;
-	int			i;
-
-	for (i = 0; i < st->delcount; i++)
-	{
-		if (ItemPointerEquals(htid, &st->items[i]))
-			return true;
-	}
-	return false;
-}
 
 void
 hnswbuild(Relation heap,
@@ -391,15 +393,19 @@ hnswbulkdelete(Relation rel, int delcount, ItemPointerData *del_heappointers)
 {
 	IndexVacuumInfo info;
 	IndexBulkDeleteResult *stats;
-	HnswBulkDelState st;
+	PgvectorBulkDelState st;
 
 	memset(&info, 0, sizeof(info));
 	info.index = rel;
 
+	if (delcount > 1 && del_heappointers != NULL)
+		qsort(del_heappointers, (size_t) delcount, sizeof(ItemPointerData),
+			  pgvector_cmp_itemptr);
+
 	st.delcount = delcount;
 	st.items = del_heappointers;
 
-	stats = hnsw_bulkdeleteindex(&info, NULL, hnsw_bulkdel_callback, &st);
+	stats = hnsw_bulkdeleteindex(&info, NULL, pgvector_bulkdel_callback, &st);
 	if (stats == NULL)
 		return 0;
 	return (TupleCount) stats->tuples_removed;
@@ -441,7 +447,6 @@ pgvector_bind_index_orderby(IndexScanDesc scan, Oid relam, Expr *orderExpr,
 {
 	ScanKeyData orderKey;
 	Expr	   *expr;
-	Oper	   *oper;
 	List	   *arglist;
 	Datum		val;
 	bool		isnull;
@@ -456,7 +461,6 @@ pgvector_bind_index_orderby(IndexScanDesc scan, Oid relam, Expr *orderExpr,
 	if (expr->opType != OP_EXPR || !IsA(expr->oper, Oper))
 		return;
 
-	oper = (Oper *) expr->oper;
 	val = (Datum) 0;
 	isnull = true;
 

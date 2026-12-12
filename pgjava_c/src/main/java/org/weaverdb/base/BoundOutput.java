@@ -17,7 +17,6 @@ import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.WritableByteChannel;
 import org.weaverdb.ExecutionException;
-import org.weaverdb.base.JavaConverter;
 
 /**
  *
@@ -70,12 +69,6 @@ class BoundOutput<T> extends Bound<T> {
                         return getTypeClass().cast(text.charAt(0));
                     }
                     return getTypeClass().cast(value);
-                case Binary:
-                case String:
-                case Boolean:
-                case Integer:
-                case Long:
-                    return getTypeClass().cast(value);
                 case Date:
                     if (getTypeClass() == java.time.Instant.class) {
                         java.time.Instant instant = value instanceof java.time.Instant i
@@ -89,8 +82,6 @@ class BoundOutput<T> extends Bound<T> {
                     return getTypeClass().cast(value);
                 case Java:
                     return getTypeClass().cast(JavaConverter.java_out((byte[]) value));
-                case Double:
-                case Float:
                 default:
                     return getTypeClass().cast(value);
             }

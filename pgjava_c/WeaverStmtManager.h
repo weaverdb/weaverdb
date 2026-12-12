@@ -16,7 +16,6 @@
 #include "WeaverInterface.h"
 
   
-#define MAX_FIELDS  32
 #define MAX_STATEMENTS 8196
 
 typedef struct bound *  Bound;
@@ -52,8 +51,6 @@ short Prepare( ConnMgr );
 short BeginProcedure( ConnMgr );
 short EndProcedure( ConnMgr );
 
-short UserLock(ConnMgr, StmtMgr , const char* grouptolock,uint32_t val,char lock);
-
 void     ConnectStdIO(ConnMgr ,void* args,transferfunc pipein,transferfunc pipeout);
 void     DisconnectStdIO(ConnMgr );
 
@@ -66,7 +63,6 @@ long Count( StmtMgr  );
 Input LinkInput(ConnMgr conn, StmtMgr mgr, const char* var, short type, void* data, transferfunc func);
 Output LinkOutput(ConnMgr conn, StmtMgr mgr, int index, short type, void* data, transferfunc func);
 
-short DelegateError(StmtMgr ,const char* state,const char* text,int code);
 short CheckForErrors(ConnMgr, StmtMgr );
 
 long ReportError(ConnMgr, StmtMgr, const char** text, const char** state);

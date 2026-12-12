@@ -10,7 +10,6 @@ import java.lang.invoke.MethodType;
 import java.util.concurrent.ConcurrentHashMap;
 import org.weaverdb.WeaverObjectLoader;
 import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
 /**
@@ -272,9 +271,7 @@ public final class JavaFunctionInvoker {
             }
             JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_JAVA_OBJECT); off += 4;
             JavaCallProtocol.writeInt4(resultOut, off, serialized.length); off += 4;
-            for (int i = 0; i < serialized.length; i++) {
-                resultOut.set(JAVA_BYTE, off + i, serialized[i]);
-            }
+            JavaCallProtocol.writeBytes(resultOut, off, serialized);
         }
     }
 

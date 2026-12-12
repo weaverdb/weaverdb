@@ -31,17 +31,14 @@ public final class BitVector {
             throw new IllegalArgumentException("bit length must be at least 1");
         }
         int bytes = (bits.length + 7) / 8;
-        byte[] packed = new byte[bytes];
+        byte[] out = new byte[Integer.BYTES + bytes];
+        ByteBuffer.wrap(out).order(ByteOrder.nativeOrder()).putInt(bits.length);
         for (int i = 0; i < bits.length; i++) {
             if (bits[i]) {
-                packed[i / 8] |= (byte) (0x80 >>> (i % 8));
+                out[Integer.BYTES + (i >>> 3)] |= (byte) (0x80 >>> (i & 7));
             }
         }
-        ByteBuffer buf = ByteBuffer.allocate(Integer.BYTES + bytes);
-        buf.order(ByteOrder.nativeOrder());
-        buf.putInt(bits.length);
-        buf.put(packed);
-        return buf.array();
+        return out;
     }
 
     /**
@@ -53,11 +50,13 @@ public final class BitVector {
         if (bitLength < 1) {
             throw new IllegalArgumentException("bit length must be at least 1");
         }
-        boolean[] arr = new boolean[bitLength];
-        for (int i = 0; i < bitLength; i++) {
-            arr[i] = bits.get(i);
+        int bytes = (bitLength + 7) / 8;
+        byte[] out = new byte[Integer.BYTES + bytes];
+        ByteBuffer.wrap(out).order(ByteOrder.nativeOrder()).putInt(bitLength);
+        for (int i = bits.nextSetBit(0); i >= 0 && i < bitLength; i = bits.nextSetBit(i + 1)) {
+            out[Integer.BYTES + (i >>> 3)] |= (byte) (0x80 >>> (i & 7));
         }
-        return encode(arr);
+        return out;
     }
 
     /** Decode to a boolean array (index 0 = MSB of first data byte). */
@@ -65,8 +64,7 @@ public final class BitVector {
         if (blob == null || blob.length < Integer.BYTES) {
             throw new IllegalArgumentException("bytea too short for bit length header");
         }
-        ByteBuffer buf = ByteBuffer.wrap(blob).order(ByteOrder.nativeOrder());
-        int bitLength = buf.getInt();
+        int bitLength = ByteBuffer.wrap(blob).order(ByteOrder.nativeOrder()).getInt();
         if (bitLength < 1) {
             throw new IllegalArgumentException("bit length must be at least 1");
         }
@@ -74,11 +72,9 @@ public final class BitVector {
         if (blob.length != Integer.BYTES + bytes) {
             throw new IllegalArgumentException("bytea length does not match bit length");
         }
-        byte[] packed = new byte[bytes];
-        buf.get(packed);
         boolean[] out = new boolean[bitLength];
         for (int i = 0; i < bitLength; i++) {
-            out[i] = (packed[i / 8] & (0x80 >>> (i % 8))) != 0;
+            out[i] = (blob[Integer.BYTES + (i >>> 3)] & (0x80 >>> (i & 7))) != 0;
         }
         return out;
     }

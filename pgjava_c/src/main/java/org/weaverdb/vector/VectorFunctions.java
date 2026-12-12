@@ -48,9 +48,21 @@ public final class VectorFunctions {
 
     /** Cosine similarity. Returns value between -1 and 1. */
     public static double cosineSimilarity(Vector a, Vector b) {
-        double dot = innerProduct(a, b);
-        double normA = norm(a);
-        double normB = norm(b);
+        float[] va = a.unsafeData();
+        float[] vb = b.unsafeData();
+        int dim = va.length;
+        double dot = 0.0;
+        double normASq = 0.0;
+        double normBSq = 0.0;
+        for (int i = 0; i < dim; i++) {
+            float x = va[i];
+            float y = vb[i];
+            dot += x * y;
+            normASq += x * x;
+            normBSq += y * y;
+        }
+        double normA = Math.sqrt(normASq);
+        double normB = Math.sqrt(normBSq);
         if (normA == 0.0 || normB == 0.0) {
             return 0.0;
         }
@@ -85,7 +97,7 @@ public final class VectorFunctions {
         for (int i = 0; i < data.length; i++) {
             normalized[i] = (float) (data[i] * inv);
         }
-        return new Vector(normalized);
+        return new Vector(normalized, false);
     }
 
     /**

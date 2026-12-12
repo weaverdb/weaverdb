@@ -21,7 +21,7 @@ import org.weaverdb.StreamingTransformer;
 
 class StreamingTransformer21 implements StreamingTransformer {
     
-    ExecutorService vpool = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService vpool = Executors.newVirtualThreadPerTaskExecutor();
 
     @Override
     public void close() {

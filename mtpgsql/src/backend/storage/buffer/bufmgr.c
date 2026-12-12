@@ -74,8 +74,6 @@
 #include "storage/localbuf.h"
 #include "utils/memutils.h"
 
-pthread_t lockowner;
-
 static BufferDesc *BufferAlloc(Relation reln, BlockNumber blockNum, bool *foundPtr);
 
 static void UnpinBuffer(BufferCxt cxt, BufferDesc *buf);
@@ -94,7 +92,6 @@ static bits8 UnlockIndividualBuffer(bits8 buflock, BufferDesc* buffer);
 static bool InboundBufferIO(BufferDesc* header);
 static bool CancelInboundBufferIO(BufferDesc* header);
 static bool ClearBufferIO(BufferDesc* header);
-static void ShowBufferIO(int id, int io);
 static bool DirtyBufferIO(BufferDesc* header);
 static bool WaitBufferIO(bool write_mode, BufferDesc *buf);
 
@@ -114,9 +111,6 @@ typedef struct bufenv {
     long	   *		PrivateRefCount;	/* also used in freelist.c */
     int	   *		CriticalMark;	/* buffers this CriticalIO unit has marked */
     bits8	   *		BufferLocks;		/* flag bits showing locks I have set */
-    BufferTag  *		BufferTagLastDirtied;		/* tag buffer had when last
-     * dirtied by me */
-    BufferBlindId *		BufferBlindLastDirtied;	/* and its BlindId too */
     int                         total_pins;
     bool                        DidWrite;
     int                         critical_io_depth;
@@ -702,7 +696,6 @@ ResetBufferPool(bool isCommit) {
             buf = &BufferDescriptors[i];
             
             ManualUnpin(buf, true);
-            lockowner = (pthread_t)NULL;
         }
         env->PrivateRefCount[i] = 0;
     }
@@ -874,7 +867,6 @@ PrintBufferDescs() {
     BufferEnv* env = GetBufferCxt();
     
     if (IsMultiuser()) {
-        lockowner = pthread_self();
         for (i = 0; i < MaxBuffers; ++i, ++buf) {
             elog(DEBUG, "[%02d] (freeNext=%ld, relname=%s, \
             blockNum=%ld, flags=0x%x, refCount=%d %ld)",
@@ -898,7 +890,6 @@ PrintPinnedBufs() {
     BufferDesc *buf = BufferDescriptors;
     BufferEnv* env = GetBufferCxt();
     
-    lockowner = pthread_self();
     for (i = 0; i < MaxBuffers; ++i, ++buf) {
         if (env->PrivateRefCount[i] > 0)
             elog(WARN, "[%02d] (freeNext=%ld, relname=%s, \
@@ -1383,8 +1374,6 @@ ClearBufferIO(BufferDesc *buf) {
 void
 TerminateBufferIO(IOStatus iostatus, BufferDesc *buf) {
     pthread_mutex_lock(&buf->io_in_progress_lock.guard);
-    
-    ShowBufferIO(buf->buf_id,buf->ioflags);
 
     if ( buf->ioflags & (BM_IOOP_MASK) ) {
 /*  if IO is happening alert waiters they need to check state  */
@@ -1397,13 +1386,6 @@ TerminateBufferIO(IOStatus iostatus, BufferDesc *buf) {
         pthread_cond_broadcast(&buf->io_in_progress_lock.gate);
     }
     pthread_mutex_unlock(&buf->io_in_progress_lock.guard);  
-}
-
-void 
-ShowBufferIO(int id, int flags) {
-/*
- printf("buf:%d flags:%d\n",id,current);
-*/
 }
 
 /*
@@ -1546,12 +1528,6 @@ GetBufferCxt() {
         env->BufferLocks = palloc(MaxBuffers*sizeof(bits8));
         memset(env->BufferLocks, 0, MaxBuffers* sizeof(bits8));
         
-        env->BufferTagLastDirtied = palloc(MaxBuffers*sizeof(BufferTag));
-        memset(env->BufferTagLastDirtied, 0, MaxBuffers*sizeof(BufferTag));
-        
-        env->BufferBlindLastDirtied = palloc(MaxBuffers*sizeof(BufferBlindId));
-        memset(env->BufferBlindLastDirtied , 0, MaxBuffers*sizeof(BufferBlindId));
-        
         env->DidWrite    = false;
         env->critical_io_depth = 0;
         env->pinned_generation = 0;
@@ -1617,8 +1593,11 @@ TraceBufferFlushEnabled(void)
 
 bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
     bool shadowed = false;
+    if (generation <= 0) {
+        return false;
+    }
     pthread_mutex_lock(&(bufHdr->io_in_progress_lock.guard));
-    if (generation > 0 && bufHdr->generation < generation) {
+    if (bufHdr->generation < generation) {
         memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
         bufHdr->generation = generation;
         shadowed = true;

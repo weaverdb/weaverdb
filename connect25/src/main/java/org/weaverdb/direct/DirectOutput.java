@@ -12,12 +12,9 @@
 package org.weaverdb.direct;
 
 import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -52,7 +49,6 @@ class DirectOutput<T> {
         if (this.type == null) {
             throw new IllegalArgumentException("unsupported bind type: " + type);
         }
-        this.upcall = Linker.nativeLinker().upcallStub(transferOut.bindTo(this), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT), Arena.ofAuto());
     }
     
     int getType() {
@@ -60,17 +56,16 @@ class DirectOutput<T> {
     }
     
     private int transferOut(MemorySegment user, int type, MemorySegment var, int varSize) {
-        try (Arena a = Arena.ofConfined()) {
+        try {
             if (varSize < 0) {
                 value = null;
                 return 0;
+            }
+            var = var.reinterpret(varSize);
+            if (type == DirectWeaverConnection.META) {
+                column = new String(var.toArray(ValueLayout.JAVA_BYTE));
             } else {
-                var = var.reinterpret(varSize, a, null);
-                if (type == DirectWeaverConnection.META) {
-                    column = new String(var.toArray(ValueLayout.JAVA_BYTE));
-                } else {
-                    value = (T)this.type.read(type, var, varSize);
-                }
+                value = (T)this.type.read(type, var, varSize);
             }
         } catch (ExecutionException ee) {
             value = null;
@@ -87,9 +82,8 @@ class DirectOutput<T> {
     }
     
     MemorySegment createUpcallStub() {
-        MethodHandle target = getTransferFunction();
-        target = target.bindTo(this);
-        this.upcall = Linker.nativeLinker().upcallStub(target, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT), Arena.ofAuto());
+        MethodHandle target = getTransferFunction().bindTo(this);
+        this.upcall = Linker.nativeLinker().upcallStub(target, DirectWeaverConnection.TRANSFER_DESC, Arena.ofAuto());
         return this.upcall;
     }
     

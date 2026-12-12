@@ -11,18 +11,10 @@
  */
 
 
-#include <pthread.h>
-#include <semaphore.h>
-
-
 #include <stdint.h>
 #include <pthread.h>
-#include <unistd.h>
-
-#ifdef MACOSX
 #include <semaphore.h>
-#endif
-
+#include <unistd.h>
 #include <signal.h>
 #ifdef SUNOS
 #include <umem.h>

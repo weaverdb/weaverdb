@@ -26,6 +26,10 @@ public final class SparseVector {
     public final float[] values;
 
     public SparseVector(int dimensions, int[] indices, float[] values) {
+        this(dimensions, indices, values, true);
+    }
+
+    private SparseVector(int dimensions, int[] indices, float[] values, boolean defensiveCopy) {
         Objects.requireNonNull(indices, "indices");
         Objects.requireNonNull(values, "values");
         if (dimensions < 1) {
@@ -49,8 +53,8 @@ public final class SparseVector {
             }
         }
         this.dimensions = dimensions;
-        this.indices = indices.clone();
-        this.values = values.clone();
+        this.indices = defensiveCopy ? indices.clone() : indices;
+        this.values = defensiveCopy ? values.clone() : values;
     }
 
     public static SparseVector of(int dimensions, int[] indices, float[] values) {
@@ -96,6 +100,6 @@ public final class SparseVector {
         for (int i = 0; i < nnz; i++) {
             values[i] = buf.getFloat();
         }
-        return new SparseVector(dim, indices, values);
+        return new SparseVector(dim, indices, values, false);
     }
 }

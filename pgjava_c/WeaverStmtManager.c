@@ -11,9 +11,6 @@
  */
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
-#include <assert.h>
-#include <stdio.h>
 #include <pthread.h>
 
 #include "WeaverStmtManager.h"
@@ -74,26 +71,29 @@ static int IndirectToDirect(void* userenv, int varType, void *varAdd, int varSiz
 
 /* The real implementation lives in the core (java.c). This is just the exported entry point. */
 
+static ConnMgr
+initConnMgr(OpaqueWConn conn) {
+    ConnMgr mgr = (WeaverConnectionManager*) WAllocConnectionMemory(conn, sizeof (WeaverConnectionManager));
+    pthread_mutex_init(&mgr->control, NULL);
+    mgr->refCount = 0;
+    mgr->theConn = conn;
+    mgr->transactionId = 0L;
+    return mgr;
+}
+
 ConnMgr
 CreateWeaverConnection(const char* name, const char * paslong, const char* connect) {
     OpaqueWConn conn = WCreateConnection(name, paslong, connect);
     if (!WIsValidConnection(conn)) {
         WDestroyConnection(conn);
         return NULL;
-    } else {
-        ConnMgr mgr = (WeaverConnectionManager*) WAllocConnectionMemory(conn, sizeof (WeaverConnectionManager));
-        pthread_mutex_init(&mgr->control, NULL);
-        mgr->refCount = 0;
-        mgr->theConn = conn;
-        mgr->transactionId = 0L;
-        return mgr;
     }
+    return initConnMgr(conn);
 }
 
 StmtMgr
 CreateWeaverStmtManager(ConnMgr connection) {
     StmtMgr mgr = NULL;
-    int counter = 0;
 
     pthread_mutex_lock(&connection->control);
     if (WIsValidConnection(connection->theConn)) {
@@ -184,12 +184,7 @@ CreateSubConnection(ConnMgr parent) {
      */
     if (connection == NULL)
         return NULL;
-    ConnMgr mgr = (WeaverConnectionManager*) WAllocConnectionMemory(connection, sizeof (WeaverConnectionManager));
-    pthread_mutex_init(&mgr->control, NULL);
-    mgr->refCount = 0;
-    mgr->theConn = connection;
-    mgr->transactionId = 0;
-    return mgr;
+    return initConnMgr(connection);
 }
 
 short IsValid(ConnMgr mgr) {
@@ -284,11 +279,6 @@ short Rollback(ConnMgr conn) {
     conn->transactionId = 0;
     WRollback(conn->theConn);
     return WGetErrorCode(conn->theConn) == 0 ? 0 : 1; 
-}
-
-short UserLock(ConnMgr conn, StmtMgr mgr, const char* grouptolock, uint32_t val, char lock) {
-    WUserLock(conn->theConn, grouptolock, val, lock);
-    return CheckForErrors(conn, mgr);
 }
 
 long ReportError(ConnMgr conn, StmtMgr mgr, const char** text, const char** state) {
@@ -476,14 +466,6 @@ short ResetOutputBindings(StmtMgr mgr) {
 int IndirectToDirect(void* user, int type, void* data, int size) {
     IndirectCaller* callDef = user;
     return callDef->transfer(callDef->userspace, type, data, size);
-}
-
-short DelegateError(StmtMgr mgr, const char* state, const char* text, int code) {
-    mgr->errorlevel = 2;
-    mgr->errordelegate.rc = code;
-    strncpy(mgr->errordelegate.text, text, 255);
-    strncpy(mgr->errordelegate.state, text, 40);
-    return 2;
 }
 
 short CheckForErrors(ConnMgr conn, StmtMgr mgr) {
