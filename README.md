@@ -54,7 +54,7 @@ Spinlocks use `pthread_mutex_t` (`SPIN_IS_MUTEX`), so CPU-specific test-and-set 
 
 ### Installing
 
-No binaries are currently being published.
+No binaries are currently published to a public Maven repository. `./gradlew publish` writes the Java modules to the local repository `build/repo`. The Maven version is set once, as `version` in the root `build.gradle`.
 
 
 ## Authors

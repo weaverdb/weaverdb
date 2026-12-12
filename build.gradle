@@ -1,8 +1,13 @@
 
+import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 
 description = 'weaver db system'
+
+// Maven coordinates for every published Java module. Change the version here.
+group = 'org.weaverdb'
+version = '1.0.2'
 
 abstract class BuildNative extends DefaultTask {
     @Inject
@@ -40,6 +45,30 @@ tasks.register('buildNative', BuildNative) {
 }
 
 subprojects { sub ->
+    sub.group = rootProject.group
+    sub.version = rootProject.version
+
+    sub.plugins.withId('maven-publish') {
+        sub.afterEvaluate {
+            sub.publishing {
+                publications {
+                    maven(MavenPublication) {
+                        groupId = sub.group.toString()
+                        artifactId = sub.ext.mavenArtifactId
+                        version = sub.version.toString()
+                        from sub.components.java
+                    }
+                }
+                repositories {
+                    maven {
+                        name = 'weaver'
+                        url = rootProject.layout.buildDirectory.dir('repo')
+                    }
+                }
+            }
+        }
+    }
+
     sub.plugins.withId('java') {
         sub.dependencies {
             testImplementation 'org.junit.jupiter:junit-jupiter:5.7.1'
