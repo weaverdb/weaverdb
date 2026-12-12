@@ -5,6 +5,7 @@ plugins {
 }
 
 description = 'weaver connector for java21'
+ext.mavenArtifactId = 'connect21'
 
 jar {
     archiveBaseName = 'weaver21'
@@ -20,6 +21,7 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
     }
+    withSourcesJar()
 }
 
 tasks.named('test', Test) {
@@ -42,23 +44,5 @@ tasks.named('test', Test) {
 
     testLogging {
         events "passed"
-    }
-}
-
-publishing {
-    publications {
-        maven(MavenPublication) {
-            groupId = 'org.weaverdb'
-            version = '1.0'
-            artifactId = 'connect21'
-
-            from components.java
-        }
-    }
-    repositories {
-        maven {
-            name = "myrepo"
-            url = layout.buildDirectory.dir('repo')
-        }
     }
 }

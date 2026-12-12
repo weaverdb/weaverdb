@@ -5,6 +5,7 @@ plugins {
 }
 
 description = 'weaver connector for java25'
+ext.mavenArtifactId = 'connect25'
 
 jar {
     archiveBaseName = 'weaver25'
@@ -19,6 +20,7 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)
     }
+    withSourcesJar()
 }
 
 tasks.named('test', Test) {
@@ -49,23 +51,5 @@ tasks.named('test', Test) {
 
     testLogging {
         showStandardStreams = true
-    }
-}
-
-publishing {
-    publications {
-        maven(MavenPublication) {
-            groupId = 'org.weaverdb'
-            version = '1.0'
-            artifactId = 'connect25'
-
-            from components.java
-        }
-    }
-    repositories {
-        maven {
-            name = "myrepo"
-            url = layout.buildDirectory.dir('repo')
-        }
     }
 }

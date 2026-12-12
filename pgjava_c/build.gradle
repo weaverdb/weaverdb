@@ -18,6 +18,7 @@ artifacts {
 }
 
 description = 'weaver connector'
+ext.mavenArtifactId = 'weaverdb'
 
 base {
     archivesName = 'weaver'
@@ -104,22 +105,5 @@ tasks.register('indexHeapCrashLong', Test) {
 tasks.register('printJavaVersion') {
     doLast {
         println "Java Toolchain Version: ${java.toolchain.languageVersion.get()}"
-    }
-}
-
-publishing {
-    publications {
-        maven(MavenPublication) {
-            groupId = 'org.weaverdb'
-            version = '1.0.2'
-            artifactId = 'weaverdb'
-            from components.java
-        }
-    }
-    repositories {
-        maven {
-            name = "myrepo"
-            url = layout.projectDirectory.dir('repo')
-        }
     }
 }
