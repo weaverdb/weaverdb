@@ -25,7 +25,6 @@
 #include "utils/relcache.h"
 #include "utils/memutils.h"
 #include "utils/inval.h"
-#include "utils/portal.h"
 #include "env/poolsweep.h"
 #include "env/properties.h"
 #include "env/freespace.h"
@@ -35,13 +34,7 @@
 #include "utils/tqual.h"
 #include "utils/syscache.h"
 #include "storage/sinvaladt.h"
-#include "storage/sinval.h"
 #include "catalog/index.h"
-
-#include "access/heapam.h"
-#include "access/htup.h"
-#include "catalog/catname.h"
-#include "catalog/pg_database.h"
 
 #include "access/genam.h"
 

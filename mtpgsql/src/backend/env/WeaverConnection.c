@@ -53,7 +53,6 @@
 #include "access/printtup.h"
 #include "access/htup.h"
 #include "parser/gramparse.h"
-#include "executor/executor.h"
 #include "catalog/heap.h"
 #include "utils/temprel.h"
 #include "parser/parse_coerce.h"

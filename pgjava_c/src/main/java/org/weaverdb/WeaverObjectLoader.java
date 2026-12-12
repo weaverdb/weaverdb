@@ -24,9 +24,10 @@ import java.lang.reflect.Constructor;
  *
  * @author  mscott
  */
-public class WeaverObjectLoader extends ThreadLocal<WeaverObjectLoader> implements ObjectStreamConstants {
+public class WeaverObjectLoader implements ObjectStreamConstants {
     
-    static WeaverObjectLoader loc = new WeaverObjectLoader();
+    private static final ThreadLocal<WeaverObjectLoader> loc =
+            ThreadLocal.withInitial(WeaverObjectLoader::new);
     
     
     ByteWellInputStream in;
@@ -47,10 +48,6 @@ public class WeaverObjectLoader extends ThreadLocal<WeaverObjectLoader> implemen
         } catch ( IOException ioe ) {
             ioe.printStackTrace();
         }
-    }
-    
-    public WeaverObjectLoader initialValue() {
-        return new WeaverObjectLoader();
     }
     
     public Object out(byte[] input) {

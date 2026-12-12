@@ -23,11 +23,11 @@ class Bound<T> {
     private boolean orphaned;
 
     Bound(Class<T> type) {
-        this.type = type.isPrimitive() ? convertPrimative(type) : type;
+        this.type = type.isPrimitive() ? convertPrimitive(type) : type;
         this.settype = bind(this.type);
     }
     
-    private static <P> Class convertPrimative(Class type) {
+    private static <P> Class convertPrimitive(Class type) {
         if (type == Boolean.TYPE) {
             return Boolean.class;
         } else if (type == Byte.TYPE) {
@@ -89,38 +89,32 @@ class Bound<T> {
     }
     
     protected enum Types {
-        String(BaseWeaverConnection.bindString,"Ljava/lang/String;"),
-        Double(BaseWeaverConnection.bindDouble,"D"),
-        Float(BaseWeaverConnection.bindFloat,"F"),
-        Integer(BaseWeaverConnection.bindInteger,"I"),
-        Binary(BaseWeaverConnection.bindBinary,"[B"),
-        BLOB(BaseWeaverConnection.bindBLOB,"[B"),
-        Character(BaseWeaverConnection.bindCharacter,"C"),
-        Boolean(BaseWeaverConnection.bindBoolean,"Z"),
-        Date(BaseWeaverConnection.bindDate,"[B"),
-        Long(BaseWeaverConnection.bindLong,"[B"),
-        Function(BaseWeaverConnection.bindFunction,"[B"),
-        Slot(BaseWeaverConnection.bindSlot,"[B"),
-        Java(BaseWeaverConnection.bindJava,"[B"),
-        Text(BaseWeaverConnection.bindText,"[B"),
-        Stream(BaseWeaverConnection.bindStream,"<assigned>"),
-        Direct(BaseWeaverConnection.bindDirect,"<direct>"),
-        Null(BaseWeaverConnection.bindNull,"");
+        String(BaseWeaverConnection.bindString),
+        Double(BaseWeaverConnection.bindDouble),
+        Float(BaseWeaverConnection.bindFloat),
+        Integer(BaseWeaverConnection.bindInteger),
+        Binary(BaseWeaverConnection.bindBinary),
+        BLOB(BaseWeaverConnection.bindBLOB),
+        Character(BaseWeaverConnection.bindCharacter),
+        Boolean(BaseWeaverConnection.bindBoolean),
+        Date(BaseWeaverConnection.bindDate),
+        Long(BaseWeaverConnection.bindLong),
+        Function(BaseWeaverConnection.bindFunction),
+        Slot(BaseWeaverConnection.bindSlot),
+        Java(BaseWeaverConnection.bindJava),
+        Text(BaseWeaverConnection.bindText),
+        Stream(BaseWeaverConnection.bindStream),
+        Direct(BaseWeaverConnection.bindDirect),
+        Null(BaseWeaverConnection.bindNull);
                 
         private final int id;
-        private final String signature;
         
-        Types(int id, String sig) {
+        Types(int id) {
             this.id = id;
-            this.signature = sig;
         }
         
         int getId() {
             return id;
-        }
-        
-        String getSignature() {
-            return signature;
         }
     }
 

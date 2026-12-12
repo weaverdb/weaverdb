@@ -88,35 +88,25 @@ class BaseWeaverConnection implements DBReference {
     }
     
     static BaseWeaverConnection connectAnonymously(String db, StreamingTransformer version) {
-        closeDiscardedConnections();
-        BaseWeaverConnection connect = new BaseWeaverConnection(db, version);
-        if (connect.isValid()) {
-            liveConnections.put(connect.nativePointer, new ConnectionRef(connect, connections));
-            return connect;
-        } else {
-            try {
-                connect.close();
-            } catch (ExecutionException ee) {
-                LOGGING.log(Level.WARNING, "Error disposing connection", ee);
-            }
-            return null;
-        }
+        return registerConnection(new BaseWeaverConnection(db, version));
     }
     
     static BaseWeaverConnection connectUser(String username, String password, String database, StreamingTransformer version) {
+        return registerConnection(new BaseWeaverConnection(username, password, database, version));
+    }
+
+    private static BaseWeaverConnection registerConnection(BaseWeaverConnection connect) {
         closeDiscardedConnections();
-        BaseWeaverConnection connect = new BaseWeaverConnection(username, password, database, version);
         if (connect.isValid()) {
             liveConnections.put(connect.nativePointer, new ConnectionRef(connect, connections));
             return connect;
-        } else {
-            try {
-                connect.close();
-            } catch (ExecutionException ee) {
-                LOGGING.log(Level.WARNING, "Error disposing connection", ee);
-            }
-            return null;
         }
+        try {
+            connect.close();
+        } catch (ExecutionException ee) {
+            LOGGING.log(Level.WARNING, "Error disposing connection", ee);
+        }
+        return null;
     }
     
     private static void closeDiscardedConnections() {
@@ -137,14 +127,14 @@ class BaseWeaverConnection implements DBReference {
     }
 
     private long connectToDatabaseAnonymously(String db) {
-        try {
-            return grabConnection(null, null, db);
-        } catch (ExecutionException ee) {
-            return 0L;
-        }
+        return connectToDatabase(null, null, db);
     }
     
     private long connectToDatabaseWithUsername(String name, String password, String database) {
+        return connectToDatabase(name, password, database);
+    }
+
+    private long connectToDatabase(String name, String password, String database) {
         try {
             return grabConnection(name, password, database);
         } catch (ExecutionException ee) {
@@ -354,14 +344,31 @@ class BaseWeaverConnection implements DBReference {
         BaseWeaverConnection getConnection() {
             return BaseWeaverConnection.this;
         }
+
+        private BoundOutput[] outputLinks() {
+            if (outputLinks == null) {
+                outputLinks = outputs.values().toArray(BoundOutput[]::new);
+            }
+            return outputLinks;
+        }
+
+        private BoundInput[] inputLinks() {
+            if (inputLinks == null) {
+                inputLinks = inputs.values().toArray(BoundInput[]::new);
+            }
+            return inputLinks;
+        }
         
         private final Map<Integer,BoundOutput> outputs = new HashMap<>();
         private final Map<String,BoundInput> inputs = new HashMap<>();
+        private BoundOutput[] outputLinks;
+        private BoundInput[] inputLinks;
             
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
             BoundOutput<T> bo = new BoundOutput<>(index, type);
             Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
+            outputLinks = null;
             return new Output<>(bo::getName, bo::get, bo.getIndex());
         }
         
@@ -369,6 +376,7 @@ class BaseWeaverConnection implements DBReference {
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
             BoundInput<T> bi = new BoundInput<>(name, type);
             Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
+            inputLinks = null;
             return new Input<>(bi::set);
         }
         
@@ -376,6 +384,7 @@ class BaseWeaverConnection implements DBReference {
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
             BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
             Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
+            inputLinks = null;
             return new Input<>(channel::put);
         }
         
@@ -388,6 +397,7 @@ class BaseWeaverConnection implements DBReference {
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
             BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
             Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
+            outputLinks = null;
             return new Output<>(channel::getName, channel::transform, channel.getIndex());
         }
         
@@ -400,6 +410,7 @@ class BaseWeaverConnection implements DBReference {
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
             BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
             Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
+            outputLinks = null;
             return new Output<>(receiver::getName, receiver::value, receiver.getIndex());
         }
         
@@ -415,7 +426,7 @@ class BaseWeaverConnection implements DBReference {
             for (BoundOutput out : outputs.values()) {
                 out.reset();
             }
-            return fetchResults(link, outputs.values().toArray(BoundOutput[]::new));
+            return fetchResults(link, outputLinks());
         }
         
         @Override
@@ -442,7 +453,7 @@ class BaseWeaverConnection implements DBReference {
             long processed = 0;
             
             try {
-                processed = executeStatement(link, inputs.values().toArray(BoundInput[]::new));
+                processed = executeStatement(link, inputLinks());
             } finally {
                 executed = true;
             }

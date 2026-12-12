@@ -18,6 +18,7 @@ import java.io.InputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.ReadableByteChannel;
 import org.weaverdb.ExecutionException;
+import org.weaverdb.WeaverObjectLoader;
 
 /**
  *
@@ -27,6 +28,7 @@ class BoundInput<T> extends Bound<T> {
 
     private final String name;
     private Object value;
+    private ReadableByteChannel channel;
 
     BoundInput(String name, Class<T> type) throws ExecutionException {
         super(type);
@@ -39,11 +41,13 @@ class BoundInput<T> extends Bound<T> {
 
     void setChannel(java.nio.channels.ReadableByteChannel value) {
         this.value = value;
+        this.channel = value;
     }
     
     void set(T value) throws ExecutionException {        
         if ( value == null ) {
             this.value = null;
+            this.channel = null;
             return;
         }
         
@@ -63,6 +67,11 @@ class BoundInput<T> extends Bound<T> {
             case Direct:
             case Stream:
                 this.value = value;
+                this.channel = value instanceof ReadableByteChannel readable
+                        ? readable
+                        : value instanceof InputStream inputStream
+                            ? Channels.newChannel(inputStream)
+                            : null;
                 break;
             case Character:
                 if (value instanceof Character character) {
@@ -111,7 +120,7 @@ class BoundInput<T> extends Bound<T> {
                 }
                 break;
             case Java:
-                byte[] binary = JavaConverter.java_in(value);
+                byte[] binary = WeaverObjectLoader.java_in(value);
                 this.value = binary;
                 break;
             case Double:
@@ -152,16 +161,10 @@ class BoundInput<T> extends Bound<T> {
     }
 
     private int pipeIn(java.nio.ByteBuffer data) throws IOException {
-        ReadableByteChannel channel;
         if (data == null) {
             return value != null ? 1 : -1;  // null check
         }
-
-        if (value instanceof ReadableByteChannel readableByteChannel) {
-            channel = readableByteChannel;
-        } else if (value instanceof InputStream inputStream) {
-            channel = Channels.newChannel(inputStream);
-        } else {
+        if (channel == null) {
             return -1;
         }
         return channel.read(data);

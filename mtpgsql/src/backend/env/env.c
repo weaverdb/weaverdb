@@ -13,7 +13,6 @@
 
 #include <stdint.h>
 #include <pthread.h>
-#include <semaphore.h>
 #include <unistd.h>
 #include <signal.h>
 #ifdef SUNOS

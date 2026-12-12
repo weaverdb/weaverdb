@@ -23,7 +23,6 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <execinfo.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <dirent.h>

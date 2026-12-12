@@ -1,6 +1,12 @@
 package org.weaverdb.vector;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -62,12 +68,16 @@ public class InMemoryVectorStore implements VectorStore {
 
     private List<VectorMatch> searchInternal(Vector query, int topK, double maxDistance) {
         PriorityQueue<VectorMatch> best = new PriorityQueue<>(
+                Math.max(1, topK + 1),
                 Comparator.comparingDouble(VectorMatch::distance).reversed()
         );
 
         for (Map.Entry<String, Entry> e : vectors.entrySet()) {
             double dist = distanceFunction.distance(query, e.getValue().vector);
             if (dist <= maxDistance) continue;
+            if (topK > 0 && best.size() == topK && dist > best.peek().distance()) {
+                continue;
+            }
 
             VectorMatch match = new VectorMatch(
                     e.getKey(),

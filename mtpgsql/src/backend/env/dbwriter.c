@@ -35,7 +35,6 @@
 #include <signal.h>
 #include <time.h>
 #include <errno.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -53,7 +52,6 @@
 #include "storage/bufpage.h"
 #include "access/genam.h"
 #include "access/transam.h"
-#include "storage/bufmgr.h"
 #include "storage/spin.h"
 #include "storage/multithread.h"
 #include "storage/sinvaladt.h"

@@ -434,7 +434,7 @@ enum TransferType {
     
     public static TransferType type(Class<?> type) {
         if (type.isPrimitive()) {
-            type = convertPrimative(type);
+            type = convertPrimitive(type);
         }
         if (type != null && type.isArray() && type.getComponentType() == byte.class) {
             return TransferType.BINARY;
@@ -449,7 +449,7 @@ enum TransferType {
         return null;
     }
     
-    private static <P> Class convertPrimative(Class type) {
+    private static <P> Class convertPrimitive(Class type) {
         if (type == Boolean.TYPE) {
             return Boolean.class;
         } else if (type == Byte.TYPE) {

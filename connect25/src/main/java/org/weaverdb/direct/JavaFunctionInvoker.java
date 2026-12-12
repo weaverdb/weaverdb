@@ -132,18 +132,10 @@ public final class JavaFunctionInvoker {
             Object[] allArgs = parseArguments(argData, argDataLen, numArgsFromProtocol);
 
             Object result;
-            if (isStaticFlag == 1) {
-                result = mh.invokeWithArguments(allArgs);
-            } else {
-                if (allArgs.length == 0) {
-                    throw new IllegalStateException("Instance method called with no receiver argument");
-                }
-                Object receiver = allArgs[0];
-                Object[] methodArgs = (allArgs.length > 1)
-                        ? java.util.Arrays.copyOfRange(allArgs, 1, allArgs.length)
-                        : new Object[0];
-                result = mh.bindTo(receiver).invokeWithArguments(methodArgs);
+            if (isStaticFlag != 1 && allArgs.length == 0) {
+                throw new IllegalStateException("Instance method called with no receiver argument");
             }
+            result = mh.invokeWithArguments(allArgs);
 
             // Write result back using the same protocol (single value)
             writeResult(resultOut, result);

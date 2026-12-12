@@ -55,10 +55,7 @@ public class FetchSet implements Iterable<Output[]>, Spliterator<Output[]> {
         try {
             boolean advanced = stmt.fetch();
             if (advanced) {
-                action.accept(stmt.outputs().stream()
-                        .filter(bo->bo.getName() != null)
-                        .sorted((a, b)->Integer.compare(a.getIndex(), b.getIndex()))
-                        .toArray(Output[]::new));
+                action.accept(sortedOutputs());
             } else {
                 stmt.close();
             }
@@ -106,12 +103,15 @@ public class FetchSet implements Iterable<Output[]>, Spliterator<Output[]> {
 
             @Override
             public Output[] next() {
-                return stmt.outputs().stream()
-                        .filter(bo->bo.getName() != null)
-                        .sorted((a, b)->Integer.compare(a.getIndex(), b.getIndex()))
-                        .toArray(Output[]::new);
-            }            
+                return sortedOutputs();
+            }
         };
+    }
+    private Output[] sortedOutputs() {
+        return stmt.outputs().stream()
+                .filter(bo -> bo.getName() != null)
+                .sorted((a, b) -> Integer.compare(a.getIndex(), b.getIndex()))
+                .toArray(Output[]::new);
     }
     /**
      * Stream the results of a statement.  If no outputs have been linked, A set of

@@ -12,10 +12,7 @@
 
 #include <pthread.h>
 #include <unistd.h>
-#include <signal.h>
-#include <time.h>
 #include <errno.h>
-#include <math.h>
 
 
 
@@ -24,20 +21,14 @@
 #include "env/env.h"
 
 #include "config.h"
-#include "storage/lock.h"
 #include "utils/mcxt.h"
-#include "parser/parserinfo.h"
-
-#include "storage/smgr.h"
 #include "storage/multithread.h"
 #include "utils/memutils.h"
 #include "utils/relcache.h"
-#include "utils/catcache.h"
 #include "utils/syscache.h"
 #include "storage/sinvaladt.h"
 #include "utils/temprel.h"
 #include "catalog/heap.h"
-#include "utils/tqual.h"
 
 #ifdef SPIN_IS_MUTEX
 #include "storage/m_lock.h"
