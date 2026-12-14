@@ -923,6 +923,10 @@ int LogTransactions(WriteGroup cart) {
 
         DTRACE_PROBE1(mtpg, dbwriter__commit, cart->transactions[i]);
         localblock = TransComputeBlockNumber(LogRelation, cart->transactions[i]);
+        if (!TransExtendLogRelation(LogRelation, localblock)) {
+            elog(FATAL, "[DBWriter]cannot extend transaction log");
+            return -1;
+        }
         
         if (buffer == InvalidBuffer || localblock != BufferGetBlockNumber(buffer)) {
             if (buffer != InvalidBuffer) {
