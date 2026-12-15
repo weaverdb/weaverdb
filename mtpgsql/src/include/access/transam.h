@@ -183,7 +183,6 @@ PG_EXTERN void SetRecoveryCheckingEnabled(bool state);
 PG_EXTERN void AmiTransactionOverride(bool flag);
 PG_EXTERN BlockNumber TransComputeBlockNumber(Relation relation,
 			  TransactionId transactionId);
-PG_EXTERN bool TransExtendLogRelation(Relation relation, BlockNumber blockNumber);
 PG_EXTERN XidStatus TransBlockNumberGetXidStatus(Relation relation,TransactionId xid, bool *failP);
 PG_EXTERN void TransBlockNumberSetXidStatus(Relation relation, TransactionId xid, XidStatus xstatus);
 PG_EXTERN void TransBlockSetXidStatus(Block tb,TransactionId transactionId, XidStatus xstatus);

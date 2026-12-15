@@ -55,6 +55,7 @@ static pthread_mutex_t	oid_access;
 static Oid VariableRelationGetNextOid(void);
 static TransactionId VariableRelationGetNextXid(void);
 static Relation InitVariableRelation(void);
+static void ExtendLogForReservedXid(TransactionId xid);
 
 /* ---------------------
  *		spin lock for oid generation
@@ -120,7 +121,8 @@ VariableRelationGetNextXid(void)
 	var = (VariableRelationContents) BufferGetBlock(buf);
 
 	xid = var->nextXidData;
-	var->nextXidData += xid_prefetch;
+	ExtendLogForReservedXid(xid + xid_prefetch);
+	var->nextXidData = xid + xid_prefetch;
 
 	FlushBuffer(VariableRelation,buf);
 	UnlockRelation(VariableRelation,AccessExclusiveLock);
@@ -168,6 +170,7 @@ VariableRelationPutNextXid(TransactionId xid)
 
 	var = (VariableRelationContents) BufferGetBlock(buf);
 
+	ExtendLogForReservedXid(xid);
 	var->nextXidData = xid;
 
 	FlushBuffer(VariableRelation, buf);
@@ -689,6 +692,54 @@ VacuumTransactionLog()
 	
 	RelationClose(VariableRelation);
 	RelationClose(LogRelation);
+}
+
+/*
+ * pg_variable reserves the next xid range before any status page is written.
+ * A later read can fill only the single block at the end of pg_log, so when
+ * the reserved xid maps past the current file, append the missing zeroed
+ * blocks here. This is the only pg_log growth for that reservation.
+ */
+static void
+ExtendLogForReservedXid(TransactionId xid)
+{
+	Relation	logRelation;
+	BlockNumber	blockNumber;
+	long		nblocks;
+	int		count;
+	long		grown;
+	union {
+		double		align;
+		char		data[BLCKSZ];
+	} zero;
+
+	if (ShmemVariableCache == NULL || !TransactionIdIsValid(xid))
+		return;
+
+	logRelation = RelationNameGetRelation(LogRelationName, DEFAULTDBOID);
+	if (!RelationIsValid(logRelation) || logRelation->rd_smgr == NULL)
+	{
+		if (RelationIsValid(logRelation))
+			RelationClose(logRelation);
+		return;
+	}
+
+	blockNumber = TransComputeBlockNumber(logRelation, xid);
+	nblocks = smgrnblocks(logRelation->rd_smgr);
+	if (nblocks >= 0 && (long) blockNumber >= nblocks)
+	{
+		MemSet(zero.data, 0, BLCKSZ);
+		count = (int) ((long) blockNumber + 1 - nblocks);
+		grown = smgrextend(logRelation->rd_smgr, zero.data, count);
+		if (grown < 0)
+		{
+			RelationClose(logRelation);
+			elog(ERROR, "cannot extend transaction log to block %lu",
+				(unsigned long) blockNumber);
+		}
+		logRelation->rd_nblocks = grown;
+	}
+	RelationClose(logRelation);
 }
 
 static Relation InitVariableRelation() {

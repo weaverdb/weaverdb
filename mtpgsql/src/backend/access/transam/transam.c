@@ -362,9 +362,6 @@ TransRecover(Relation logrelation)
                                 buffer = InvalidBuffer;
 			}
 			masterblock = localblock;
-			if (!TransExtendLogRelation(logrelation, localblock))
-				elog(FATAL, "cannot extend transaction log to block %lu",
-					(unsigned long) localblock);
                         while (!BufferIsValid(buffer) ) {
                             buffer = ReadBuffer(logrelation,localblock);
                         }

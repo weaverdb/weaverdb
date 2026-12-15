@@ -158,52 +158,6 @@ TransComputeBlockNumber(Relation relation,		/* relation to test */
         return compublock;
 }
 
-/*
- * pg_log grows by writing status pages. A reserved xid can land more than
- * one block past the file, and smgrread only materializes the single block
- * at EOF. Extend through the requested block with smgrextend so the later
- * ReadBuffer can load a zeroed status page.
- *
- * The writer thread must not take lock-table locks, so this uses the xid
- * status spinlock around the size check and extend.
- */
-bool
-TransExtendLogRelation(Relation relation, BlockNumber blockNumber)
-{
-	long		nblocks;
-	int		count;
-	long		grown;
-	union {
-		double		align;
-		char		data[BLCKSZ];
-	} zero;
-
-	if (relation == NULL || relation->rd_smgr == NULL)
-		return false;
-
-	S_LOCK(&SLockArray[XidSetLockId]);
-	nblocks = smgrnblocks(relation->rd_smgr);
-	if (nblocks < 0) {
-		S_UNLOCK(&SLockArray[XidSetLockId]);
-		return false;
-	}
-	if ((long) blockNumber < nblocks) {
-		S_UNLOCK(&SLockArray[XidSetLockId]);
-		return true;
-	}
-
-	MemSet(zero.data, 0, BLCKSZ);
-	count = (int) ((long) blockNumber + 1 - nblocks);
-	grown = smgrextend(relation->rd_smgr, zero.data, count);
-	if (grown < 0) {
-		S_UNLOCK(&SLockArray[XidSetLockId]);
-		return false;
-	}
-	relation->rd_nblocks = grown;
-	S_UNLOCK(&SLockArray[XidSetLockId]);
-	return true;
-}
-
 
 /* --------------------------------
  *		TransBlockGetXidStatus
@@ -359,9 +313,6 @@ TransBlockNumberGetXidStatus(Relation relation,TransactionId xid,bool *failP)
 	if ( blockNumber > 32 * 1024) {
 		return XID_ABORT;
 	}
-	if (!TransExtendLogRelation(relation, blockNumber))
-		elog(ERROR, "cannot extend transaction log to block %lu",
-			(unsigned long) blockNumber);
 	buffer = ReadBuffer(relation, blockNumber);
 /*        LockBuffer(relation,buffer, BUFFER_LOCK_SHARE);     */
         if (!BufferIsValid(buffer) ) elog(ERROR,"bad buffer read in transaction management");
@@ -402,9 +353,6 @@ TransBlockNumberSetXidStatus(Relation relation,TransactionId xid,XidStatus xstat
         
  	blockNumber = TransComputeBlockNumber(relation,xid);
 
-	if (!TransExtendLogRelation(relation, blockNumber))
-		elog(ERROR, "cannot extend transaction log to block %lu",
-			(unsigned long) blockNumber);
 	buffer = ReadBuffer(relation, blockNumber);
         if (!BufferIsValid(buffer) ) elog(ERROR,"bad buffer read in transaction management");
 /*  why lock this buffer, transaction ops should be atomic, we are only checking 2 bits  */
