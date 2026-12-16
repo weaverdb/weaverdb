@@ -500,6 +500,10 @@ ConstructIndexReldesc(Relation indexRelation, Oid amoid)
 	oldcxt = MemoryContextSwitchTo(RelationGetCacheContext());
 
 	indexRelation->rd_am = AccessMethodObjectIdGetForm(amoid);
+	if (indexRelation->rd_am == NULL)
+		elog(ERROR, "access method %lu was not found for relation %s",
+			(unsigned long) amoid,
+			RelationGetRelationName(indexRelation));
 
 	MemoryContextSwitchTo(oldcxt);
 
@@ -957,6 +961,10 @@ InitIndexStrategy(int numatts,
 	 *	get information from the index relation descriptor
 	 * ----------------
 	 */
+	if (indexRelation->rd_am == NULL)
+		elog(ERROR, "relation %s has no access method form",
+			RelationGetRelationName(indexRelation));
+
 	attrelid = indexRelation->rd_att->attrs[0]->attrelid;
 	amstrategies = indexRelation->rd_am->amstrategies;
 	amsupport = indexRelation->rd_am->amsupport;

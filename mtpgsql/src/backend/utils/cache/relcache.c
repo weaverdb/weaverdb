@@ -934,8 +934,13 @@ RelationBuildDesc(RelationBuildDescInfo buildinfo,
      *	initialize the access method information (relation->rd_am)
      * ----------------
      */
-    if (OidIsValid(relam))
+    if (OidIsValid(relam)) {
         relation->rd_am = AccessMethodObjectIdGetForm(relam);
+        if (relation->rd_am == NULL)
+            elog(ERROR, "access method %lu was not found for relation %s",
+                    (unsigned long) relam,
+                    RelationGetRelationName(relation));
+    }
 
     /* ----------------
      *	initialize the tuple descriptor (relation->rd_att).
@@ -1018,6 +1023,10 @@ IndexedAccessMethodInitialize(Relation relation) {
     Size supportSize;
     uint16 relamstrategies;
     uint16 relamsupport;
+
+    if (relation->rd_am == NULL)
+        elog(ERROR, "relation %s has no access method form",
+                RelationGetRelationName(relation));
 
     natts = relation->rd_rel->relnatts;
     relamstrategies = relation->rd_am->amstrategies;
