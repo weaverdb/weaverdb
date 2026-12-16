@@ -29,19 +29,19 @@ public class DirectInitTest {
         try {
                 java.nio.file.Path connect25 = java.nio.file.Path.of(System.getProperty("user.dir")).toAbsolutePath();
                 java.nio.file.Path repoRoot = connect25.getParent();
-                java.nio.file.Path mtpgSrc = repoRoot.resolve("build_test/mtpg");
+                java.nio.file.Path mtpgSrc = repoRoot.resolve("build_test/weaver");
 
-                ProcessBuilder b = new ProcessBuilder("rm", "-rf", connect25.resolve("build/mtpg").toString());
+                ProcessBuilder b = new ProcessBuilder("rm", "-rf", connect25.resolve("build/weaver").toString());
                 b.inheritIO().start().waitFor();
 
                 b = new ProcessBuilder("cp", "-rf", mtpgSrc.toString(),
-                        connect25.resolve("build/mtpg").toString());
+                        connect25.resolve("build/weaver").toString());
                 b.inheritIO().start().waitFor();
 
                 String dbDir = connect25.resolve("build/testdb").toString();
                 b = new ProcessBuilder("rm", "-rf", dbDir);
                 b.inheritIO().start().waitFor();
-                b = new ProcessBuilder(connect25.resolve("build/mtpg/bin/initdb").toString(), "-D", dbDir);
+                b = new ProcessBuilder(connect25.resolve("build/weaver/bin/initdb").toString(), "-D", dbDir);
                 b.inheritIO().start().waitFor();
 
                 Properties prop = new Properties();
@@ -79,7 +79,7 @@ public class DirectInitTest {
     @org.junit.jupiter.api.Test
     public void testBind() throws Exception {
         try (DBReference conn = DBReference.connect("template1")) {
-            try (Statement s = conn.statement("select xmin,xmax,oid,* from pg_type where oid = 16")) {
+            try (Statement s = conn.statement("select xmin,xmax,oid,* from weaver_type where oid = 16")) {
                 FetchSet.stream(s).flatMap(FetchSet.Row::stream).forEach(
                         i-> {
                             System.out.println(i);
@@ -93,7 +93,7 @@ public class DirectInitTest {
     @org.junit.jupiter.api.Test
     public void testBadBind() throws Exception {
         try (DBReference conn = DBReference.connect("test")) {
-            try (Statement s = conn.statement("select * from pg_database;")) {
+            try (Statement s = conn.statement("select * from weaver_database;")) {
                 Output<Integer> b = s.linkOutput(1, Integer.class);
                 Output<Integer> c = s.linkOutput(2, Integer.class);
                 Output<Integer> d = s.linkOutput(3, Integer.class);

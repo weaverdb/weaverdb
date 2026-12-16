@@ -198,8 +198,8 @@ public class FfmBattleIsolatedTest {
     public void freshInitdbLoadsCatalogs() throws Exception {
         BattleScenarios.ChildResult result = BattleScenarios.launchBootstrap("ffm", 60);
         Assertions.assertEquals(0, result.code, result.output);
-        Assertions.assertTrue(result.output.contains("pg_class=pg_class"), result.output);
-        Assertions.assertTrue(result.output.contains("pg_proc=pg_proc"), result.output);
+        Assertions.assertTrue(result.output.contains("weaver_class=weaver_class"), result.output);
+        Assertions.assertTrue(result.output.contains("weaver_proc=weaver_proc"), result.output);
         Assertions.assertTrue(result.output.contains("boolin=boolin"), result.output);
         Assertions.assertTrue(result.output.contains("BATTLE INITDB rows=1"), result.output);
         Assertions.assertTrue(result.output.contains("BATTLE INITDB ok"), result.output);

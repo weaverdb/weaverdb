@@ -13,9 +13,9 @@ endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE on)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_BUILD_TYPE Debug)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/mtpg/bin)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/mtpg/lib)
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/mtpg/lib)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib)
 
 find_package(Threads REQUIRED)
 find_package(JNI REQUIRED COMPONENTS JVM)
@@ -38,9 +38,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_compile_definitions(LINUX _GNU_SOURCE)
 endif()
 
-add_subdirectory(mtpgsql)
-add_subdirectory(pgjava_c)
+add_subdirectory(weaver)
+add_subdirectory(connect17)
 
-# Tests load this tree with --target postgres. These are not link
-# dependencies of the server binary, but they have to land in mtpg/.
-add_dependencies(postgres weaver_jni initdb pg_id pg_version)
+# Tests load this tree with --target weaverdb. These are not link
+# dependencies of the server binary, but they have to land in weaver/.
+add_dependencies(weaverdb weaver_jni initdb weaver_id weaver_version)

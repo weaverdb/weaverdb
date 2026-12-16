@@ -13,8 +13,8 @@ jar {
 
 dependencies {
     testImplementation 'org.junit.platform:junit-platform-suite:1.10.2'
-    implementation project(':pgjava_c')
-    testImplementation project(path: ':pgjava_c', configuration: 'tests')
+    implementation project(':connect17')
+    testImplementation project(path: ':connect17', configuration: 'tests')
 }
 
 java {
@@ -33,7 +33,7 @@ tasks.named('test', Test) {
         includeTestsMatching 'org.weaverdb.TestVersioning'
     }
 
-    systemProperty 'java.library.path', layout.projectDirectory.dir('build/mtpg/lib').asFile.absolutePath
+    systemProperty 'java.library.path', layout.projectDirectory.dir('build/weaver/lib').asFile.absolutePath
 
     maxHeapSize = '1G'
     javaLauncher = javaToolchains.launcherFor {

@@ -17,11 +17,11 @@ This project does not have all of the improvements, development, and reliablitit
     % mkdir build; cmake -S . -B build; cmake --build build
     % ./gradlew build
 
-Native libraries are written to `build/mtpg/lib` (`libweaver` / `libweaver_jni`). Gradle tests load them from that path.
+Native libraries are written to `build/weaver/lib` (`libweaver` / `libweaver_jni`). Gradle tests load them from that path.
 
 ### Running
 
-The main interfaces for loading and using WeaverDB are [DirectWeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect25/src/main/java/org/weaverdb/direct/DirectWeaverInitializer.java) (recommended FFM path) or the legacy [WeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/pgjava_c/src/main/java/org/weaverdb/WeaverInitializer.java), along with [DBReference](https://github.com/weaverdb/weaverdb/blob/main/pgjava_c/src/main/java/org/weaverdb/DBReference.java).
+The main interfaces for loading and using WeaverDB are [DirectWeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect25/src/main/java/org/weaverdb/direct/DirectWeaverInitializer.java) (recommended FFM path) or the legacy [WeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverInitializer.java), along with [DBReference](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/DBReference.java).
 
 **Recommended path (2026+):** Use `DirectWeaverInitializer` + the FFM client. This enables Java stored procedures via pure FFM upcalls (no JNI required for the client).
 
@@ -71,5 +71,5 @@ Inspiration
 * [PostgreSQL](https://www.postgresql.org)
 
 
-See [mtpgsql/README](mtpgsql/README) for historical README
+See [weaver/README](weaver/README) for historical README
 

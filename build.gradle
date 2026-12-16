@@ -25,14 +25,14 @@ abstract class BuildNative extends DefaultTask {
         execOperations.exec {
             commandLine 'cmake', '--build', buildDir.absolutePath,
                     '-j', String.valueOf(Runtime.runtime.availableProcessors()),
-                    '--target', 'postgres'
+                    '--target', 'weaverdb'
         }
         def head = new ByteArrayOutputStream()
         execOperations.exec {
             commandLine 'git', '-C', root.absolutePath, 'rev-parse', 'HEAD'
             standardOutput = head
         }
-        def stamp = new File(buildDir, 'mtpg/BUILD_COMMIT')
+        def stamp = new File(buildDir, 'weaver/BUILD_COMMIT')
         stamp.parentFile.mkdirs()
         stamp.text = head.toString('UTF-8').trim() + '\n'
     }
@@ -40,7 +40,7 @@ abstract class BuildNative extends DefaultTask {
 
 tasks.register('buildNative', BuildNative) {
     group = 'build'
-    description = 'Build weaver, postgres, and weaver_jni, then stamp BUILD_COMMIT'
+    description = 'Build weaver, weaverdb, and weaver_jni, then stamp BUILD_COMMIT'
     outputs.upToDateWhen { false }
 }
 

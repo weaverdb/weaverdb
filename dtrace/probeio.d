@@ -6,19 +6,19 @@
 
 
 */
-mtpg$1:::buffer-writebufferio
+weaver_engine$1:::buffer-writebufferio
 {
         printf("writeio: db: %d rel: %d blk: %d dirty: %d",arg0,arg1,arg2,arg3);
 }
-mtpg$1:::buffer-logbufferio
+weaver_engine$1:::buffer-logbufferio
 {
         printf("logio: db: %d rel: %d blk: %d dirty: %d",arg0,arg1,arg2,arg3);
 }
-mtpg$1:::dbwriter-loggedbuffers
+weaver_engine$1:::dbwriter-loggedbuffers
 {
         printf("log count: %d release: %d",arg0,arg1);
 }
-mtpg$1:::dbwriter-syncedbuffers
+weaver_engine$1:::dbwriter-syncedbuffers
 {
         printf("sync count: %d release: %d",arg0,arg1);
 }

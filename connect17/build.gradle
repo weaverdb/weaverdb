@@ -1,0 +1,109 @@
+
+plugins {
+   id 'java'
+   id 'maven-publish'
+}
+
+configurations {
+    tests
+}
+
+tasks.register('testClassesJar', Jar) {
+    archiveClassifier = 'tests'
+    from sourceSets.test.output
+}
+
+artifacts {
+    tests testClassesJar
+}
+
+description = 'weaver connector'
+ext.mavenArtifactId = 'weaverdb'
+
+base {
+    archivesName = 'weaver'
+}
+
+javadoc {
+    source = sourceSets.main.java
+    exclude "org/weaverdb/sample/**"
+    exclude "org/weaverdb/base/WeaverReferenceFactory17.java"
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform {
+        excludeTags 'crash-long'
+    }
+    maxParallelForks = 1
+
+    // InstallNative initdbs from a copy of build_test/weaver. Load natives from
+    // build_test directly so AM OIDs match and the dylib exists before BeforeAll.
+    systemProperty 'java.library.path', rootProject.file('build_test/weaver/lib').absolutePath
+    ['weaver.crash.rounds', 'weaver.crash.scenario', 'weaver.crash.seed',
+     'weaver.crash.keep', 'weaver.crash.stdlog', 'weaver.crash.clients'].each { key ->
+        def value = System.getProperty(key)
+        if (value != null) {
+            systemProperty key, value
+        }
+    }
+
+    maxHeapSize = '1G'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    testLogging {
+        events "passed"
+        if (System.getProperty('weaver.crash.stdlog')) {
+            events 'passed', 'failed', 'standardOut', 'standardError'
+            showStandardStreams = true
+        }
+    }
+}
+
+tasks.register('indexHeapCrashLong', Test) {
+    group = 'verification'
+    description = 'Long-running Java multiuser index/heap crash-consistency (child JVM SIGKILL)'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'crash-long'
+    }
+    maxParallelForks = 1
+    systemProperty 'java.library.path', rootProject.file('build_test/weaver/lib').absolutePath
+    ['weaver.crash.rounds', 'weaver.crash.duration.sec', 'weaver.crash.seed',
+     'weaver.crash.scenario', 'weaver.crash.include.writes', 'weaver.crash.keep',
+     'weaver.crash.timeout.sec', 'weaver.crash.recover.jvms', 'weaver.sortmem',
+     'weaver.crash.stdlog', 'weaver.crash.clients'].each { key ->
+        def value = System.getProperty(key)
+        if (value != null) {
+            systemProperty key, value
+        }
+    }
+    outputs.upToDateWhen { false }
+    timeout = java.time.Duration.ofHours(8)
+    maxHeapSize = '1G'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    testLogging {
+        events 'passed', 'failed', 'standardOut', 'standardError'
+        showStandardStreams = true
+    }
+}
+
+tasks.register('printJavaVersion') {
+    doLast {
+        println "Java Toolchain Version: ${java.toolchain.languageVersion.get()}"
+    }
+}
