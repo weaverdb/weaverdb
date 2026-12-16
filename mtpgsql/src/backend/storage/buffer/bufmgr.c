@@ -460,10 +460,11 @@ WriteBuffer(Relation rel, Buffer buffer) {
      */
     DirtyBufferIO(bufHdr);
     /*
-     * Idle is -1. 0 is a live pin: the first cart is generation 1, and
-     * CriticalIOHold records generation-1. Non-loggable carts also pin 0.
+     * Write-group generations start at 1. CriticalIOHold records
+     * generation-1, so a live pin is only > 0. Idle and the first cart
+     * both pin 0 and do not defer.
      */
-    bool defer = bufenv->pinned_generation >= 0;
+    bool defer = bufenv->pinned_generation > 0;
     RegisterBufferWrite(bufHdr, defer, bufenv->PrivateRefCount[bufHdr->buf_id] == 1);
     if (defer) {
         bufenv->CriticalMark[bufHdr->buf_id] += 1;
@@ -525,7 +526,7 @@ we don't have to lock  */
 retry:
         iostatus = WriteBufferIO(bufHdr,WRITE_FLUSH);
         if ( iostatus == IO_SUCCESS) {
-            bool defer = bufenv->pinned_generation >= 0;
+            bool defer = bufenv->pinned_generation > 0;
             Block data = AdvanceBufferIO(defer, bufHdr, true);
 
             status = smgrflush(rel->rd_smgr, bufHdr->tag.blockNum, data);
@@ -585,7 +586,7 @@ WriteNoReleaseBufferGen(Relation rel, Buffer buffer) {
      * the write; Register locks the buffer on its own.
      */
     DirtyBufferIO(bufHdr);
-    bool defer = env->pinned_generation >= 0;
+    bool defer = env->pinned_generation > 0;
     generation = RegisterBufferWrite(bufHdr, defer, false);
     if (defer) {
         env->CriticalMark[bufHdr->buf_id] += 1;
@@ -1502,7 +1503,7 @@ GetBufferCxt() {
         
         env->DidWrite    = false;
         env->critical_io_depth = 0;
-        env->pinned_generation = -1;
+        env->pinned_generation = 0;
         
         MemoryContextSwitchTo(oldcxt);
         
@@ -1533,7 +1534,7 @@ EndCriticalIO(void) {
         Assert(env->pinned_generation == generation);
         memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
 
-        env->pinned_generation = -1;
+        env->pinned_generation = 0;
     }
 }
 
@@ -1548,7 +1549,7 @@ AbortCriticalIO(void) {
         memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
 
         env->critical_io_depth = 0;
-        env->pinned_generation = -1;
+        env->pinned_generation = 0;
     }
 }
 
@@ -1565,8 +1566,11 @@ TraceBufferFlushEnabled(void)
 
 bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
     bool shadowed = false;
+    if (generation <= 0) {
+        return false;
+    }
     pthread_mutex_lock(&(bufHdr->io_in_progress_lock.guard));
-    if (generation >= 0 && bufHdr->generation < generation) {
+    if (bufHdr->generation < generation) {
         memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
         bufHdr->generation = generation;
         shadowed = true;
@@ -1580,12 +1584,13 @@ bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
 Block AdvanceBufferIO(long gen, BufferDesc* bufHdr, bool forflush) {
     if (bufHdr->kind != RELKIND_SPECIAL && !forflush) {
         /*
-         * Log the live page. A previous log of this same cart generation
-         * freezes bufHdr->generation, so ShadowBufferIfNeeded would keep
-         * the pre-xmax image while a later new-tuple page in the group
-         * is copied. Recovery would then see two live copies.
+         * Log the live page. Write generations start at 1. A previous
+         * log of this same cart generation freezes bufHdr->generation,
+         * so ShadowBufferIfNeeded would keep the pre-xmax image while a
+         * later new-tuple page in the group is copied. Recovery would
+         * then see two live copies.
          */
-        if (gen >= 0) {
+        if (gen > 0) {
             pthread_mutex_lock(&(bufHdr->io_in_progress_lock.guard));
             memcpy(bufHdr->shadow, bufHdr->data, BLCKSZ);
             bufHdr->generation = gen;
@@ -1616,7 +1621,7 @@ GetPinnedBufferGeneration(void) {
 
     if (env->critical_io_depth > 0)
         return env->pinned_generation;
-    return -1;
+    return 0;
 }
 
 int
