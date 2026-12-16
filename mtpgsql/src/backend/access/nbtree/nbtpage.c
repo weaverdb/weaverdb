@@ -29,6 +29,7 @@
 #include "access/genam.h"
 #include "access/nbtree.h"
 #include "miscadmin.h"
+#include "storage/bufmgr.h"
 #include "storage/lmgr.h"
 #include "env/freespace.h"
 
@@ -334,8 +335,23 @@ _bt_relbuf(Relation rel, Buffer buf)
 void
 _bt_wrtbuf(Relation rel, Buffer buf)
 {
+	bool		own_section;
+
 	LockBuffer((rel),  buf, BT_NONE);
+	/*
+	 * One finished btree page. Callers that already hold a section
+	 * (heap insert plus its index updates) join that group at depth 1.
+	 * A build or metapage write has no outer section, so open one here
+	 * without nesting — depth above 1 is a coding error.
+	 * The page is already filled and the lock is dropped, so the
+	 * section does not wait.
+	 */
+	own_section = (GetCriticalIODepth() == 0);
+	if (own_section)
+		BeginCriticalIO();
 	WriteBuffer(rel, buf);
+	if (own_section)
+		EndCriticalIO();
 }
 
 /*

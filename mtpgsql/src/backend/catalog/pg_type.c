@@ -225,19 +225,21 @@ TypeShellMakeWithOpenRelation(Relation pg_type_desc, char *typeName)
 	 *	insert the tuple in the relation and get the tuple's oid.
 	 * ----------------
 	 */
-	BeginCriticalIO();
-	heap_insert(pg_type_desc, tup);
-	typoid = tup->t_data->t_oid;
-
-	if (RelationGetForm(pg_type_desc)->relhasindex)
 	{
 		Relation	idescs[Num_pg_type_indices];
+		bool		hasindex = RelationGetForm(pg_type_desc)->relhasindex;
 
-		CatalogOpenIndices(Num_pg_type_indices, Name_pg_type_indices, idescs);
-		CatalogIndexInsert(idescs, Num_pg_type_indices, pg_type_desc, tup);
-		CatalogCloseIndices(Num_pg_type_indices, idescs);
+		if (hasindex)
+			CatalogOpenIndices(Num_pg_type_indices, Name_pg_type_indices, idescs);
+		BeginCriticalIO();
+		heap_insert(pg_type_desc, tup);
+		typoid = tup->t_data->t_oid;
+		if (hasindex)
+			CatalogIndexInsert(idescs, Num_pg_type_indices, pg_type_desc, tup);
+		EndCriticalIO();
+		if (hasindex)
+			CatalogCloseIndices(Num_pg_type_indices, idescs);
 	}
-	EndCriticalIO();
 	/* ----------------
 	 *	free the tuple and return the type-oid
 	 * ----------------
@@ -504,51 +506,61 @@ TypeCreate(char *typeName,
 	 *	already there.
 	 * ----------------
 	 */
-	tup = heap_getnext(pg_type_scan);
-	if (HeapTupleIsValid(tup))
-	{
-		tup = heap_modifytuple(tup,
-							   pg_type_desc,
-							   values,
-							   nulls,
-							   replaces);
-
-		if (heap_update(pg_type_desc, &tup->t_self, tup, NULL, NULL) != HeapTupleMayBeUpdated)
-			elog(ERROR, "tuple was already updated");
-		BeginCriticalIO();
-		heap_update_new(pg_type_desc, &tup->t_self, tup);
-
-		typeObjectId = tup->t_data->t_oid;
-	}
-	else
-	{
-		tupDesc = pg_type_desc->rd_att;
-
-		tup = heap_formtuple(tupDesc,
-							 values,
-							 nulls);
-
-		BeginCriticalIO();
-		heap_insert(pg_type_desc, tup);
-
-		typeObjectId = tup->t_data->t_oid;
-	}
-
-	/* ----------------
-	 *	finish up
-	 * ----------------
-	 */
-	heap_endscan(pg_type_scan);
-
-	if (RelationGetForm(pg_type_desc)->relhasindex)
 	{
 		Relation	idescs[Num_pg_type_indices];
+		bool		hasindex = RelationGetForm(pg_type_desc)->relhasindex;
+		ItemPointerData oldtid;
+		bool		replacing = false;
 
-		CatalogOpenIndices(Num_pg_type_indices, Name_pg_type_indices, idescs);
-		CatalogIndexInsert(idescs, Num_pg_type_indices, pg_type_desc, tup);
-		CatalogCloseIndices(Num_pg_type_indices, idescs);
+		ItemPointerSetInvalid(&oldtid);
+		tup = heap_getnext(pg_type_scan);
+		if (HeapTupleIsValid(tup))
+		{
+			ItemPointerData self = tup->t_self;
+
+			tup = heap_modifytuple(tup,
+								   pg_type_desc,
+								   values,
+								   nulls,
+								   replaces);
+
+			if (heap_update(pg_type_desc, &self, tup, NULL, NULL) != HeapTupleMayBeUpdated)
+				elog(ERROR, "tuple was already updated");
+			oldtid = self;
+			replacing = true;
+			typeObjectId = tup->t_data->t_oid;
+		}
+		else
+		{
+			tupDesc = pg_type_desc->rd_att;
+
+			tup = heap_formtuple(tupDesc,
+								 values,
+								 nulls);
+		}
+
+		/* ----------------
+		 *	finish the scan before opening CriticalIO
+		 * ----------------
+		 */
+		heap_endscan(pg_type_scan);
+
+		if (hasindex)
+			CatalogOpenIndices(Num_pg_type_indices, Name_pg_type_indices, idescs);
+		BeginCriticalIO();
+		if (replacing)
+			heap_update_new(pg_type_desc, &oldtid, tup);
+		else
+		{
+			heap_insert(pg_type_desc, tup);
+			typeObjectId = tup->t_data->t_oid;
+		}
+		if (hasindex)
+			CatalogIndexInsert(idescs, Num_pg_type_indices, pg_type_desc, tup);
+		EndCriticalIO();
+		if (hasindex)
+			CatalogCloseIndices(Num_pg_type_indices, idescs);
 	}
-	EndCriticalIO();
 
 	heap_close(pg_type_desc, RowExclusiveLock);
 
@@ -595,14 +607,12 @@ TypeRename(const char *oldTypeName, const char *newTypeName)
 
 	if (heap_update(pg_type_desc, &oldtup->t_self, oldtup, NULL, NULL) != HeapTupleMayBeUpdated)
 		elog(ERROR, "tuple was already updated");
+	CatalogOpenIndices(Num_pg_type_indices, Name_pg_type_indices, idescs);
 	BeginCriticalIO();
 	heap_update_new(pg_type_desc, &oldtup->t_self, oldtup);
-
-	/* update the system catalog indices */
-	CatalogOpenIndices(Num_pg_type_indices, Name_pg_type_indices, idescs);
 	CatalogIndexInsert(idescs, Num_pg_type_indices, pg_type_desc, oldtup);
-	CatalogCloseIndices(Num_pg_type_indices, idescs);
 	EndCriticalIO();
+	CatalogCloseIndices(Num_pg_type_indices, idescs);
 
 	heap_freetuple(oldtup);
 	heap_close(pg_type_desc, RowExclusiveLock);

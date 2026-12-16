@@ -750,26 +750,23 @@ AddNewRelationTuple(Relation pg_class_desc,
 	tup->t_data->t_oid = new_rel_oid;
 
 	/*
-	 * finally insert the new tuple and free it.
+	 * Temp-rel bookkeeping and index opens stay outside the section.
+	 * The heap tuple and its catalog index entries share one unit.
 	 */
-	BeginCriticalIO();
-	heap_insert(pg_class_desc, tup);
-
 	if (temp_relname)
 		create_temp_relation(temp_relname, tup);
 
 	if (!IsIgnoringSystemIndexes())
-	{
-
-		/*
-		 * First, open the catalog indices and insert index tuples for the
-		 * new relation.
-		 */
 		CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, idescs);
+
+	BeginCriticalIO();
+	heap_insert(pg_class_desc, tup);
+	if (!IsIgnoringSystemIndexes())
 		CatalogIndexInsert(idescs, Num_pg_class_indices, pg_class_desc, tup);
-		CatalogCloseIndices(Num_pg_class_indices, idescs);
-	}
 	EndCriticalIO();
+
+	if (!IsIgnoringSystemIndexes())
+		CatalogCloseIndices(Num_pg_class_indices, idescs);
 
 	heap_freetuple(tup);
 }

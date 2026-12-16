@@ -30,6 +30,7 @@
 #include "catalog/pg_index.h"
 #include "executor/executor.h"
 #include "miscadmin.h"
+#include "storage/bufmgr.h"
 #include "storage/sinval.h"
 #include "utils/tqual.h"
 #include "env/poolsweep.h"
@@ -992,7 +993,20 @@ btbulkdelete(Relation rel, int delcount, ItemPointerData* tuple_deletes) {
             if (buf != lockedbuf) {
                 Assert(BufferIsValid(lockedbuf));
                 if (dirtied) {
+                    /*
+                     * The leaf is exclusively locked and already edited.
+                     * One section per page when no outer unit is open: a
+                     * kill keeps the pre-image instead of a torn leaf that
+                     * drops live keys. Nested under an outer section joins
+                     * that group without raising depth above 1.
+                     */
+                    bool own_section = (GetCriticalIODepth() == 0);
+
+                    if (own_section)
+                        BeginCriticalIO();
                     WriteBuffer(rel, lockedbuf);
+                    if (own_section)
+                        EndCriticalIO();
                     dirtied = false;
                 } else {
                     ReleaseBuffer(rel, lockedbuf);

@@ -137,11 +137,15 @@ CreateComments(Oid oid, char *comment)
 	ScanKeyData entry;
 	HeapTuple	desctuple = NULL,
 				searchtuple;
+	ItemPointerData oldtid;
+	bool		replacing = false;
 	Datum		values[Natts_pg_description];
 	char		nulls[Natts_pg_description];
 	char		replaces[Natts_pg_description];
 	bool		modified = false;
 	int			i;
+
+	ItemPointerSetInvalid(&oldtid);
 
 	/*** Open pg_description, form a new tuple, if necessary ***/
 
@@ -184,8 +188,8 @@ CreateComments(Oid oid, char *comment)
 										 nulls, replaces);
 			if (heap_update(description, &searchtuple->t_self, desctuple, NULL, NULL) != HeapTupleMayBeUpdated)
 				elog(ERROR, "tuple was already updated");
-			BeginCriticalIO();
-			heap_update_new(description, &searchtuple->t_self, desctuple);
+			oldtid = searchtuple->t_self;
+			replacing = true;
 			modified = TRUE;
 		}
 
@@ -198,32 +202,35 @@ CreateComments(Oid oid, char *comment)
 		if ((comment != NULL) && (strlen(comment) > 0))
 		{
 			desctuple = heap_formtuple(tupDesc, values, nulls);
-			BeginCriticalIO();
-			heap_insert(description, desctuple);
 			modified = TRUE;
 		}
 
 	}
 
-	/*** Complete the scan, update indices, if necessary ***/
+	/*** Complete the scan before opening CriticalIO ***/
 
 	heap_endscan(scan);
 
 	if (modified)
 	{
-		if (RelationGetForm(description)->relhasindex)
-		{
-			Relation	idescs[Num_pg_description_indices];
+		Relation	idescs[Num_pg_description_indices];
+		bool		hasindex = RelationGetForm(description)->relhasindex;
 
+		if (hasindex)
 			CatalogOpenIndices(Num_pg_description_indices,
 							   Name_pg_description_indices, idescs);
+		BeginCriticalIO();
+		if (replacing)
+			heap_update_new(description, &oldtid, desctuple);
+		else
+			heap_insert(description, desctuple);
+		if (hasindex)
 			CatalogIndexInsert(idescs, Num_pg_description_indices, description,
 							   desctuple);
-			CatalogCloseIndices(Num_pg_description_indices, idescs);
-		}
 		EndCriticalIO();
+		if (hasindex)
+			CatalogCloseIndices(Num_pg_description_indices, idescs);
 		heap_freetuple(desctuple);
-
 	}
 
 	heap_close(description, RowExclusiveLock);

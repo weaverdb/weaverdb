@@ -278,12 +278,12 @@ CreateTrigger(CreateTrigStmt *stmt)
 	values[Anum_pg_trigger_tgattr - 1] = PointerGetDatum(tgattr);
 
 	tuple = heap_formtuple(tgrel->rd_att, values, nulls);
+	CatalogOpenIndices(Num_pg_trigger_indices, Name_pg_trigger_indices, idescs);
 	BeginCriticalIO();
 	heap_insert(tgrel, tuple);
-	CatalogOpenIndices(Num_pg_trigger_indices, Name_pg_trigger_indices, idescs);
 	CatalogIndexInsert(idescs, Num_pg_trigger_indices, tgrel, tuple);
-	CatalogCloseIndices(Num_pg_trigger_indices, idescs);
 	EndCriticalIO();
+	CatalogCloseIndices(Num_pg_trigger_indices, idescs);
 	heap_freetuple(tuple);
 	heap_close(tgrel, RowExclusiveLock);
 
@@ -302,12 +302,12 @@ CreateTrigger(CreateTrigStmt *stmt)
 	RelationInvalidateHeapTuple(pgrel, tuple);
 	if (heap_update(pgrel, &tuple->t_self, tuple, NULL, NULL) != HeapTupleMayBeUpdated)
 		elog(ERROR, "tuple was already updated");
+	CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, ridescs);
 	BeginCriticalIO();
 	heap_update_new(pgrel, &tuple->t_self, tuple);
-	CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, ridescs);
 	CatalogIndexInsert(ridescs, Num_pg_class_indices, pgrel, tuple);
-	CatalogCloseIndices(Num_pg_class_indices, ridescs);
 	EndCriticalIO();
+	CatalogCloseIndices(Num_pg_class_indices, ridescs);
 	heap_freetuple(tuple);
 	heap_close(pgrel, RowExclusiveLock);
 
@@ -383,12 +383,12 @@ DropTrigger(DropTrigStmt *stmt)
 	RelationInvalidateHeapTuple(pgrel, tuple);
 	if (heap_update(pgrel, &tuple->t_self, tuple, NULL, NULL) != HeapTupleMayBeUpdated)
 		elog(ERROR, "tuple was already updated");
+	CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, ridescs);
 	BeginCriticalIO();
 	heap_update_new(pgrel, &tuple->t_self, tuple);
-	CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, ridescs);
 	CatalogIndexInsert(ridescs, Num_pg_class_indices, pgrel, tuple);
-	CatalogCloseIndices(Num_pg_class_indices, ridescs);
 	EndCriticalIO();
+	CatalogCloseIndices(Num_pg_class_indices, ridescs);
 	heap_freetuple(tuple);
 	heap_close(pgrel, RowExclusiveLock);
 

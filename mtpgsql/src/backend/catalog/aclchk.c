@@ -156,15 +156,13 @@ ChangeAcl(char *relname,
 
 	if (heap_update(relation, &tuple->t_self, tuple, NULL,NULL) != HeapTupleMayBeUpdated)
 		elog(ERROR, "tuple was already updated");
-	BeginCriticalIO();
-	heap_update_new(relation, &tuple->t_self, tuple);
-
-	/* keep the catalog indices up to date */
 	CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices,
 					   idescs);
+	BeginCriticalIO();
+	heap_update_new(relation, &tuple->t_self, tuple);
 	CatalogIndexInsert(idescs, Num_pg_class_indices, relation, tuple);
-	CatalogCloseIndices(Num_pg_class_indices, idescs);
 	EndCriticalIO();
+	CatalogCloseIndices(Num_pg_class_indices, idescs);
 
 	heap_close(relation, RowExclusiveLock);
 	if (free_old_acl)

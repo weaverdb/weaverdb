@@ -985,11 +985,9 @@ heap_mark4update(Relation relation, Buffer *buffer, HeapTuple tuple,  Snapshot s
 		elog(ERROR, "heap_mark4update: row lock wait inside CriticalIO");
 
         result = LockHeapTupleForUpdate(relation, buffer, tuple, snapshot);
-	BeginCriticalIO();
         if ( result == HeapTupleBeingUpdated ) {
             UnlockHeapTuple(relation, *buffer, tuple);
             ReleaseBuffer(relation, *buffer);
-		EndCriticalIO();
             return result;
         }
         
@@ -999,7 +997,6 @@ heap_mark4update(Relation relation, Buffer *buffer, HeapTuple tuple,  Snapshot s
 		if (tuple->t_data != NULL)
 			tuple->t_self = tuple->t_data->t_ctid;
                 UnlockHeapTuple(relation, *buffer, tuple);
-		EndCriticalIO();
 		return result;
 	}
 
@@ -1011,6 +1008,8 @@ heap_mark4update(Relation relation, Buffer *buffer, HeapTuple tuple,  Snapshot s
 	tuple->t_data->t_infomask |= HEAP_MARKED_FOR_UPDATE;
         UnlockHeapTuple(relation,*buffer,tuple);
 
+	/* The mark is its own section: no index insert follows it. */
+	BeginCriticalIO();
 	WriteNoReleaseBuffer(relation, *buffer);
 	EndCriticalIO();
 

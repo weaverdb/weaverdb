@@ -506,18 +506,20 @@ StoreCatalogInheritance(Oid relationId, List *supers)
 
 		tuple = heap_formtuple(desc, datum, nullarr);
 
-		BeginCriticalIO();
-		heap_insert(relation, tuple);
-
-		if (RelationGetForm(relation)->relhasindex)
 		{
 			Relation	idescs[Num_pg_inherits_indices];
+			bool		hasindex = RelationGetForm(relation)->relhasindex;
 
-			CatalogOpenIndices(Num_pg_inherits_indices, Name_pg_inherits_indices, idescs);
-			CatalogIndexInsert(idescs, Num_pg_inherits_indices, relation, tuple);
-			CatalogCloseIndices(Num_pg_inherits_indices, idescs);
+			if (hasindex)
+				CatalogOpenIndices(Num_pg_inherits_indices, Name_pg_inherits_indices, idescs);
+			BeginCriticalIO();
+			heap_insert(relation, tuple);
+			if (hasindex)
+				CatalogIndexInsert(idescs, Num_pg_inherits_indices, relation, tuple);
+			EndCriticalIO();
+			if (hasindex)
+				CatalogCloseIndices(Num_pg_inherits_indices, idescs);
 		}
-		EndCriticalIO();
 
 		heap_freetuple(tuple);
 
