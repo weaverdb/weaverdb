@@ -459,7 +459,12 @@ WriteBuffer(Relation rel, Buffer buffer) {
         b/c the Register command locks the buffer on its own
      */
     DirtyBufferIO(bufHdr);
-    bool defer = bufenv->pinned_generation > 0; /*  anything over zero has a live writegroup */
+    /*
+     * Write-group generations start at 1. CriticalIOHold records
+     * generation-1, so a live pin is only > 0. Idle and the first cart
+     * both pin 0 and do not defer.
+     */
+    bool defer = bufenv->pinned_generation > 0;
     RegisterBufferWrite(bufHdr, defer, bufenv->PrivateRefCount[bufHdr->buf_id] == 1);
     if (defer) {
         bufenv->CriticalMark[bufHdr->buf_id] += 1;
@@ -521,7 +526,7 @@ we don't have to lock  */
 retry:
         iostatus = WriteBufferIO(bufHdr,WRITE_FLUSH);
         if ( iostatus == IO_SUCCESS) {
-            bool defer = bufenv->pinned_generation > 0;/*  anything over zero has a live writegroup */
+            bool defer = bufenv->pinned_generation > 0;
             Block data = AdvanceBufferIO(defer, bufHdr, true);
 
             status = smgrflush(rel->rd_smgr, bufHdr->tag.blockNum, data);
@@ -581,7 +586,7 @@ WriteNoReleaseBufferGen(Relation rel, Buffer buffer) {
      * the write; Register locks the buffer on its own.
      */
     DirtyBufferIO(bufHdr);
-    bool defer = env->pinned_generation > 0;/*  anything over zero has a live writegroup */
+    bool defer = env->pinned_generation > 0;
     generation = RegisterBufferWrite(bufHdr, defer, false);
     if (defer) {
         env->CriticalMark[bufHdr->buf_id] += 1;

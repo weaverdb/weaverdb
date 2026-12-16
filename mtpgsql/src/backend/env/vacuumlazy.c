@@ -61,6 +61,7 @@
 #include "storage/sinval.h"
 #include "storage/lock.h"
 #include "storage/smgr.h"
+#include "storage/bufmgr.h"
 #include "catalog/catname.h"
 #include "catalog/index.h"
 #include "catalog/indexing.h"
@@ -763,6 +764,22 @@ lazy_scan_heap_page(Relation onerel, Buffer buf, LVRelStats * vacrelstats) {
 }
 
 /*
+ * One heap or index page. Callers that already hold a section (a move's
+ * destination, indexes, and source page) pass through without nesting.
+ */
+static void
+lazy_write_one_page(Relation rel, Buffer buf)
+{
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
+	WriteBuffer(rel, buf);
+	if (own_section)
+		EndCriticalIO();
+}
+
+/*
  * lazy_scan_heap() -- scan an open heap relation
  * 
  * This routine sets commit status bits, builds lists of dead tuples and pages
@@ -859,7 +876,7 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
 			lazy_record_free_space(vacrelstats, blkno,
 						 PageGetFreeSpace(page), 0);
 			LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
-			WriteBuffer(onerel,buf);
+			lazy_write_one_page(onerel, buf);
 			continue;
 		}
 		if (!BufferHasError(buf) && PageIsEmpty(page)) {
@@ -908,7 +925,7 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
                 
 		LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
                 if ( changed ) {
-                    WriteBuffer(onerel,buf);
+                    lazy_write_one_page(onerel, buf);
                     vacrelstats->changed_pages += 1;
                 } else {
                     ReleaseBuffer(onerel, buf);
@@ -1050,10 +1067,9 @@ lazy_vacuum_heap(Relation onerel, LVRelStats * vacrelstats)
 		
 		LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
 
-		if ( WriteBuffer(onerel,buf) ) {
-                	lazy_record_free_space(vacrelstats, tblk,
+		lazy_write_one_page(onerel, buf);
+                lazy_record_free_space(vacrelstats, tblk,
 				       freespace, unused_p);
-                }
 
 		npages++;
 	}
@@ -1682,15 +1698,28 @@ lazy_repair_fragmentation(Relation onerel, FragRepairInfo* repair_info) {
                 if ( !BufferIsValid(buf) ) {
                     elog(ERROR,"bad buffer read under repair fragmentation");
                 }
-                LockBuffer((onerel), buf, BUFFER_LOCK_EXCLUSIVE);
-                page_altered = repair_page_fragmentation(onerel, buf, repair_info);
-                LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
-				
-                if (page_altered)
-			WriteBuffer(onerel,buf);
-		else
-			ReleaseBuffer(onerel, buf);
-                
+		/*
+		 * Destination pages, the index entries for tuples moved off
+		 * this page, and this source page are one section. The
+		 * relation-lock check above is outside it.
+		 */
+		{
+			bool own_section = (GetCriticalIODepth() == 0);
+
+			if (own_section)
+				BeginCriticalIO();
+			LockBuffer((onerel), buf, BUFFER_LOCK_EXCLUSIVE);
+			page_altered = repair_page_fragmentation(onerel, buf, repair_info);
+			LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
+
+			if (page_altered)
+				WriteBuffer(onerel, buf);
+			else
+				ReleaseBuffer(onerel, buf);
+			if (own_section)
+				EndCriticalIO();
+		}
+
                 MemoryContextResetAndDeleteChildren(page_cxt);
                 
 		if (IsShutdownProcessingMode()) {

@@ -545,26 +545,24 @@ UpdateRelationRelation(Relation indexRelation, char *temp_relname)
 	 * ----------------
 	 */
 	tuple->t_data->t_oid = RelationGetRelid(indexRelation);
-	BeginCriticalIO();
-	heap_insert(pg_class, tuple);
-
-	if (temp_relname)
-		create_temp_relation(temp_relname, tuple);
 
 	/*
-	 * During normal processing, we need to make sure that the system
-	 * catalog indices are correct.  Bootstrap (initdb) time doesn't
-	 * require this, because we make sure that the indices are correct
-	 * just before exiting.
+	 * Temp-rel bookkeeping and index opens stay outside the section.
+	 * Bootstrap (initdb) skips catalog indices until exit.
 	 */
+	if (temp_relname)
+		create_temp_relation(temp_relname, tuple);
+	if (!IsIgnoringSystemIndexes())
+		CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, idescs);
+
+	BeginCriticalIO();
+	heap_insert(pg_class, tuple);
+	if (!IsIgnoringSystemIndexes())
+		CatalogIndexInsert(idescs, Num_pg_class_indices, pg_class, tuple);
+	EndCriticalIO();
 
 	if (!IsIgnoringSystemIndexes())
-	{
-		CatalogOpenIndices(Num_pg_class_indices, Name_pg_class_indices, idescs);
-		CatalogIndexInsert(idescs, Num_pg_class_indices, pg_class, tuple);
 		CatalogCloseIndices(Num_pg_class_indices, idescs);
-	}
-	EndCriticalIO();
 
 	tupleOid = tuple->t_data->t_oid;
 	heap_freetuple(tuple);
@@ -930,9 +928,25 @@ UpdateIndexPredicate(Oid indexoid, Node *oldPred, Node *predicate)
 
 	if (heap_update(pg_index, &newtup->t_self, newtup, NULL, NULL) != HeapTupleMayBeUpdated)
 		elog(ERROR, "tuple was already updated");
-	BeginCriticalIO();
-	heap_update_new(pg_index, &newtup->t_self, newtup);
-	EndCriticalIO();
+	/*
+	 * Open catalog indexes before the section. The new heap tuple and
+	 * its index entries share one CriticalIO unit.
+	 */
+	{
+		Relation	idescs[Num_pg_index_indices];
+		bool		hasindex = RelationGetForm(pg_index)->relhasindex &&
+			!IsIgnoringSystemIndexes();
+
+		if (hasindex)
+			CatalogOpenIndices(Num_pg_index_indices, Name_pg_index_indices, idescs);
+		BeginCriticalIO();
+		heap_update_new(pg_index, &newtup->t_self, newtup);
+		if (hasindex)
+			CatalogIndexInsert(idescs, Num_pg_index_indices, pg_index, newtup);
+		EndCriticalIO();
+		if (hasindex)
+			CatalogCloseIndices(Num_pg_index_indices, idescs);
+	}
 
 	heap_freetuple(newtup);
 	heap_close(pg_index, RowExclusiveLock);
