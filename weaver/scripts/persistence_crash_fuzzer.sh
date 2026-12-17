@@ -40,7 +40,7 @@ RANDOM="$SEED"
 if [[ -n "${3:-}" ]]; then
   WEAVER="$3"
 elif [[ -x "${PGVECTOR_BUILD_DIR:-$ROOT/build_test}/weaver/bin/weaverdb" ]]; then
-  WEAVER="${PGVECTOR_BUILD_DIR:-$ROOT/build_test}/weaver_engine"
+  WEAVER="${PGVECTOR_BUILD_DIR:-$ROOT/build_test}/weaver"
 else
   WEAVER="$ROOT/build/weaver"
 fi
@@ -52,11 +52,11 @@ START_N=10
 OPS="${WEAVER_FUZZ_OPS:-12}"
 
 if [[ ! -x "$PSQL" || ! -x "$INITDB" ]]; then
-  echo "missing weaver_engine binaries under $WEAVER (build first)" >&2
+  echo "missing weaver binaries under $WEAVER (build first)" >&2
   exit 1
 fi
 
-echo "persistence_crash_fuzzer: seed=$SEED rounds=$ROUNDS ops=$OPS weaver_engine=$WEAVER"
+echo "persistence_crash_fuzzer: seed=$SEED rounds=$ROUNDS ops=$OPS weaver=$WEAVER"
 
 CRASH_POINTS="after_index_barrier skip_barrier_heap_then_crash"
 

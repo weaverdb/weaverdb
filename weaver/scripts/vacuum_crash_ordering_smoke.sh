@@ -21,7 +21,7 @@ PSQL="$WEAVER/bin/weaverdb"
 INITDB="$WEAVER/bin/initdb"
 
 if [[ ! -x "$PSQL" || ! -x "$INITDB" ]]; then
-  echo "missing weaver_engine binaries under $WEAVER (build first)" >&2
+  echo "missing weaver binaries under $WEAVER (build first)" >&2
   exit 1
 fi
 

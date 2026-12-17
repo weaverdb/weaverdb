@@ -78,7 +78,7 @@ fi
 if [[ -n "${3:-}" ]]; then
   WEAVER="$3"
 elif [[ -x "${PGVECTOR_BUILD_DIR:-$ROOT/build_test}/weaver/bin/weaver_embed_sql" ]]; then
-  WEAVER="${PGVECTOR_BUILD_DIR:-$ROOT/build_test}/weaver_engine"
+  WEAVER="${PGVECTOR_BUILD_DIR:-$ROOT/build_test}/weaver"
 else
   WEAVER="$ROOT/build/weaver"
 fi
@@ -90,7 +90,7 @@ DURATION_SEC="${WEAVER_CRASH_DURATION_SEC:-}"
 START_EPOCH="$(date +%s)"
 
 if [[ ! -x "$EMBED" || ! -x "$INITDB" ]]; then
-  echo "missing weaver_engine binaries under $WEAVER (need weaver_embed_sql + initdb; rebuild weaverdb)" >&2
+  echo "missing weaver binaries under $WEAVER (need weaver_embed_sql + initdb; rebuild weaverdb)" >&2
   exit 1
 fi
 
@@ -140,7 +140,7 @@ if [[ -n "${WEAVER_CRASH_SCENARIO:-}" ]]; then
   SCENARIOS="$WEAVER_CRASH_SCENARIO"
 fi
 
-echo "index_heap_crash_consistency: seed=$SEED rounds=$ROUNDS weaver_engine=$WEAVER injector=$HAS_INJECTOR scenarios=$SCENARIOS mode=multiuser shadowlog=on"
+echo "index_heap_crash_consistency: seed=$SEED rounds=$ROUNDS weaver=$WEAVER injector=$HAS_INJECTOR scenarios=$SCENARIOS mode=multiuser shadowlog=on"
 
 # --- helpers ---
 
