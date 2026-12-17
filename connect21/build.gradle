@@ -31,6 +31,7 @@ tasks.named('test', Test) {
     filter {
         includeTestsMatching 'org.weaverdb.PgvectorJniSuite'
         includeTestsMatching 'org.weaverdb.TestVersioning'
+        includeTestsMatching 'org.weaverdb.WeaverRuntimeSelectionTest'
     }
 
     systemProperty 'java.library.path', layout.projectDirectory.dir('build/weaver/lib').asFile.absolutePath

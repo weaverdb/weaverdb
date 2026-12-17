@@ -18,41 +18,24 @@ import java.time.Instant;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.weaverdb.DBReferenceManager;
-import org.weaverdb.WeaverInitializerFactory;
 
 /**
- * Classic JNI {@link WeaverInitializerFactory}. Used on Java 17/21 and Android,
- * and whenever {@code -Dweaver.native.backend=jni} is set.
+ * Shared JNI native backend used by the Java 17 and Java 21 runtime bindings.
+ * Not a {@link org.weaverdb.WeaverRuntimeFactory} itself; keep the class name
+ * stable for {@code Java_org_weaverdb_base_JniWeaverInitializer_*} symbols.
  */
-public class JniWeaverInitializer implements WeaverInitializerFactory {
+public final class JniWeaverInitializer {
 
     private static boolean loaded;
 
-    public JniWeaverInitializer() {
+    private JniWeaverInitializer() {
     }
 
     private static synchronized native void init(String database);
 
     private static synchronized native void close();
 
-    @Override
-    public String builtFor() {
-        return "17";
-    }
-
-    @Override
-    public boolean isSupported() {
-        return true;
-    }
-
-    @Override
-    public boolean requiresForeignMemory() {
-        return false;
-    }
-
-    @Override
-    public void initialize(Properties props) throws UnsatisfiedLinkError {
+    public static void initialize(Properties props) throws UnsatisfiedLinkError {
         if (loaded) {
             return;
         }
@@ -78,8 +61,7 @@ public class JniWeaverInitializer implements WeaverInitializerFactory {
         loaded = true;
     }
 
-    @Override
-    public void shutdown(Duration timeout) throws TimeoutException {
+    public static void shutdown(Duration timeout) throws TimeoutException {
         if (!loaded) {
             return;
         }
@@ -87,10 +69,10 @@ public class JniWeaverInitializer implements WeaverInitializerFactory {
         boolean wasInterrupted = false;
 
         try {
-            while (DBReferenceManager.hasLiveConnections() && start.plus(timeout).isAfter(Instant.now())) {
+            while (BaseWeaverConnection.hasLiveConnections() && start.plus(timeout).isAfter(Instant.now())) {
                 TimeUnit.SECONDS.sleep(1);
             }
-            if (DBReferenceManager.hasLiveConnections()) {
+            if (BaseWeaverConnection.hasLiveConnections()) {
                 throw new TimeoutException("close timeout exceeded.  Live connections still active");
             } else {
                 close();
@@ -105,8 +87,7 @@ public class JniWeaverInitializer implements WeaverInitializerFactory {
         }
     }
 
-    @Override
-    public void forceShutdown() {
+    public static void forceShutdown() {
         if (!loaded) {
             return;
         }
@@ -114,8 +95,7 @@ public class JniWeaverInitializer implements WeaverInitializerFactory {
         loaded = false;
     }
 
-    @Override
-    public boolean isBackendLoaded() {
+    public static boolean isBackendLoaded() {
         return loaded;
     }
 }

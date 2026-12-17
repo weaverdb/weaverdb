@@ -16,6 +16,7 @@ import org.weaverdb.Input;
 import org.weaverdb.Output;
 import org.weaverdb.Statement;
 import org.weaverdb.WeaverInitializer;
+import org.weaverdb.WeaverRuntime;
 
 /**
  * Subprocess entry point so crashes, shutdown, and lock waits cannot take
@@ -45,7 +46,7 @@ public final class BattleChildMain {
          * Pin the backend before WeaverInitializer selects a factory. Each
          * child is a fresh JVM, so the property is visible to first use.
          */
-        System.setProperty(WeaverInitializer.BACKEND_PROPERTY, mode);
+        System.setProperty(WeaverRuntime.BACKEND_PROPERTY, mode);
         String datadir = args[1];
         String scenario = args[2];
         System.out.println("BATTLE CHILD start mode=" + mode + " scenario=" + scenario + " dir=" + datadir);
@@ -1395,7 +1396,7 @@ public final class BattleChildMain {
         props.setProperty("synctimeout", "1000");
         WeaverInitializer.initialize(props);
         System.out.println("BATTLE CHILD booted " + mode
-                + " factory=" + WeaverInitializer.factory().getClass().getName());
+                + " factory=" + WeaverRuntime.factory().getClass().getName());
     }
 
     private static void shutdown(String mode) throws Exception {

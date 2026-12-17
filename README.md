@@ -23,7 +23,7 @@ Native libraries are written to `build/weaver/lib` (`libweaver` / `libweaver_jni
 
 The main entry points for loading and using WeaverDB are [WeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverInitializer.java) and [DBReference](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/DBReference.java).
 
-`WeaverInitializer` selects a [WeaverInitializerFactory](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverInitializerFactory.java) the same way connections pick a `DBReferenceFactory`: highest `builtFor` version supported on the running JVM. Java 25+ (non-Android) uses the FFM factory from `connect25`; Java 17/21 and Android use the JNI factory. Override with `-Dweaver.native.backend=jni` or `-Dweaver.native.backend=ffm` when needed.
+`WeaverInitializer` and `DBReferenceManager` share one [WeaverRuntimeFactory](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverRuntimeFactory.java) selected by [WeaverRuntime](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverRuntime.java): highest `builtFor` version supported on the running JVM. Java 25+ (non-Android) uses the FFM binding from `connect25`; Java 21 uses JNI+virtual-thread streaming from `connect21`; Java 17 and Android use the JNI binding from `connect17`. Override with `-Dweaver.native.backend=jni` or `-Dweaver.native.backend=ffm` when needed.
 
     Properties prop = new Properties();
     prop.setProperty("datadir", System.getProperty("user.dir") + "/build/testdb");

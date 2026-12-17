@@ -17,28 +17,26 @@ import java.util.Properties;
 import java.util.concurrent.TimeoutException;
 
 /**
- * SPI for starting and stopping the native WeaverDB backend.
- *
- * <p>Implementations are discovered with {@link java.util.ServiceLoader} and
- * selected by {@link WeaverInitializer} from the running Java version
- * (Android always uses the JNI implementation).
+ * Single SPI for a WeaverDB Java binding: native backend lifecycle and
+ * connections. Discovered with {@link java.util.ServiceLoader} and selected by
+ * {@link WeaverRuntime} so init and connect always share one winner.
  */
-public interface WeaverInitializerFactory {
+public interface WeaverRuntimeFactory {
 
     /**
-     * Lowest Java feature version this factory targets (for example {@code "17"}
-     * or {@code "25"}). Same selection rules as {@link DBReferenceFactory#builtFor()}.
+     * Lowest Java feature version this binding targets (for example {@code "17"},
+     * {@code "21"}, or {@code "25"}).
      */
     String builtFor();
 
     /**
-     * Whether this factory can run on the current JVM. FFM factories return
+     * Whether this binding can run on the current JVM. FFM bindings return
      * false on Android and when the Foreign Function API is unavailable.
      */
     boolean isSupported();
 
     /**
-     * True when this factory talks to native code through the Foreign Function
+     * True when this binding talks to native code through the Foreign Function
      * &amp; Memory API rather than classic JNI.
      */
     boolean requiresForeignMemory();
@@ -50,4 +48,10 @@ public interface WeaverInitializerFactory {
     void forceShutdown();
 
     boolean isBackendLoaded();
+
+    DBReference connect(String database);
+
+    DBReference connectUser(String username, String password, String database);
+
+    boolean hasLiveConnections();
 }

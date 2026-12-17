@@ -7,8 +7,6 @@
 
 package org.weaverdb;
 
-import java.util.Iterator;
-import java.util.ServiceLoader;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,20 +16,10 @@ public class PgvectorConnect21Test {
 
     @Test
     public void serviceLoaderSelectsJava21Factory() {
-        ServiceLoader<DBReferenceFactory> loader = ServiceLoader.load(DBReferenceFactory.class);
-        Iterator<DBReferenceFactory> it = loader.iterator();
-        DBReferenceFactory winner = null;
-        Runtime.Version running = Runtime.version();
-        while (it.hasNext()) {
-            DBReferenceFactory candidate = it.next();
-            if (Runtime.Version.parse(candidate.builtFor()).compareTo(running) <= 0) {
-                if (winner == null || winner.builtFor().compareTo(candidate.builtFor()) < 0) {
-                    winner = candidate;
-                }
-            }
-        }
+        WeaverRuntimeFactory winner = WeaverRuntime.factory();
         Assertions.assertNotNull(winner);
         Assertions.assertEquals("21", winner.builtFor());
+        Assertions.assertFalse(winner.requiresForeignMemory());
     }
 
     @Test

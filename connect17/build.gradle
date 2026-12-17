@@ -27,7 +27,7 @@ base {
 javadoc {
     source = sourceSets.main.java
     exclude "org/weaverdb/sample/**"
-    exclude "org/weaverdb/base/WeaverReferenceFactory17.java"
+    exclude "org/weaverdb/base/WeaverRuntime17.java"
 }
 
 java {
