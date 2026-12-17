@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="WeaverDB: embedded PostgreSQL-derived SQL plus pgvector, inside your Java or Android app. No server process.">
+  <title>WeaverDB: embedded PostgreSQL-derived SQL and vector search for Java and Android</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top"><img src="favicon.svg" alt="" width="28" height="28"> WeaverDB</a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#usecases">Use cases</a>
+        <a href="#compare">Compare</a>
+        <a href="#status">Status</a>
+        <a href="#start">Get started</a>
+        <a class="gh" href="https://github.com/weaverdb/weaverdb">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow">Embeddable database engine &middot; BSD-style license</p>
+          <h1>PostgreSQL-style SQL and vector search, inside your Java or Android app.</h1>
+          <p class="lead">WeaverDB is an embeddable, multithreaded database engine derived from PostgreSQL, with pgvector built in. It runs in-process from Java through JNI or FFM. No server process to install or manage.</p>
+          <div class="cta">
+            <a class="btn primary" href="#start">Get started</a>
+            <a class="btn" href="https://github.com/weaverdb/weaverdb">View on GitHub</a>
+          </div>
+          <p class="status-note"><span class="dot"></span> Stabilizing: crash-recovery durability work is ongoing. Not production-ready yet.</p>
+        </div>
+        <pre class="code hero-code" aria-label="Vector search example"><code><span class="c">// Anonymous connection:</span>
+<span class="c">// no username or password</span>
+<span class="k">try</span> (DBReference conn =
+        DBReference.connect(<span class="s">"template1"</span>)) {
+    conn.execute(<span class="s">"create table docs "</span>
+        + <span class="s">"(id int, title varchar,"</span>
+        + <span class="s">" emb vector)"</span>);
+    conn.execute(<span class="s">"insert into docs values"</span>
+        + <span class="s">" (1, 'alpha', '[1,0,0]')"</span>);
+    conn.execute(
+        <span class="s">"create index docs_emb_hnsw on docs "</span>
+      + <span class="s">"using hnsw (emb vector_l2_ops)"</span>);
+
+    <span class="k">try</span> (Statement s = conn.statement(
+            <span class="s">"select id, title from docs "</span>
+          + <span class="s">"order by emb &lt;-&gt; '[1,0,0]'"</span>
+          + <span class="s">" limit 2"</span>)) {
+        Output&lt;Integer&gt; id =
+            s.linkOutput(1, Integer.<span class="k">class</span>);
+        Output&lt;String&gt; title =
+            s.linkOutput(2, String.<span class="k">class</span>);
+        s.execute();
+        <span class="k">while</span> (s.fetch()) {
+            System.out.println(
+                id.get() + <span class="s">": "</span> + title.get());
+        }
+    }
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="section" id="problem">
+      <div class="wrap">
+        <h2>The problem</h2>
+        <div class="cards three">
+          <div class="card"><h3>A server for a local database</h3><p>Getting real PostgreSQL into a Java test or desktop app usually means starting a separate server process or a Docker container.</p></div>
+          <div class="card"><h3>Two stores for SQL and vectors</h3><p>Apps that mix relational data with embeddings often add a separate vector store, with a second format to keep in sync.</p></div>
+          <div class="card"><h3>Mobile stores without SQL and vectors together</h3><p>On Android, SQLite is the default, and vector search usually arrives as an extension or a separate object database.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="how">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <div class="cards three">
+          <div class="card"><span class="num">1</span><h3>Load the engine</h3><p>One call, <code>WeaverInitializer.initialize(prop)</code>, loads the native library into your JVM or Android process and starts the engine on a data directory created with <code>initdb</code>. The right native binding is picked automatically.</p></div>
+          <div class="card"><span class="num">2</span><h3>Open connections</h3><p>Each <code>DBReference</code> is a connection running on its own thread in the same process. <code>DBReference.connect(database)</code> connects anonymously, with no username or password. Statements take bound inputs and typed outputs.</p></div>
+          <div class="card"><span class="num">3</span><h3>Query SQL and vectors</h3><p>Store rows and embeddings in the same tables, build HNSW or IVFFlat indexes, and order by L2, cosine or inner-product distance.</p></div>
+        </div>
+        <ul class="facts">
+          <li>Thread per connection, single writer thread</li>
+          <li>Write groups with shadow logging for crash safety</li>
+          <li>SQL functions written in Java (<code>LANGUAGE 'java'</code>)</li>
+          <li>JNI on Java 17+, FFM on Java 25</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section alt" id="usecases">
+      <div class="wrap">
+        <h2>Use cases</h2>
+        <div class="cards four">
+          <div class="card"><h3>JVM applications</h3><p>Desktop and server apps that want PostgreSQL-style SQL and transactions without running a database server.</p></div>
+          <div class="card"><h3>Local RAG</h3><p>Keep documents, metadata and embeddings in one embedded store, and search them with pgvector indexes.</p></div>
+          <div class="card"><h3>Android offline-first</h3><p>On-device SQL plus vector search through the Android AAR built from the <a href="https://github.com/weaverdb/weaver_android">weaver_android</a> companion repository.</p></div>
+          <div class="card"><h3>Testing</h3><p>Run database-backed tests in-process, with no external server to start.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="compare">
+      <div class="wrap">
+        <h2>Comparison</h2>
+        <p class="sub">Verifiable facts only. Benchmark results are not published yet.</p>
+        <p class="scroll-hint">Swipe sideways to see all columns.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th></th><th class="hl">WeaverDB</th><th>H2</th><th>SQLite (Room)</th><th>embedded-postgres</th><th>ObjectBox</th></tr></thead>
+            <tbody>
+              <tr><th>Model</th><td class="hl">In-process engine, C</td><td>Pure Java, embedded or server</td><td>In-process library, C</td><td>PostgreSQL binaries as a separate process</td><td>In-process object database</td></tr>
+              <tr><th>Query language</th><td class="hl">PostgreSQL-derived SQL</td><td>SQL, PostgreSQL compatibility mode</td><td>SQL</td><td>PostgreSQL SQL</td><td>Object queries, no SQL</td></tr>
+              <tr><th>Java access</th><td class="hl">DBReference API, no JDBC yet</td><td>JDBC</td><td>JDBC / Android APIs</td><td>JDBC</td><td>Object API</td></tr>
+              <tr><th>Vector search</th><td class="hl">pgvector, HNSW and IVFFlat</td><td>No vector type in documented data types</td><td>Extensions such as sqlite-vec</td><td>Extensions such as pgvector</td><td>On-device vector search</td></tr>
+              <tr><th>Android</th><td class="hl">Companion AAR</td><td>Runs on the JVM</td><td>Built into Android</td><td>Server binaries</td><td>Supported</td></tr>
+              <tr><th>License</th><td class="hl">BSD-style</td><td>EPL / MPL</td><td>Public domain</td><td>Apache-2.0</td><td>Apache-2.0 (Java repo)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="status">
+      <div class="wrap">
+        <h2>Status and roadmap</h2>
+        <div class="cards two">
+          <div class="card">
+            <h3>Today</h3>
+            <ul>
+              <li>JNI and FFM bindings with battle tests</li>
+              <li>pgvector port with HNSW and IVFFlat indexes</li>
+              <li>Android NDK cross-build and a companion AAR project</li>
+              <li>Stabilizing: crash-recovery durability fixes in progress</li>
+              <li>No public Maven artifacts yet</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Next</h3>
+            <ul>
+              <li>Finish crash-recovery durability fixes</li>
+              <li>Single Gradle entry point for build and tests</li>
+              <li>Publish to Maven Central</li>
+              <li>Verify 16 KB page-size alignment of the Android AAR</li>
+              <li>Docs, quickstarts and published benchmarks</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="start">
+      <div class="wrap">
+        <h2>Getting started</h2>
+        <p class="sub">The same initialization and connection code works on Java 17, 21 and 25 and on Android. No public Maven artifacts yet, so build from source.</p>
+        <div class="steps-grid">
+          <div class="step">
+            <h3><span class="num">1</span> Build</h3>
+            <pre class="code small"><code>git clone
+https://github.com/weaverdb/weaverdb
+cd weaverdb
+mkdir build_test
+cmake -S . -B build_test
+cmake --build build_test
+./gradlew build</code></pre>
+            <p>Needs CMake 4.2.1+, a C99 compiler, bison, flex, and JDK 17+ (JDK 25 for FFM). Linux or macOS.</p>
+          </div>
+          <div class="step">
+            <h3><span class="num">2</span> Create a data directory</h3>
+            <pre class="code small"><code>build_test/weaver/bin/initdb \
+  -D "$PWD/testdb"</code></pre>
+            <p>Native libraries are in <code>build_test/weaver/lib</code>; put that directory on <code>java.library.path</code>.</p>
+          </div>
+          <div class="step">
+            <h3><span class="num">3</span> Add the jars</h3>
+            <pre class="code small"><code>connect17/build/libs/weaver-1.0.2.jar
+<span class="c"># optional, Java 21:</span>
+connect21/build/libs/weaver21-*.jar
+<span class="c"># optional, Java 25:</span>
+connect25/build/libs/weaver25-*.jar</code></pre>
+            <p>Put these on the classpath. <code>WeaverInitializer</code> picks the right native binding automatically.</p>
+          </div>
+        </div>
+        <div class="step step-code">
+          <h3><span class="num">4</span> Run SQL</h3>
+          <pre class="code"><code><span class="k">import</span> java.util.Properties;
+<span class="k">import</span> org.weaverdb.*;
+
+Properties prop = <span class="k">new</span> Properties();
+prop.setProperty(<span class="s">"datadir"</span>,
+    System.getProperty(<span class="s">"user.dir"</span>)
+        + <span class="s">"/testdb"</span>);
+WeaverInitializer.initialize(prop);
+
+
+<span class="c">// Anonymous connection:</span>
+<span class="c">// no username or password</span>
+<span class="k">try</span> (DBReference conn =
+        DBReference.connect(<span class="s">"template1"</span>)) {
+    conn.execute(<span class="s">"create table example "</span>
+        + <span class="s">"(id int4, name varchar)"</span>);
+
+    <span class="k">try</span> (Statement ins = conn.statement(
+            <span class="s">"insert into example (id, name) "</span>
+          + <span class="s">"values ($id, $name)"</span>)) {
+        Input&lt;Integer&gt; id =
+            ins.linkInput(<span class="s">"id"</span>,
+                Integer.<span class="k">class</span>);
+        Input&lt;String&gt; name =
+            ins.linkInput(<span class="s">"name"</span>,
+                String.<span class="k">class</span>);
+        id.set(1);
+        name.set(<span class="s">"Tom"</span>);
+        ins.execute();
+    }
+
+    <span class="k">try</span> (Statement sel = conn.statement(
+            <span class="s">"select id, name from example "</span>
+          + <span class="s">"where id = $id"</span>)) {
+        Output&lt;Integer&gt; id =
+            sel.linkOutput(1,
+                Integer.<span class="k">class</span>);
+        Output&lt;String&gt; name =
+            sel.linkOutput(2,
+                String.<span class="k">class</span>);
+        Input&lt;Integer&gt; selector =
+            sel.linkInput(<span class="s">"id"</span>,
+                Integer.<span class="k">class</span>);
+        selector.set(1);
+        sel.execute();
+        <span class="k">while</span> (sel.fetch()) {
+            System.out.println(
+                id.get() + <span class="s">": "</span> + name.get());
+        }
+    }
+}
+
+WeaverInitializer.forceShutdown();</code></pre>
+        </div>
+        <p class="android-note"><strong>Android:</strong> the AAR is built from the companion repository <a href="https://github.com/weaverdb/weaver_android">weaver_android</a> (no Maven coordinates yet). Android uses the same <code>WeaverInitializer.initialize(prop)</code> call and the same anonymous <code>DBReference.connect(database)</code> as the JVM.</p>
+
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <span>WeaverDB by Myron Scott &middot; BSD-style license, with PostgreSQL / UC Berkeley notices</span>
+      <span><a href="https://github.com/weaverdb/weaverdb">github.com/weaverdb/weaverdb</a> &middot; <a href="https://www.postgresql.org">PostgreSQL</a> &middot; <a href="https://github.com/pgvector/pgvector">pgvector</a></span>
+    </div>
+  </footer>
+</body>
+</html>
