@@ -170,7 +170,7 @@ Publish the Java modules to the local repository `build/repo` with `./gradlew pu
 
 ## Comparison
 
-Only verifiable facts are listed. TODO: add benchmark results once they are measured and published.
+Only verifiable facts are listed. Benchmark results are not published yet.
 
 | | WeaverDB | H2 | SQLite (Room on Android) | embedded-postgres (Zonky) | ObjectBox |
 |---|---|---|---|---|---|
