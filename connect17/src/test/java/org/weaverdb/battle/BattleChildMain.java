@@ -37,6 +37,15 @@ public final class BattleChildMain {
             System.exit(2);
         }
         String mode = args[0];
+        if (!"jni".equals(mode) && !"ffm".equals(mode)) {
+            System.err.println("unknown mode " + mode);
+            System.exit(2);
+        }
+        /*
+         * Pin the backend before WeaverInitializer selects a factory. Each
+         * child is a fresh JVM, so the property is visible to first use.
+         */
+        System.setProperty(WeaverInitializer.BACKEND_PROPERTY, mode);
         String datadir = args[1];
         String scenario = args[2];
         System.out.println("BATTLE CHILD start mode=" + mode + " scenario=" + scenario + " dir=" + datadir);
@@ -1384,24 +1393,13 @@ public final class BattleChildMain {
          * hard sync without waiting out the default.
          */
         props.setProperty("synctimeout", "1000");
-        if ("ffm".equals(mode)) {
-            Class<?> cls = Class.forName("org.weaverdb.direct.DirectWeaverInitializer");
-            cls.getMethod("initialize", Properties.class).invoke(null, props);
-        } else if ("jni".equals(mode)) {
-            WeaverInitializer.initialize(props);
-        } else {
-            throw new IllegalArgumentException(mode);
-        }
-        System.out.println("BATTLE CHILD booted " + mode);
+        WeaverInitializer.initialize(props);
+        System.out.println("BATTLE CHILD booted " + mode
+                + " factory=" + WeaverInitializer.factory().getClass().getName());
     }
 
     private static void shutdown(String mode) throws Exception {
-        if ("ffm".equals(mode)) {
-            Class<?> cls = Class.forName("org.weaverdb.direct.DirectWeaverInitializer");
-            cls.getMethod("forceShutdown").invoke(null);
-        } else {
-            WeaverInitializer.forceShutdown();
-        }
+        WeaverInitializer.forceShutdown();
     }
 
     private static void ensureDatabase() throws Exception {

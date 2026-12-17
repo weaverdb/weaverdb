@@ -18,12 +18,13 @@ import org.weaverdb.ExecutionException;
 import org.weaverdb.FetchSet;
 import org.weaverdb.Output;
 import org.weaverdb.Statement;
+import org.weaverdb.WeaverInitializer;
 
 public class DirectInitTest {
 
     @org.junit.jupiter.api.BeforeAll
     public static void setup() throws Throwable {
-        if (DirectWeaverInitializer.isBackendLoaded()) {
+        if (WeaverInitializer.isBackendLoaded()) {
             return;
         }
         try {
@@ -54,7 +55,7 @@ public class DirectInitTest {
                 prop.setProperty("sortmem",
                         System.getProperty("weaver.sortmem", "131072"));
                 
-                DirectWeaverInitializer.initialize(prop);
+                WeaverInitializer.initialize(prop);
 
                 try (DBReference conn = DBReference.connect("template1");
                         Statement s = conn.statement("create database test")) {

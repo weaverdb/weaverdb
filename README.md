@@ -21,21 +21,13 @@ Native libraries are written to `build/weaver/lib` (`libweaver` / `libweaver_jni
 
 ### Running
 
-The main interfaces for loading and using WeaverDB are [DirectWeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect25/src/main/java/org/weaverdb/direct/DirectWeaverInitializer.java) (recommended FFM path) or the legacy [WeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverInitializer.java), along with [DBReference](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/DBReference.java).
+The main entry points for loading and using WeaverDB are [WeaverInitializer](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverInitializer.java) and [DBReference](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/DBReference.java).
 
-**Recommended path (2026+):** Use `DirectWeaverInitializer` + the FFM client. This enables Java stored procedures via pure FFM upcalls (no JNI required for the client).
-
-Legacy example (still works):
+`WeaverInitializer` selects a [WeaverInitializerFactory](https://github.com/weaverdb/weaverdb/blob/main/connect17/src/main/java/org/weaverdb/WeaverInitializerFactory.java) the same way connections pick a `DBReferenceFactory`: highest `builtFor` version supported on the running JVM. Java 25+ (non-Android) uses the FFM factory from `connect25`; Java 17/21 and Android use the JNI factory. Override with `-Dweaver.native.backend=jni` or `-Dweaver.native.backend=ffm` when needed.
 
     Properties prop = new Properties();
     prop.setProperty("datadir", System.getProperty("user.dir") + "/build/testdb");
     WeaverInitializer.initialize(prop);
-
-Preferred (FFM) example:
-
-    Properties prop = new Properties();
-    prop.setProperty("datadir", System.getProperty("user.dir") + "/build/testdb");
-    DirectWeaverInitializer.initialize(prop);
 
 ### Dependencies
 

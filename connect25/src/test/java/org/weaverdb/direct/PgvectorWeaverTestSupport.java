@@ -12,6 +12,7 @@ import java.util.Properties;
 import org.weaverdb.DBReference;
 import org.weaverdb.NativeBuild;
 import org.weaverdb.Statement;
+import org.weaverdb.WeaverInitializer;
 
 final class PgvectorWeaverTestSupport {
 
@@ -28,9 +29,9 @@ final class PgvectorWeaverTestSupport {
             Path connect25 = Path.of(System.getProperty("user.dir")).toAbsolutePath();
 
             /*
-             * Stage build/weaver before any DirectWeaverInitializer reference.
-             * That class's static System.loadLibrary("weaver") pins the dylib
-             * already under java.library.path; copying afterward cannot refresh it.
+             * Stage build/weaver before initialize loads libweaver. loadLibrary
+             * pins the dylib already under java.library.path; copying afterward
+             * cannot refresh it.
              */
             ProcessBuilder b = new ProcessBuilder(
                     "rm", "-rf", connect25.resolve("build/weaver").toString());
@@ -41,7 +42,7 @@ final class PgvectorWeaverTestSupport {
                     connect25.resolve("build/weaver").toString());
             b.inheritIO().start().waitFor();
 
-            if (!DirectWeaverInitializer.isBackendLoaded()) {
+            if (!WeaverInitializer.isBackendLoaded()) {
                 Path repo = Path.of(System.getProperty("weaver.repo.root", connect25.getParent().toString()));
                 NativeBuild.assertCurrent(repo);
                 b = new ProcessBuilder("rm", "-rf", DB_DIR);
@@ -62,7 +63,7 @@ final class PgvectorWeaverTestSupport {
                         System.getProperty("weaver.sortmem", "131072"));
                 /* Test-only. Production DBWriter sync wait stays 5000ms. */
                 prop.setProperty("synctimeout", "1000");
-                DirectWeaverInitializer.initialize(prop);
+                WeaverInitializer.initialize(prop);
             }
             initialized = true;
         }
@@ -83,7 +84,7 @@ final class PgvectorWeaverTestSupport {
         if (!initialized) {
             return;
         }
-        DirectWeaverInitializer.forceShutdown();
+        WeaverInitializer.forceShutdown();
         initialized = false;
     }
 }

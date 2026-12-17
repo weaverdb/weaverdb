@@ -14,7 +14,7 @@ public class DBReferenceManager {
    /**
      * Connect and retrieve a reference to a database in the current Weaver instance.  
      * Weaver must be loaded and initialized before this call will work.  
-     * @see org.weaverdb.WeaverInitializer#initialize
+     * @see WeaverInitializer#initialize(java.util.Properties)
      * @param database name of the database to connect to
      * @return 
      */
