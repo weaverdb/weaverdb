@@ -21,8 +21,10 @@ import java.util.ServiceLoader;
  *
  * <p>Chooses the highest {@link WeaverRuntimeFactory#builtFor() builtFor} version
  * that is {@linkplain WeaverRuntimeFactory#isSupported() supported} on the
- * running JVM. Android always skips FFM bindings. Override with
- * {@code -Dweaver.native.backend=jni} or {@code -Dweaver.native.backend=ffm}.
+ * running JVM. Android always skips FFM bindings and does not touch
+ * {@code Runtime.version()} (absent there); it uses the first supported JNI
+ * factory instead. Override with {@code -Dweaver.native.backend=jni} or
+ * {@code -Dweaver.native.backend=ffm}.
  */
 public final class WeaverRuntime {
 
@@ -31,6 +33,12 @@ public final class WeaverRuntime {
 
     private static final Object LOCK = new Object();
     private static volatile WeaverRuntimeFactory selected;
+
+    /**
+     * Set when {@link #runningJavaVersion()} runs. Tests use this to confirm
+     * Android selection never resolves {@code java.lang.Runtime.Version}.
+     */
+    static boolean versionProbeAttempted;
 
     private WeaverRuntime() {
     }
@@ -59,6 +67,7 @@ public final class WeaverRuntime {
     static void resetFactorySelection() {
         synchronized (LOCK) {
             selected = null;
+            versionProbeAttempted = false;
         }
     }
 
@@ -84,27 +93,31 @@ public final class WeaverRuntime {
                 System.getProperty(BACKEND_PROPERTY, "auto"));
         boolean android = isAndroidRuntime();
 
-        try {
-            Runtime.Version runningVersion = Runtime.version();
-            ServiceLoader<WeaverRuntimeFactory> loader =
-                    ServiceLoader.load(WeaverRuntimeFactory.class);
-            WeaverRuntimeFactory winner = null;
-            for (WeaverRuntimeFactory candidate : loader) {
-                if (!accepts(candidate, preference, android)) {
-                    continue;
+        // Android has no java.lang.Runtime.Version. Detect that before any
+        // version probe so D8/R8 and ART never resolve the missing type.
+        if (!android) {
+            try {
+                Object runningVersion = runningJavaVersion();
+                ServiceLoader<WeaverRuntimeFactory> loader =
+                        ServiceLoader.load(WeaverRuntimeFactory.class);
+                WeaverRuntimeFactory winner = null;
+                for (WeaverRuntimeFactory candidate : loader) {
+                    if (!accepts(candidate, preference, false)) {
+                        continue;
+                    }
+                    if (compareToRunning(candidate.builtFor(), runningVersion) > 0) {
+                        continue;
+                    }
+                    if (winner == null || winner.builtFor().compareTo(candidate.builtFor()) < 0) {
+                        winner = candidate;
+                    }
                 }
-                if (Runtime.Version.parse(candidate.builtFor()).compareTo(runningVersion) > 0) {
-                    continue;
+                if (winner != null) {
+                    return winner;
                 }
-                if (winner == null || winner.builtFor().compareTo(candidate.builtFor()) < 0) {
-                    winner = candidate;
-                }
+            } catch (Throwable ignored) {
+                /* fall through to first usable factory */
             }
-            if (winner != null) {
-                return winner;
-            }
-        } catch (Throwable ignored) {
-            /* fall through to first usable factory */
         }
 
         ServiceLoader<WeaverRuntimeFactory> factories =
@@ -121,6 +134,32 @@ public final class WeaverRuntime {
                         + preference
                         + " android="
                         + android);
+    }
+
+    /**
+     * {@code Runtime.version()}, resolved by name.
+     *
+     * <p>A direct call would put {@code java.lang.Runtime.Version} in this
+     * class file. Android's {@code android.jar} and runtime do not have that
+     * type, so D8/R8 warn and ART can throw {@code NoSuchMethodError} or
+     * {@code NoClassDefFoundError} when the referencing method is verified.
+     * {@link #loadFactory()} does not call this on Android.
+     */
+    private static Object runningJavaVersion() throws ReflectiveOperationException {
+        versionProbeAttempted = true;
+        return Runtime.class.getMethod("version").invoke(null);
+    }
+
+    /**
+     * {@code Runtime.Version.parse(builtFor).compareTo(runningVersion)}.
+     * Positive when {@code builtFor} is newer than the running JVM.
+     */
+    private static int compareToRunning(String builtFor, Object runningVersion)
+            throws ReflectiveOperationException {
+        Class<?> versionType = runningVersion.getClass();
+        Object required = versionType.getMethod("parse", String.class).invoke(null, builtFor);
+        return (Integer) versionType.getMethod("compareTo", versionType)
+                .invoke(required, runningVersion);
     }
 
     private static boolean accepts(

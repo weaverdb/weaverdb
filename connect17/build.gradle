@@ -27,7 +27,8 @@ base {
 javadoc {
     source = sourceSets.main.java
     exclude "org/weaverdb/sample/**"
-    exclude "org/weaverdb/base/WeaverRuntime17.java"
+    // WeaverRuntime17 stays in the source set: module-info.java provides
+    // WeaverRuntimeFactory with it, and javadoc fails if that class is excluded.
 }
 
 java {
