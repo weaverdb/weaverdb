@@ -6,15 +6,15 @@
 
 
 */
-mtpg$1:::dbwriter-logged
+weaver_engine$1:::dbwriter-logged
 {
         printf("logged: %d",arg0);
 }
-mtpg$1:::dbwriter-loggedbuffers
+weaver_engine$1:::dbwriter-loggedbuffers
 {
         printf("log count: %d release: %d freecount: %d",arg0,arg1,arg2);
 }
-mtpg$1:::dbwriter-syncedbuffers
+weaver_engine$1:::dbwriter-syncedbuffers
 {
         printf("sync count: %d release: %d frecount: %d forcommit: %d",arg0,arg1,arg2,arg3);
 }

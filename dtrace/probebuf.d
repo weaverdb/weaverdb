@@ -17,7 +17,7 @@ pid$1::BufferReplaceMiss:entry
 {
         @rmisses[copyinstr(arg2)] = sum(1);
 }
-mtpg$1:::buffer-freesteal
+weaver_engine$1:::buffer-freesteal
 {
         printf("kind: %c split %d",(char)arg0,arg1);
 }

@@ -22,11 +22,11 @@ pid$1::FreeVfd:entry
 {
         printf("Freed: %d",arg0);
 }
-mtpg$1:::file-retired
+weaver_engine$1:::file-retired
 {
         printf("retired: %s fds: %d",copyinstr(arg1),arg0);
 }
-mtpg$1:::file-activated
+weaver_engine$1:::file-activated
 {
         printf("activated: %s fds: %d",copyinstr(arg1),arg0);
 }

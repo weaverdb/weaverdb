@@ -1,6 +1,6 @@
 
 rootProject.name = 'weaver'
-include('pgjava_c')
+include('connect17')
 include('connect21')
 include('connect25')
 

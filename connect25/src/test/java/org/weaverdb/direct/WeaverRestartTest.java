@@ -37,7 +37,7 @@ public class WeaverRestartTest {
         Path connect25 = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         Path repo = Path.of(System.getProperty("weaver.repo.root", connect25.getParent().toString()));
         NativeBuild.assertCurrent(repo);
-        Path initdb = repo.resolve("build_test/mtpg/bin/initdb");
+        Path initdb = repo.resolve("build_test/weaver/bin/initdb");
         Assertions.assertTrue(Files.isExecutable(initdb), "missing initdb at " + initdb);
 
         Path data = connect25.resolve("build/restart_test_db");

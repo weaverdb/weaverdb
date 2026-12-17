@@ -1,6 +1,6 @@
 /*-------------------------------------------------------------------------
  *
- * Shared one-time Weaver + mtpg setup for pgvector JUnit tests.
+ * Shared one-time Weaver + weaver_engine setup for pgvector JUnit tests.
  *
  *-------------------------------------------------------------------------
  */
@@ -28,17 +28,17 @@ final class PgvectorWeaverTestSupport {
             Path connect25 = Path.of(System.getProperty("user.dir")).toAbsolutePath();
 
             /*
-             * Stage build/mtpg before any DirectWeaverInitializer reference.
+             * Stage build/weaver before any DirectWeaverInitializer reference.
              * That class's static System.loadLibrary("weaver") pins the dylib
              * already under java.library.path; copying afterward cannot refresh it.
              */
             ProcessBuilder b = new ProcessBuilder(
-                    "rm", "-rf", connect25.resolve("build/mtpg").toString());
+                    "rm", "-rf", connect25.resolve("build/weaver").toString());
             b.inheritIO().start().waitFor();
 
             b = new ProcessBuilder("cp", "-rf",
-                    connect25.getParent().resolve("build_test/mtpg").toString(),
-                    connect25.resolve("build/mtpg").toString());
+                    connect25.getParent().resolve("build_test/weaver").toString(),
+                    connect25.resolve("build/weaver").toString());
             b.inheritIO().start().waitFor();
 
             if (!DirectWeaverInitializer.isBackendLoaded()) {
@@ -47,7 +47,7 @@ final class PgvectorWeaverTestSupport {
                 b = new ProcessBuilder("rm", "-rf", DB_DIR);
                 b.inheritIO().start().waitFor();
 
-                NativeBuild.initdb(connect25.resolve("build/mtpg/bin/initdb"), Path.of(DB_DIR), 60);
+                NativeBuild.initdb(connect25.resolve("build/weaver/bin/initdb"), Path.of(DB_DIR), 60);
 
                 Properties prop = new Properties();
                 prop.setProperty("datadir", DB_DIR);

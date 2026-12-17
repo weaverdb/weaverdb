@@ -14,7 +14,7 @@ pid$1::GetFreespace:return
 {
         printf("return: %d",arg1);
 }
-mtpg$1:::freespace-reservation
+weaver_engine$1:::freespace-reservation
 {
 	printf("reservation: %s %d %d %d",copyinstr(arg0),arg1,arg2,arg3);
 }
