@@ -15,23 +15,43 @@ WeaverDB is an embeddable database engine written in C and derived from PostgreS
 - **Java all the way.** SQL functions can be written in Java (`LANGUAGE 'java'`).
 - **Two Java bindings.** JNI for Java 17 and newer, and FFM (the Foreign Function & Memory API) for Java 25.
 
-## Quick start: JVM
+## Getting started
 
-No binaries are published to a public Maven repository yet. Build from source first (see [Build from source](#build-from-source)), then put the module jars and the native libraries on your classpath and library path.
+WeaverDB has two Java bindings that share the same `DBReference` API: a JNI binding for Java 17 and newer, and an FFM binding for Java 25. No binaries are published to a public Maven repository yet, so start by building from source.
 
-Native libraries are written to `build_test/weaver/lib` (`libweaver` and `libweaver_jni`). The `initdb` tool and the `weaverdb` backend program are written to `build_test/weaver/bin`.
+### 1. Build
 
-### 1. Create a data directory
+```sh
+git clone https://github.com/weaverdb/weaverdb.git
+cd weaverdb
+mkdir build_test && cmake -S . -B build_test && cmake --build build_test
+./gradlew build
+```
 
-The data directory must be initialized with `initdb` before the engine starts:
+This writes the native libraries to `build_test/weaver/lib` (`libweaver` and `libweaver_jni`) and the `initdb` tool to `build_test/weaver/bin`. The Java jars are written under each module's `build/libs`.
+
+### 2. Create a data directory
 
 ```sh
 build_test/weaver/bin/initdb -D "$PWD/testdb"
 ```
 
-### 2. Start the engine and run SQL
+### 3. Add the binding
 
-**FFM (Java 25, recommended).** Add `connect17` and `connect25` to the classpath, run with `--enable-native-access=ALL-UNNAMED`, and put the native libraries on `java.library.path`:
+Put the binding jars on your classpath and the native libraries on `java.library.path`:
+
+| Binding | Jars on the classpath |
+|---|---|
+| JNI, Java 17+ | `connect17/build/libs/weaver-1.0.2.jar` (plus `connect21/build/libs/weaver21-*.jar` on Java 21) |
+| FFM, Java 25 | `connect17/build/libs/weaver-1.0.2.jar` and `connect25/build/libs/weaver25-*.jar` |
+
+```sh
+java -cp <binding jars> -Djava.library.path="$PWD/build_test/weaver/lib" QuickStart
+```
+
+To pick a binding: use JNI on Java 17 or newer by starting the engine with `WeaverInitializer`. Use FFM on Java 25 by adding `connect25` and starting the engine with `DirectWeaverInitializer`, and add `--enable-native-access=ALL-UNNAMED` to the `java` command. With `connect25` present on Java 25, connections use the FFM implementation automatically.
+
+### 4. Run SQL
 
 ```java
 import java.util.Properties;
@@ -39,13 +59,14 @@ import org.weaverdb.DBReference;
 import org.weaverdb.Input;
 import org.weaverdb.Output;
 import org.weaverdb.Statement;
-import org.weaverdb.direct.DirectWeaverInitializer;
+import org.weaverdb.WeaverInitializer;
 
 public class QuickStart {
     public static void main(String[] args) throws Exception {
         Properties prop = new Properties();
         prop.setProperty("datadir", System.getProperty("user.dir") + "/testdb");
-        DirectWeaverInitializer.initialize(prop);
+
+        WeaverInitializer.initialize(prop); // JNI. For FFM on Java 25: DirectWeaverInitializer.initialize(prop);
 
         try (DBReference conn = DBReference.connect("template1")) {
             conn.execute("create table example (id int4, name varchar)");
@@ -72,44 +93,20 @@ public class QuickStart {
             }
         }
 
-        DirectWeaverInitializer.forceShutdown();
+        WeaverInitializer.forceShutdown();   // JNI. For FFM on Java 25: DirectWeaverInitializer.forceShutdown();
     }
 }
 ```
 
-**JNI (Java 17+).** Same code, but add `connect17` (and `connect21` on Java 21) and start the engine with the JNI initializer:
-
-```java
-import org.weaverdb.WeaverInitializer;
-
-WeaverInitializer.initialize(prop);
-// ... use DBReference as above ...
-WeaverInitializer.forceShutdown();
-```
+The example uses the JNI initializer. For FFM on Java 25, import `org.weaverdb.direct.DirectWeaverInitializer` and swap the two calls marked in the comments; the rest is identical.
 
 `DBReference.connect("template1")` opens a connection to the default database. Pass a user and password with `DBReference.connect(username, password, database)`. Each connection belongs to one thread of use; use `helper()` to get a sub-connection rather than sharing one.
 
 More examples: [WeaverSample.java](connect17/src/main/java/org/weaverdb/sample/WeaverSample.java) and [Java functions over FFM](connect25/src/main/java/org/weaverdb/direct/example/README.md).
 
-## Quick start: Android
+### Android
 
-An Android AAR is maintained in a companion project, separate from this repository.
-
-```kotlin
-// TODO: AAR coordinates or local path from the companion project
-dependencies {
-    implementation("TODO.group:weaverdb-android:TODO-version")
-}
-```
-
-1. Add the AAR to your app (TODO: link and instructions from the companion project).
-2. Initialize the data directory under your app's storage and start the engine with the same Java API as on the JVM (TODO: confirm the Android initialization steps against the AAR project).
-
-Notes:
-
-- This repository cross-builds the native engine for Android with `abuild.sh` and the NDK, for `x86`, `x86_64`, `arm64-v8a` and `armeabi-v7a`.
-- Android builds use a 4 KB block size; other platforms default to 8 KB.
-- The Android linker flags in `CMakeLists.txt` set `-Wl,-z,max-page-size=16384`. Whether the packaged AAR meets Google Play's 16 KB page-size requirement still needs to be verified on the AAR itself.
+An Android AAR is maintained in a companion project, separate from this repository (TODO: AAR link and coordinates). Add it to your app, then start the engine with the same Java API as above. This repository can also cross-build the native engine for Android with `abuild.sh` and the NDK. Whether the AAR meets Google Play's 16 KB page-size requirement still needs to be verified.
 
 ## Vector search
 
