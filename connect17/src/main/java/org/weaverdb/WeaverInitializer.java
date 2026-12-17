@@ -14,85 +14,47 @@
 package org.weaverdb;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Properties;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Legacy JNI-based initializer for WeaverDB.
+ * Starts and stops the native WeaverDB backend.
  *
- * LONG-TERM STRATEGY NOTE:
- *   This class uses the classic JNI path.
- *   New code should prefer DirectWeaverInitializer (FFM client) instead.
- *   The FFM path is the future for both connection handling and Java stored procedures.
+ * <p>Delegates to the {@link WeaverRuntimeFactory} selected by {@link WeaverRuntime},
+ * so lifecycle and connections always use the same binding.
  */
-public class WeaverInitializer {
-    
-    private static boolean loaded = false;
-    
-    public WeaverInitializer() {
-        
-    }
-    
-    private static synchronized native void init(String database);
-    private static synchronized native void close();
-    
-    public static void initialize(Properties props) throws java.lang.UnsatisfiedLinkError  {
-        if ( loaded ) return;
+public final class WeaverInitializer {
 
-        StringBuilder vars = new StringBuilder();
-        
-        java.util.Enumeration<?> it = props.keys();
-        while ( it.hasMoreElements() ) {
-            String key = it.nextElement().toString();
-            vars.append(key).append("=").append(props.getProperty(key)).append(";");
-        }
-        
-        String library = props.getProperty("library");
-        if ( library == null ) library = "weaver_jni";
-        try {
-            init(vars.toString());
-        } catch ( UnsatisfiedLinkError us ) {
-            System.loadLibrary(library);
-            
-            init(vars.toString());
-        }
-        
-        loaded = true;
+    /** @see WeaverRuntime#BACKEND_PROPERTY */
+    public static final String BACKEND_PROPERTY = WeaverRuntime.BACKEND_PROPERTY;
+
+    private WeaverInitializer() {
     }
-    
+
+    public static void initialize(Properties props) throws UnsatisfiedLinkError {
+        WeaverRuntime.factory().initialize(props);
+    }
+
     public static void shutdown(Duration timeout) throws TimeoutException {
-        if (!loaded) {
-            return;
-        }
-        Instant start = Instant.now();
-        boolean wasInterrupted = false;
-
-        try {
-            while (DBReferenceManager.hasLiveConnections() && start.plus(timeout).isAfter(Instant.now())) {
-                TimeUnit.SECONDS.sleep(1);
-            }
-            if (DBReferenceManager.hasLiveConnections()) {
-                throw new TimeoutException("close timeout exceeded.  Live connections still active");
-            } else {
-                close();
-                loaded = false;
-            }
-        } catch (InterruptedException ie) {
-            wasInterrupted = true;
-        } finally {
-            if (wasInterrupted) {
-                Thread.currentThread().interrupt();
-            }            
-        }
+        WeaverRuntime.factory().shutdown(timeout);
     }
-    
+
     public static void forceShutdown() {
-        if (!loaded) {
-            return;
-        }
-        close();
-        loaded = false;
+        WeaverRuntime.factory().forceShutdown();
+    }
+
+    public static boolean isBackendLoaded() {
+        return WeaverRuntime.factory().isBackendLoaded();
+    }
+
+    /**
+     * Runtime binding chosen for this process.
+     */
+    public static WeaverRuntimeFactory factory() {
+        return WeaverRuntime.factory();
+    }
+
+    public static boolean isAndroidRuntime() {
+        return WeaverRuntime.isAndroidRuntime();
     }
 }

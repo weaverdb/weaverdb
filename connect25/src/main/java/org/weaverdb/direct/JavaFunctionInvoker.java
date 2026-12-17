@@ -17,7 +17,7 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
  *
  * LONG-TERM STRATEGY:
  *   This is the primary mechanism for Java function execution when using the
- *   modern FFM client (DirectWeaverInitializer). The legacy JNI path in the
+ *   FFM runtime selected by WeaverRuntime on Java 25+. The legacy JNI path in the
  *   C backend is retained only for backward compatibility.
  *
  * THREAD SAFETY & ARENA LIFETIME NOTES (critical for upcalls):

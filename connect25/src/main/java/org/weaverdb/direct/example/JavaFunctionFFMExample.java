@@ -1,7 +1,6 @@
 package org.weaverdb.direct.example;
 
 import org.weaverdb.*;
-import org.weaverdb.direct.DirectWeaverInitializer;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -12,7 +11,8 @@ import java.util.Properties;
  * (LANGUAGE 'java') with the FFM client path.
  *
  * Run with Java 25+ and --enable-native-access=ALL-UNNAMED after building
- * libweaver and the Java modules.
+ * libweaver and the Java modules. {@link WeaverInitializer} selects the FFM
+ * factory automatically on this JVM.
  */
 public class JavaFunctionFFMExample {
 
@@ -23,12 +23,12 @@ public class JavaFunctionFFMExample {
         props.setProperty("stdlog", "TRUE");
         props.setProperty("disable_crc", "TRUE");
 
-        System.out.println("Initializing WeaverDB via FFM client (DirectWeaverInitializer)...");
-        DirectWeaverInitializer.initialize(props);
+        System.out.println("Initializing WeaverDB via WeaverInitializer (FFM on Java 25+)...");
+        WeaverInitializer.initialize(props);
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
-                DirectWeaverInitializer.shutdown(java.time.Duration.ofSeconds(10));
+                WeaverInitializer.shutdown(java.time.Duration.ofSeconds(10));
             } catch (Exception e) {
                 e.printStackTrace();
             }

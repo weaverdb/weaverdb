@@ -23,5 +23,7 @@ public class TestVersioning {
         // lack of loading will result in NPE
         boolean fa = DBReferenceManager.hasLiveConnections();
         assertNotNull(fa);
+        assertNotNull(WeaverRuntime.factory());
+        org.junit.jupiter.api.Assertions.assertEquals("21", WeaverRuntime.factory().builtFor());
     }
 }

@@ -19,7 +19,7 @@
 #include "WeaverStmtManager.h"
 #include "WeaverValueExtractor.h"
 
-#include "org_weaverdb_WeaverInitializer.h"
+#include "org_weaverdb_base_JniWeaverInitializer.h"
 #include "org_weaverdb_base_BaseWeaverConnection.h"
 
 #define BINDNULL  org_weaverdb_base_BaseWeaverConnection_bindNull
@@ -69,7 +69,7 @@ static void setOutputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtM
 
 static ConnMgr allocateWeaver(JNIEnv* env,jstring username,jstring password,jstring database);
 
-JNIEXPORT void JNICALL Java_org_weaverdb_WeaverInitializer_init(JNIEnv *env,jobject talkerObject, jstring jd)
+JNIEXPORT void JNICALL Java_org_weaverdb_base_JniWeaverInitializer_init(JNIEnv *env,jobject talkerObject, jstring jd)
 {
     const char*    variables;
 
@@ -93,7 +93,7 @@ JNIEXPORT void JNICALL Java_org_weaverdb_WeaverInitializer_init(JNIEnv *env,jobj
     Cache = CreateCache(env);
 }
 
-JNIEXPORT void JNICALL Java_org_weaverdb_WeaverInitializer_close(JNIEnv *env,jobject talkerObject)
+JNIEXPORT void JNICALL Java_org_weaverdb_base_JniWeaverInitializer_close(JNIEnv *env,jobject talkerObject)
 {
 /*  shutdown any threads resources still hanging around */
 	if ( prepareforshutdown() ) {

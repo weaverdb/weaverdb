@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.weaverdb.DBReference;
 import org.weaverdb.NativeBuild;
 import org.weaverdb.Statement;
+import org.weaverdb.WeaverInitializer;
 
 /**
  * Shutdown and initialize again in one process. The engine keeps process-global
@@ -106,8 +107,8 @@ public class WeaverRestartTest {
          * 16-entry table if shutdown does not free them.
          */
         for (int cycle = 1; cycle <= 6; cycle++) {
-            DirectWeaverInitializer.initialize(props);
-            Assertions.assertTrue(DirectWeaverInitializer.isBackendLoaded(),
+            WeaverInitializer.initialize(props);
+            Assertions.assertTrue(WeaverInitializer.isBackendLoaded(),
                     "backend not loaded on cycle " + cycle);
             Assertions.assertTrue(Files.exists(lock),
                     "datadir lock missing after initialize, cycle " + cycle);
@@ -124,8 +125,8 @@ public class WeaverRestartTest {
                         "rows after insert on cycle " + cycle);
             }
 
-            DirectWeaverInitializer.shutdown(Duration.ofSeconds(30));
-            Assertions.assertFalse(DirectWeaverInitializer.isBackendLoaded(),
+            WeaverInitializer.shutdown(Duration.ofSeconds(30));
+            Assertions.assertFalse(WeaverInitializer.isBackendLoaded(),
                     "backend still loaded after shutdown, cycle " + cycle);
             Assertions.assertFalse(Files.exists(lock),
                     "datadir lock still held after shutdown, cycle " + cycle);

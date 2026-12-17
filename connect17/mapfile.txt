@@ -17,8 +17,8 @@
                 Java_org_weaverdb_base_BaseWeaverConnection_prepareStatement;
                 Java_org_weaverdb_base_BaseWeaverConnection_prepareTransaction;
                 Java_org_weaverdb_base_BaseWeaverConnection_streamExec;
-                Java_org_weaverdb_WeaverInitializer_close;
-                Java_org_weaverdb_WeaverInitializer_init;
+                Java_org_weaverdb_base_JniWeaverInitializer_close;
+                Java_org_weaverdb_base_JniWeaverInitializer_init;
 	local:
 		*;
 };

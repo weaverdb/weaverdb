@@ -29,7 +29,7 @@ public class JavaStoredProcedureTest {
     @BeforeAll
     public static void setup() throws Throwable {
         PgvectorWeaverTestSupport.ensureInitialized();
-        Assertions.assertNotNull(DirectWeaverInitializer.getJavaFunctionInvoker(),
+        Assertions.assertNotNull(WeaverRuntime25.getJavaFunctionInvoker(),
                 "FFM Java function invoker must be registered");
 
         try (DBReference conn = DBReference.connect("template1")) {
