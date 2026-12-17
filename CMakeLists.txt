@@ -12,7 +12,17 @@ endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE on)
 set(CMAKE_C_STANDARD 99)
-set(CMAKE_BUILD_TYPE Debug)
+
+# Single-config generators (Makefiles, Ninja) read CMAKE_BUILD_TYPE.
+# Default to Debug only when the caller did not choose one, so
+# -DCMAKE_BUILD_TYPE=Release stays optimized and leaves asserts off.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    message(STATUS "CMAKE_BUILD_TYPE not set; defaulting to Debug")
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING
+        "Build type (Debug, Release, RelWithDebInfo, MinSizeRel)" FORCE)
+    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+        "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
+endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib)
