@@ -19,19 +19,19 @@ WeaverDB is an embeddable database engine written in C and derived from PostgreS
 
 No binaries are published to a public Maven repository yet. Build from source first (see [Build from source](#build-from-source)), then put the module jars and the native libraries on your classpath and library path.
 
-Native libraries are written to `build_test/mtpg/lib` (`libweaver` and `libweaver_jni`). The `initdb` tool is written to `build_test/mtpg/bin`.
+Native libraries are written to `build_test/weaver/lib` (`libweaver` and `libweaver_jni`). The `initdb` tool and the `weaverdb` backend program are written to `build_test/weaver/bin`.
 
 ### 1. Create a data directory
 
 The data directory must be initialized with `initdb` before the engine starts:
 
 ```sh
-build_test/mtpg/bin/initdb -D "$PWD/testdb"
+build_test/weaver/bin/initdb -D "$PWD/testdb"
 ```
 
 ### 2. Start the engine and run SQL
 
-**FFM (Java 25, recommended).** Add `pgjava_c` and `connect25` to the classpath, run with `--enable-native-access=ALL-UNNAMED`, and put the native libraries on `java.library.path`:
+**FFM (Java 25, recommended).** Add `connect17` and `connect25` to the classpath, run with `--enable-native-access=ALL-UNNAMED`, and put the native libraries on `java.library.path`:
 
 ```java
 import java.util.Properties;
@@ -77,7 +77,7 @@ public class QuickStart {
 }
 ```
 
-**JNI (Java 17+).** Same code, but add `pgjava_c` (and `connect21` on Java 21) and start the engine with the JNI initializer:
+**JNI (Java 17+).** Same code, but add `connect17` (and `connect21` on Java 21) and start the engine with the JNI initializer:
 
 ```java
 import org.weaverdb.WeaverInitializer;
@@ -89,7 +89,7 @@ WeaverInitializer.forceShutdown();
 
 `DBReference.connect("template1")` opens a connection to the default database. Pass a user and password with `DBReference.connect(username, password, database)`. Each connection belongs to one thread of use; use `helper()` to get a sub-connection rather than sharing one.
 
-More examples: [WeaverSample.java](pgjava_c/src/main/java/org/weaverdb/sample/WeaverSample.java) and [Java functions over FFM](connect25/src/main/java/org/weaverdb/direct/example/README.md).
+More examples: [WeaverSample.java](connect17/src/main/java/org/weaverdb/sample/WeaverSample.java) and [Java functions over FFM](connect25/src/main/java/org/weaverdb/direct/example/README.md).
 
 ## Quick start: Android
 
@@ -146,7 +146,7 @@ Use `<=>` for cosine distance and `<#>` for negative inner product. IVFFlat inde
 | Engine | C, PostgreSQL ~7 derived, thread per connection, single writer thread, in-process vacuum scheduler |
 | SQL | PostgreSQL dialect of the ~7 era; transactions with `begin()`, `commit()` and `abort()` on `DBReference` |
 | Vectors | pgvector port: `vector`, `halfvec`, `sparsevec`, `bit`; HNSW and IVFFlat indexes |
-| Java bindings | JNI (`pgjava_c`, Java 17+), Java 21 connector (`connect21`), FFM (`connect25`, Java 25) |
+| Java bindings | JNI (`connect17`, Java 17+), Java 21 connector (`connect21`), FFM (`connect25`, Java 25) |
 | Java functions | `LANGUAGE 'java'` SQL functions; FFM upcalls on the Java 25 path |
 | C interface | A C interface is also provided |
 | Crash safety | Write groups with shadow logging; crash-consistency tests and a long-running crash test (`indexHeapCrashLong`) |
@@ -170,9 +170,9 @@ mkdir build_test && cmake -S . -B build_test && cmake --build build_test
 ./gradlew build
 ```
 
-The CMake step builds the native engine into `build_test/mtpg`. Gradle builds the native targets again as needed and builds the Java modules.
+The CMake step builds the native engine into `build_test/weaver`. The CMake target for the backend program is `weaverdb` (formerly `postgres`). Gradle builds the native targets again as needed and builds the Java modules.
 
-A single entry point, `./gradlew check`, that builds the native engine and runs the unit and integration tests is on the `cursor/gradle-single-entry-e56d` branch and is not merged into `main` yet. Once merged, it will be the recommended command, with `./gradlew :pgjava_c:indexHeapCrashLong` for the long crash soak. See `BUILDING.md` on that branch.
+A single entry point, `./gradlew check`, that builds the native engine and runs the unit and integration tests is on the `cursor/gradle-single-entry-e56d` branch and is not merged into `main` yet. Once merged, it will be the recommended command. See `BUILDING.md` on that branch, which still uses the old module name `pgjava_c` because that branch predates the rename to `connect17`. On `main`, the long crash test can be run with `./gradlew :connect17:indexHeapCrashLong`.
 
 Publish the Java modules to the local repository `build/repo` with `./gradlew publish`. The Maven version is set once, as `version` in the root `build.gradle` (currently `1.0.2`).
 
@@ -221,4 +221,4 @@ BSD-style license. See [LICENSE](LICENSE) for details. Portions are derived from
 - [PostgreSQL](https://www.postgresql.org)
 - [pgvector](https://github.com/pgvector/pgvector)
 
-See [mtpgsql/README](mtpgsql/README) for the historical README.
+See [weaver/README](weaver/README) for the historical README.
