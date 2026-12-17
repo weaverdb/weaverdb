@@ -188,7 +188,7 @@ DetachThread(void* thread) {
  *   the upcall is made. No explicit AttachCurrentThread is required on the C side
  *   for the FFM path (unlike the old JNI path).
  *
- * When java_ffm_invoker is set (by DirectWeaverInitializer or equivalent),
+ * When java_ffm_invoker is set (by WeaverRuntime25 or equivalent),
  * we prefer the FFM upcall path.
  * ======================================================== */
 
