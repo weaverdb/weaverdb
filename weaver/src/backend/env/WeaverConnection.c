@@ -420,7 +420,7 @@ WPrepareStatement(OpaqueWConn conn, const char *smt) {
     WConn connection = SETUP(conn);
     long err = 0;
     int k = 0;
-    PreparedPlan* plan;
+    PreparedPlan* plan = NULL;
     MemoryContext plan_cxt,old;
     char          cxt_name[2048];
     
@@ -1127,10 +1127,18 @@ WCancel(OpaqueWConn conn) {
     int sqlError = 0;
 
     /*
-     * Callable from another thread. The owner is inside the statement
-     * and holds the env; this only raises the flag and interrupts a
-     * LANGUAGE java call blocked on that env.
+     * Callable from another thread while the owner is inside a statement
+     * (canJump) or blocked in LANGUAGE java (java_runner). Setting the
+     * flag when nothing is in setjmp leaves it latched. The next call's
+     * READY longjmps before its result is assigned and returns that
+     * uninitialized pointer. CreateWeaverStmtManager writes through it
+     * and SIGSEGV. An idle cancel is a no-op.
      */
+    if (connection == NULL || connection->env == NULL)
+        return sqlError;
+    if (!connection->env->canJump && connection->env->java_runner == NULL)
+        return sqlError;
+
     connection->env->cancelled = true;
     JavaInterruptRunningThread(connection->env);
 
@@ -1306,7 +1314,7 @@ WAllocTransactionMemory(OpaqueWConn conn, size_t size) {
 void*
 WAllocStatementMemory(OpaquePreparedStatement conn, size_t size) {
     WConn connection = SETUP(conn->owner);
-    void* pointer;
+    void* pointer = NULL;
     int err;
 
     READY(connection, err, false);
@@ -1323,7 +1331,7 @@ WAllocStatementMemory(OpaquePreparedStatement conn, size_t size) {
 void*
 AllocMemory(WConn conn, mem_type type, size_t size) {
     WConn connection = SETUP(conn);
-    void* pointer;
+    void* pointer = NULL;
     MemoryContext cxt;
     int err;
 
@@ -1493,7 +1501,7 @@ void*
 WDisconnectStdIO(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err;
-    void* args;
+    void* args = NULL;
 
     READY(connection, err, false);
     args = DisconnectIO();

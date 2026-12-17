@@ -168,6 +168,17 @@ public class ThreadOwnershipTest {
     }
 
     @Test
+    public void cancelOnIdleConnectionLeavesItUsable() throws Exception {
+        try (DBReference conn = DBReferenceManager.connect("template1")) {
+            conn.cancel();
+            assertSelectOne(conn);
+            Throwable other = callOn("idle-cancel", conn::cancel);
+            Assertions.assertNull(other);
+            assertSelectOne(conn);
+        }
+    }
+
+    @Test
     public void cancelAndCloseFromAnotherThreadStaySafe() throws Exception {
         DBReference conn = DBReferenceManager.connect("template1");
         Throwable cancel = callOn("cancel-other", conn::cancel);
