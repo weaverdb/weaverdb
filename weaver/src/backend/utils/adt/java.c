@@ -141,9 +141,16 @@ static void FunctionCacheInit() {
     pthread_mutex_init(&ftable_guard, NULL);
 }
 
+/*
+ * JNI_VERSION_1_6 is the newest level Android's NDK jni.h defines.
+ * HotSpot on Java 17, 21, and 25 accepts it from JNI_OnLoad and GetEnv.
+ * This file does not call any JNI entry point added after 1.6.
+ */
+#define WEAVER_JNI_VERSION JNI_VERSION_1_6
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *reserved) {
     SetJVM(jvm,"org/weaverdb/WeaverObjectLoader");
-    return JNI_VERSION_1_8;
+    return WEAVER_JNI_VERSION;
 }
 
 void
@@ -604,7 +611,7 @@ GetJavaEnv(JNIEnv** env)
 {
         jint result;
         
-        result = (*jvm)->GetEnv(jvm, (void**)env, JNI_VERSION_1_8);
+        result = (*jvm)->GetEnv(jvm, (void**)env, WEAVER_JNI_VERSION);
         if (result == JNI_EDETACHED) {
             result = (*jvm)->AttachCurrentThread(jvm, (void**)env, NULL);
             pthread_setspecific(attaches, *env);
@@ -641,7 +648,7 @@ AttachJava(void)
 
 	if (vm == NULL)
 		return NULL;
-	rc = (*vm)->GetEnv(vm, (void **) &env, JNI_VERSION_1_8);
+	rc = (*vm)->GetEnv(vm, (void **) &env, WEAVER_JNI_VERSION);
 	if (rc == JNI_OK)
 		return env;
 	if (rc == JNI_EDETACHED &&
