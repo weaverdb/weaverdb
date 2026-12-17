@@ -167,9 +167,11 @@ class DirectWeaverConnection implements DBReference {
     public final static int LENGTH_QUERY_OP= -8;
     public final static int NULL_CHECK_OP= -16;
     
-    private final MemorySegment nativePointer;
+    private volatile MemorySegment nativePointer;
     private final AtomicBoolean isOpen = new AtomicBoolean(true);
     private final StreamingTransformer transformer;
+    private final DirectWeaverConnection parent;
+    private final ConnectionGuard guard;
     
     private long transactionId;
     
@@ -178,19 +180,25 @@ class DirectWeaverConnection implements DBReference {
     private final ReferenceQueue<Statement> statements = new ReferenceQueue<>();
     private static final ReferenceQueue<DirectWeaverConnection> connections = new ReferenceQueue<>();
         
-    private DirectWeaverConnection(MemorySegment nativePointer) {
-        this.nativePointer = nativePointer;
+    private DirectWeaverConnection(DirectWeaverConnection parent) {
+        this.nativePointer = null;
         this.transformer = null;
+        this.parent = parent;
+        this.guard = ConnectionGuard.unbound();
     }
 
     private DirectWeaverConnection(String username, String password, String database, StreamingTransformer version) throws ExecutionException {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
+        this.parent = null;
+        this.guard = ConnectionGuard.boundToCaller();
     }
     
     private DirectWeaverConnection(String db, StreamingTransformer version) throws ExecutionException {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
+        this.parent = null;
+        this.guard = ConnectionGuard.boundToCaller();
     }
     
     static DirectWeaverConnection connectAnonymously(String db, StreamingTransformer version) {
@@ -241,7 +249,17 @@ class DirectWeaverConnection implements DBReference {
     
     @Override
     public boolean isValid() {
-        return !nativePointer.equals(MemorySegment.NULL) && isOpen.get();
+        if (!isOpen.get()) {
+            return false;
+        }
+        if (hasNative()) {
+            return true;
+        }
+        return parent != null && parent.isOpen.get() && parent.hasNative();
+    }
+
+    private boolean hasNative() {
+        return nativePointer != null && !nativePointer.equals(MemorySegment.NULL);
     }
 
     private MemorySegment connectToDatabaseAnonymously(String db) throws ExecutionException {
@@ -254,6 +272,15 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void close() throws ExecutionException {
+        /*
+         * Top-level close stays open to other threads: the engine drops
+         * pthread ownership between calls and destroy joins the owner.
+         * A helper keeps that pthread until destroy, so only its owner
+         * (or a closer of a helper nobody has used yet) may close it.
+         */
+        if (parent != null) {
+            enter();
+        }
         if (transformer != null) {
             transformer.close();
         }
@@ -261,11 +288,13 @@ class DirectWeaverConnection implements DBReference {
     }
 
     private synchronized void dispose() {
-        if (isValid() && isOpen.compareAndSet(true, false)) {
+        if (hasNative() && isOpen.compareAndSet(true, false)) {
             ConnectionRef ref = liveConnections.remove(nativePointer);
             if (ref != null && ref.dispose()) {
                 disposeConnection(nativePointer);
             }
+        } else {
+            isOpen.set(false);
         }
     }
     
@@ -275,7 +304,61 @@ class DirectWeaverConnection implements DBReference {
     }
     
     public DBReference helper() throws ExecutionException {
-        return new DirectWeaverConnection(this.connectSubConnection());
+        if (parent != null) {
+            throw new ExecutionException("a sub-connection cannot spawn children");
+        }
+        if (!isOpen.get() || !hasNative()) {
+            throw new ExecutionException("could not create sub connection");
+        }
+        return new DirectWeaverConnection(this);
+    }
+
+    private void enter() {
+        guard.enter();
+    }
+
+    private void use() throws ExecutionException {
+        enter();
+        ensureNative();
+    }
+
+    /**
+     * The native sub-connection is created on the thread that first uses the
+     * helper, so the engine's pthread owner matches that Java thread.
+     */
+    private void ensureNative() throws ExecutionException {
+        if (hasNative()) {
+            return;
+        }
+        synchronized (this) {
+            if (hasNative()) {
+                return;
+            }
+            if (!isOpen.get()) {
+                throw new ExecutionException("connection closed");
+            }
+            if (parent == null) {
+                throw new ExecutionException("could not connect to weaver");
+            }
+            nativePointer = parent.connectSubConnection();
+        }
+    }
+
+    private <T> Input<T> guardedInput(Input.Setter<T> setter) {
+        return new Input<>(value -> {
+            enter();
+            setter.value(value);
+        });
+    }
+
+    private <T> Output<T> guardedOutput(Supplier<String> name, Output.Getter<T> getter, int index) {
+        return new Output<>(() -> {
+            enter();
+            return name.get();
+        }, () -> {
+            enter();
+            return getter.value();
+        }, index);
     }
 
     public String idDatabaseRoots() {
@@ -284,6 +367,7 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public long begin() throws ExecutionException {
+        use();
         if (transactionId == 0) {
             transactionId = beginTransaction();
             return transactionId;
@@ -293,17 +377,27 @@ class DirectWeaverConnection implements DBReference {
     }
 
     public void prepare() throws ExecutionException {
+        use();
         prepareTransaction();
     }
 
     @Override
     public void cancel() {
+        /*
+         * Callable from another thread while the owner is inside a statement.
+         * WCancel only raises the env flag.
+         */
+        if (!hasNative()) {
+            return;
+        }
         cancelTransaction();
     }
 
     @Override
     public void abort() {
+        enter();
         try {
+            ensureNative();
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
@@ -314,6 +408,7 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void commit() throws ExecutionException {
+        use();
         try {
             commitTransaction();
         } finally {
@@ -323,16 +418,19 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void start() throws ExecutionException {
+        use();
         beginProcedure();
     }
 
     @Override
     public void end() throws ExecutionException {
+        use();
         endProcedure();
     }
     
     @Override
     public Statement statement(String stmt) throws ExecutionException {
+        use();
         StatementRef ref = (StatementRef)statements.poll();
         while (ref != null) {
             disposeStatement(ref.link);
@@ -346,6 +444,7 @@ class DirectWeaverConnection implements DBReference {
     
     @Override
     public void stream(String stmt) throws ExecutionException {
+        use();
         StatementRef ref = (StatementRef)statements.poll();
         while (ref != null) {
             disposeStatement(ref.link);
@@ -375,6 +474,7 @@ class DirectWeaverConnection implements DBReference {
     
     @Override
     public long transaction() {
+        enter();
         return transactionId;
     }
     
@@ -642,11 +742,13 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void setStandardOutput(OutputStream out) {
+        enter();
         os = out;
     }
 
     @Override
     public void setStandardInput(InputStream in) {
+        enter();
         is = in;
     }
     
@@ -666,6 +768,7 @@ class DirectWeaverConnection implements DBReference {
             
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
+            enter();
             DirectOutput<T> bo = new DirectOutput(index, type);
             Optional.ofNullable(outputs.put(index, bo)).ifPresent(DirectOutput::deactivate);
             try {
@@ -675,11 +778,12 @@ class DirectWeaverConnection implements DBReference {
             } catch (Throwable t) {
                 throw new ExecutionException(t);
             }
-            return new Output<>(bo::getName, bo::get, index);
+            return guardedOutput(bo::getName, bo::get, index);
         }
         
         @Override
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
+            enter();
             DirectInput<T> bi = new DirectInput(name, type);
             Optional.ofNullable(inputs.put(name, bi)).ifPresent(DirectInput::deactivate);
             try {
@@ -690,11 +794,12 @@ class DirectWeaverConnection implements DBReference {
             } catch (Throwable t) {
                 throw new ExecutionException(t);
             }
-        return new Input<>(bi::set);
+            return guardedInput(bi::set);
         }
         
         @Override
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
+            enter();
             DirectInputChannel<T> channel = new DirectInputChannel<>(transformer, name, transform);
             Optional.ofNullable(inputs.put(name, channel)).ifPresent(DirectInput::deactivate);
             try {
@@ -705,7 +810,7 @@ class DirectWeaverConnection implements DBReference {
             } catch (Throwable t) {
                 throw new ExecutionException(t);
             }
-            return new Input<>(channel::transform);
+            return guardedInput(channel::transform);
         }
         
         @Override
@@ -715,6 +820,7 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
+            enter();
             DirectOutputChannel<T> channel = new DirectOutputChannel<>(transformer, index, transform);
             Optional.ofNullable(outputs.put(index, channel)).ifPresent(DirectOutput::deactivate);
             try {
@@ -724,7 +830,7 @@ class DirectWeaverConnection implements DBReference {
             } catch (Throwable t) {
                 throw new ExecutionException(t);
             }
-            return new Output<>(channel::getName, channel::transform, channel.getIndex());
+            return guardedOutput(channel::getName, channel::transform, channel.getIndex());
         }
         
         @Override
@@ -734,6 +840,7 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
+            enter();
             DirectOutputReceiver<T> receiver = new DirectOutputReceiver<>(index, cstor);
             Optional.ofNullable(outputs.put(index, receiver)).ifPresent(DirectOutput::deactivate);
             try {
@@ -743,11 +850,12 @@ class DirectWeaverConnection implements DBReference {
             } catch (Throwable t) {
                 throw new ExecutionException(t);
             }
-            return new Output<>(receiver::getName, receiver::transform, receiver.getIndex());
+            return guardedOutput(receiver::getName, receiver::transform, receiver.getIndex());
         }
         
         @Override
         public boolean fetch() throws ExecutionException {
+            enter();
             if (!executed) {
                 execute();
             }
@@ -778,9 +886,10 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public Collection<Output<?>> outputs() {
+            enter();
             List<Output<?>> send = new ArrayList<>(outputs.size());
             for (DirectOutput out : outputs.values()) {
-                send.add(new Output<>(out::getName, out::get, out.getIndex()));
+                send.add(guardedOutput(out::getName, out::get, out.getIndex()));
             }
             send.sort((a,b)->Integer.compare(a.getIndex(), b.getIndex()));
             return send;
@@ -788,15 +897,17 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public Collection<Input<?>> inputs() {
+            enter();
             List<Input<?>> send = new ArrayList<>(inputs.size());
             for (DirectInput<?> in : inputs.values()) {
-                send.add(new Input<>(in::set));
+                send.add(guardedInput(in::set));
             }
             return send;
         }
         
         @Override
         public long execute() throws ExecutionException {
+            enter();
             long processed = 0;
             
             try {
@@ -814,16 +925,19 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public boolean isValid() {
+            enter();
             return !link.equals(MemorySegment.NULL) && isOpen.get();
         }
         
         @Override
         public long command() {
+            enter();
             return DirectWeaverConnection.this.getCommandId(link);
         }
 
         @Override
         public void close() {
+            enter();
             if (!closed) {
                 dispose();
                 closed = true;

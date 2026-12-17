@@ -21,6 +21,11 @@ import java.io.OutputStream;
  * is done via @see org.weaverdb.Statement.  Instances of DBReference 
  * hold references to native resources and should always be closed on 
  * when they are no longer in use.
+ *
+ * A reference is owned by one Java thread. Sharing it with another thread
+ * throws {@link IllegalStateException}. Call {@link #helper()} for the
+ * thread that will use the sub-connection, or open a separate connection.
+ * {@link #cancel()} and {@link #close()} may run on another thread.
  */
 public interface DBReference extends AutoCloseable {
     /**

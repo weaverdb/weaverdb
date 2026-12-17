@@ -61,9 +61,11 @@ class BaseWeaverConnection implements DBReference {
     public final static int bindDirect = 43;
     public final static int bindNull = 0;
     
-    private final long nativePointer;
+    private volatile long nativePointer;
     private final AtomicBoolean isOpen = new AtomicBoolean(true);
     private final StreamingTransformer transformer;
+    private final BaseWeaverConnection parent;
+    private final ConnectionGuard guard;
     
     private long transactionId;
     
@@ -72,19 +74,25 @@ class BaseWeaverConnection implements DBReference {
     private final ReferenceQueue<Statement> statements = new ReferenceQueue<>();
     private static final ReferenceQueue<BaseWeaverConnection> connections = new ReferenceQueue<>();
         
-    private BaseWeaverConnection(long nativePointer) {
-        this.nativePointer = nativePointer;
+    private BaseWeaverConnection(BaseWeaverConnection parent) {
+        this.nativePointer = 0;
         this.transformer = null;
+        this.parent = parent;
+        this.guard = ConnectionGuard.unbound();
     }
 
     private BaseWeaverConnection(String username, String password, String database, StreamingTransformer version) {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
+        this.parent = null;
+        this.guard = ConnectionGuard.boundToCaller();
     }
     
     private BaseWeaverConnection(String db, StreamingTransformer version) {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
+        this.parent = null;
+        this.guard = ConnectionGuard.boundToCaller();
     }
     
     static BaseWeaverConnection connectAnonymously(String db, StreamingTransformer version) {
@@ -123,7 +131,13 @@ class BaseWeaverConnection implements DBReference {
     
     @Override
     public boolean isValid() {
-        return nativePointer != 0 && isOpen.get();
+        if (!isOpen.get()) {
+            return false;
+        }
+        if (nativePointer != 0) {
+            return true;
+        }
+        return parent != null && parent.isOpen.get() && parent.nativePointer != 0;
     }
 
     private long connectToDatabaseAnonymously(String db) {
@@ -144,6 +158,15 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void close() throws ExecutionException {
+        /*
+         * Top-level close stays open to other threads: the engine drops
+         * pthread ownership between calls and destroy joins the owner.
+         * A helper keeps that pthread until destroy, so only its owner
+         * (or a closer of a helper nobody has used yet) may close it.
+         */
+        if (parent != null) {
+            enter();
+        }
         if (transformer != null) {
             transformer.close();
         }
@@ -151,21 +174,77 @@ class BaseWeaverConnection implements DBReference {
     }
 
     private synchronized void dispose() throws ExecutionException {
-        if ( nativePointer != 0 && isOpen.compareAndSet(true, false)) {
+        if (nativePointer != 0 && isOpen.compareAndSet(true, false)) {
             ConnectionRef ref = liveConnections.remove(nativePointer);
             if (ref != null && ref.dispose()) {
                 disposeConnection(nativePointer);
             }
+        } else {
+            isOpen.set(false);
         }
     }
 
-    private  BaseWeaverConnection spawnHelper() throws ExecutionException {
-        return new BaseWeaverConnection(this.connectSubConnection());
-    }
-    
     @Override
     public DBReference helper() throws ExecutionException {
-        return spawnHelper();
+        if (parent != null) {
+            throw new ExecutionException("a sub-connection cannot spawn children");
+        }
+        if (!isOpen.get() || nativePointer == 0) {
+            throw new ExecutionException("could not create sub connection");
+        }
+        return new BaseWeaverConnection(this);
+    }
+
+    private void enter() {
+        guard.enter();
+    }
+
+    private void use() throws ExecutionException {
+        enter();
+        ensureNative();
+    }
+
+    /**
+     * The native sub-connection is created on the thread that first uses the
+     * helper, so the engine's pthread owner matches that Java thread.
+     */
+    private void ensureNative() throws ExecutionException {
+        if (nativePointer != 0) {
+            return;
+        }
+        synchronized (this) {
+            if (nativePointer != 0) {
+                return;
+            }
+            if (!isOpen.get()) {
+                throw new ExecutionException("connection closed");
+            }
+            if (parent == null) {
+                throw new ExecutionException("could not connect to weaver");
+            }
+            long created = parent.connectSubConnection();
+            if (created == 0) {
+                throw new ExecutionException("could not create sub connection");
+            }
+            nativePointer = created;
+        }
+    }
+
+    private <T> Input<T> guardedInput(Input.Setter<T> setter) {
+        return new Input<>(value -> {
+            enter();
+            setter.value(value);
+        });
+    }
+
+    private <T> Output<T> guardedOutput(Supplier<String> name, Output.Getter<T> getter, int index) {
+        return new Output<>(() -> {
+            enter();
+            return name.get();
+        }, () -> {
+            enter();
+            return getter.value();
+        }, index);
     }
 
     public String idDatabaseRoots() {
@@ -174,6 +253,7 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public long begin() throws ExecutionException {
+        use();
         if (transactionId == 0) {
             transactionId = beginTransaction();
             return transactionId;
@@ -183,17 +263,27 @@ class BaseWeaverConnection implements DBReference {
     }
 
     public void prepare() throws ExecutionException {
+        use();
         prepareTransaction();
     }
 
     @Override
     public void cancel() throws ExecutionException {
+        /*
+         * Callable from another thread while the owner is inside a statement.
+         * The native cancel only raises the env flag.
+         */
+        if (nativePointer == 0) {
+            return;
+        }
         cancelTransaction();
     }
 
     @Override
     public void abort() {
+        enter();
         try {
+            ensureNative();
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
@@ -204,6 +294,7 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void commit() throws ExecutionException {
+        use();
         try {
             commitTransaction();
         } finally {
@@ -213,16 +304,19 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void start() throws ExecutionException {
+        use();
         beginProcedure();
     }
 
     @Override
     public void end() throws ExecutionException {
+        use();
         endProcedure();
     }
     
     @Override
     public Statement statement(String stmt) throws ExecutionException {
+        use();
         StatementRef ref = (StatementRef)statements.poll();
         while (ref != null) {
             disposeStatement(ref.link);
@@ -236,6 +330,7 @@ class BaseWeaverConnection implements DBReference {
     
     @Override
     public void stream(String stmt) throws ExecutionException {
+        use();
         StatementRef ref = (StatementRef)statements.poll();
         while (ref != null) {
             disposeStatement(ref.link);
@@ -265,6 +360,10 @@ class BaseWeaverConnection implements DBReference {
     
     @Override
     public long transaction() {
+        enter();
+        if (nativePointer == 0) {
+            return -1L;
+        }
         if (transactionId == 0) {
             return getTransactionId();
         } else {
@@ -319,11 +418,13 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void setStandardOutput(OutputStream out) {
+        enter();
         os = out;
     }
 
     @Override
     public void setStandardInput(InputStream in) {
+        enter();
         is = in;
     }
     
@@ -366,26 +467,29 @@ class BaseWeaverConnection implements DBReference {
             
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
+            enter();
             BoundOutput<T> bo = new BoundOutput<>(index, type);
             Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
             outputLinks = null;
-            return new Output<>(bo::getName, bo::get, bo.getIndex());
+            return guardedOutput(bo::getName, bo::get, bo.getIndex());
         }
         
         @Override
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
+            enter();
             BoundInput<T> bi = new BoundInput<>(name, type);
             Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
             inputLinks = null;
-            return new Input<>(bi::set);
+            return guardedInput(bi::set);
         }
         
         @Override
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
+            enter();
             BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
             Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
             inputLinks = null;
-            return new Input<>(channel::put);
+            return guardedInput(channel::put);
         }
         
         @Override
@@ -395,10 +499,11 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
+            enter();
             BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
             Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
             outputLinks = null;
-            return new Output<>(channel::getName, channel::transform, channel.getIndex());
+            return guardedOutput(channel::getName, channel::transform, channel.getIndex());
         }
         
         @Override
@@ -408,14 +513,16 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
+            enter();
             BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
             Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
             outputLinks = null;
-            return new Output<>(receiver::getName, receiver::value, receiver.getIndex());
+            return guardedOutput(receiver::getName, receiver::value, receiver.getIndex());
         }
         
         @Override
         public boolean fetch() throws ExecutionException {
+            enter();
             if (!executed) {
                 execute();
             }
@@ -431,9 +538,10 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public Collection<Output<?>> outputs() {
+            enter();
             List<Output<?>> values = new ArrayList<>(outputs.size());
             for (BoundOutput out : outputs.values()) {
-                values.add(new Output<>(out::getName, out::get, out.getIndex()));
+                values.add(guardedOutput(out::getName, out::get, out.getIndex()));
             }
             values.sort((i1,i2)->Integer.compare(i1.getIndex(), i2.getIndex()));
             return values;
@@ -441,15 +549,17 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public Collection<Input<?>> inputs() {
+            enter();
             List<Input<?>> values = new ArrayList<>(inputs.size());
             for (BoundInput in : inputs.values()) {
-                values.add(new Input<>(in::set));
+                values.add(guardedInput(in::set));
             }
             return values;
         }
         
         @Override
         public long execute() throws ExecutionException {
+            enter();
             long processed = 0;
             
             try {
@@ -463,16 +573,19 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public boolean isValid() {
+            enter();
             return link != 0 && isOpen.get();
         }
         
         @Override
         public long command() {
+            enter();
             return BaseWeaverConnection.this.getCommandId(link);
         }
 
         @Override
         public void close() {
+            enter();
             if (!closed) {
                 dispose();
                 closed = true;
