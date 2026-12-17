@@ -2,7 +2,7 @@
 
 **Embedded PostgreSQL-derived SQL plus pgvector, inside your Java or Android app. No server process.**
 
-WeaverDB is an embeddable database engine written in C and derived from PostgreSQL. It runs in the same process as your application and is used from Java through JNI (Java 17+) or FFM (Java 25) bindings. A port of [pgvector](https://github.com/pgvector/pgvector) with HNSW and IVFFlat indexes is built in, so relational data and vector search live in one embedded store. An Android AAR is maintained in a companion project (TODO: link to the AAR project and its Maven coordinates).
+WeaverDB is an embeddable database engine written in C and derived from PostgreSQL. It runs in the same process as your application and is used from Java through JNI (Java 17+) or FFM (Java 25) bindings. A port of [pgvector](https://github.com/pgvector/pgvector) with HNSW and IVFFlat indexes is built in, so relational data and vector search live in one embedded store. The Android AAR is built from the companion repository [weaver_android](https://github.com/weaverdb/weaver_android).
 
 > **Status: stabilizing.** WeaverDB does not have the development and reliability testing of modern PostgreSQL and should not be considered production-ready yet. Crash-recovery durability work is ongoing. See [Project status](#project-status).
 
@@ -100,7 +100,7 @@ More examples: [WeaverSample.java](connect17/src/main/java/org/weaverdb/sample/W
 
 ### Android
 
-An Android AAR is maintained in a companion project, separate from this repository (TODO: AAR link and coordinates). Add it to your app. Android uses the same `WeaverInitializer.initialize(prop)` call and the same anonymous `DBReference.connect(database)` as the JVM. This repository can also cross-build the native engine for Android with `abuild.sh` and the NDK. Whether the AAR meets Google Play's 16 KB page-size requirement still needs to be verified.
+The Android AAR is built from the companion repository [weaver_android](https://github.com/weaverdb/weaver_android), which is being updated to match current `main`. It is not published with Maven coordinates yet. Add it to your app. Android uses the same `WeaverInitializer.initialize(prop)` call and the same anonymous `DBReference.connect(database)` as the JVM. This repository can also cross-build the native engine for Android with `abuild.sh` and the NDK. Whether the AAR meets Google Play's 16 KB page-size requirement still needs to be verified.
 
 ## Vector search
 
@@ -195,7 +195,7 @@ Only verifiable facts are listed. TODO: add benchmark results once they are meas
 |---|---|
 | macOS (Darwin) | Primary development target |
 | Linux | Supported for native + JNI/FFM builds (x86_64 and aarch64) |
-| Android | Cross-build via `abuild.sh` / NDK (`x86`, `x86_64`, `arm64-v8a`, `armeabi-v7a`); AAR in a companion project |
+| Android | Cross-build via `abuild.sh` / NDK (`x86`, `x86_64`, `arm64-v8a`, `armeabi-v7a`); AAR built from [weaver_android](https://github.com/weaverdb/weaver_android) |
 | Windows | Not supported: POSIX-only runtime and LP64 `long`/pointer assumptions |
 
 On-disk page layouts are endian-sensitive; databases are not portable across endianness.
