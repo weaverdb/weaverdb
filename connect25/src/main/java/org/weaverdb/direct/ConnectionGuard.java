@@ -58,14 +58,9 @@ final class ConnectionGuard {
     private static IllegalStateException misuse(Thread owned, Thread current) {
         return new IllegalStateException(
                 "connection is owned by a different thread: owner \""
-                        + owned.getName() + "\" id=" + threadId(owned)
-                        + ", caller \"" + current.getName() + "\" id=" + threadId(current)
-                        + ". A DBReference cannot be shared across threads. "
+                        + owned.getName()
+                        + "\", caller \"" + current.getName()
+                        + "\". A DBReference cannot be shared across threads. "
                         + "Call helper() for a sub-connection, or open a separate connection.");
-    }
-
-    @SuppressWarnings("deprecation")
-    private static long threadId(Thread thread) {
-        return thread.getId();
     }
 }
