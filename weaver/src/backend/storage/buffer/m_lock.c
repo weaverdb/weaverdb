@@ -18,6 +18,8 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
 
 
 #include "weaverdb.h"
@@ -60,9 +62,10 @@ m_lock_sleep(int spin)
 void
 m_lock(slock_t *lock)
 {
-	if ( pthread_mutex_lock(lock) ) {
-		perror("M_LOCK (LOCK):");
-	}
+	int			err = pthread_mutex_lock(lock);
+
+	if (err)
+		fprintf(stderr, "M_LOCK (LOCK): %s\n", strerror(err));
 }
 
 int
@@ -85,9 +88,10 @@ m_trylock(slock_t *lock)
 void
 m_unlock(slock_t *lock)
 {
-	if ( pthread_mutex_unlock(lock) ) {
-		perror("M_LOCK (UNLOCK):");
-	}
+	int			err = pthread_mutex_unlock(lock);
+
+	if (err)
+		fprintf(stderr, "M_LOCK (UNLOCK): %s\n", strerror(err));
 }
 
 void 
@@ -95,7 +99,7 @@ m_init(slock_t *lock)
 {
         int result = pthread_mutex_init(lock,&process_mutex_attr);
         if (result) {
-		perror("M_LOCK (INIT):");
+		fprintf(stderr, "M_LOCK (INIT): %s\n", strerror(result));
                 fprintf(stdout, "\nResult: %d\n", result);
                 elog(FATAL, "result: %d", result);
         }
