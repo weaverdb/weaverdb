@@ -50,6 +50,7 @@ typedef char bool;
 #endif
 
 LIB_EXTERN bool initweaverbackend(const char* dbname);
+LIB_EXTERN const char *weaver_startup_error(void);
 LIB_EXTERN bool isinitialized(void);
 LIB_EXTERN bool prepareforshutdown(void);
 LIB_EXTERN void wrapupweaverbackend(void);

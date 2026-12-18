@@ -86,7 +86,15 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_JniWeaverInitializer_init(JNIEnv *
 
     (*env)->ReleaseStringUTFChars(env, jd, variables);
     if ( !valid ) {
-        (*env)->ThrowNew(env,(*env)->FindClass(env,"java/lang/UnsatisfiedLinkError"),"environment not valid, see db log");
+        const char *msg = weaver_startup_error();
+        if (msg == NULL || msg[0] == '\0')
+            msg = "environment not valid, see db log";
+        /*
+         * IllegalStateException, not UnsatisfiedLinkError. The Java
+         * initializer catches UnsatisfiedLinkError to load the library
+         * and retry; a data-directory failure must not look like that.
+         */
+        (*env)->ThrowNew(env,(*env)->FindClass(env,"java/lang/IllegalStateException"), msg);
         return;
     }
 

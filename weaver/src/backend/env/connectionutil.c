@@ -25,6 +25,8 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <ctype.h>
+#include <stdarg.h>
+#include <dirent.h>
 
 
 #include "weaverdb.h"  
@@ -98,7 +100,12 @@ static void CreateProperties(void);
 static void DestroyProperties(void);
 static void release_lockfile(void);
 
-static int checklockfile(void);
+static char startup_error[4096];
+
+static void set_startup_error(const char *fmt, ...);
+static bool fail_startup(char *tofree, char *owned_datadir);
+static bool validate_data_directory(void);
+static bool checklockfile(void);
 
 pthread_mutex_t    init_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -108,13 +115,15 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
 	char	   *reason;
 	char	   datpath[MAXPGPATH],control[MAXPGPATH],xlogdir[MAXPGPATH];
         char       *tofree, *token, *cursor;
+        char       *owned_datadir = NULL;
 #ifdef USEGC
         GC_INIT();
 #endif
         tofree = cursor = strdup(vars);
 
         pthread_mutex_lock(&init_lock);
-            
+        startup_error[0] = '\0';
+
 	char*  output = getenv("WEAVER_LOGFILE");
 	char*  nofsync = getenv("WEAVER_NOFSYNC");
 	char*  stdlog = getenv("WEAVER_STDLOG");
@@ -133,6 +142,15 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
         while ( (token = strsep(&cursor, "=")) != NULL ) {
             const char* key = token;
             char* val = strsep(&cursor, ";");
+            /*
+             * An empty property string, or a key with no value, used to
+             * fall into the hash with a NULL value. That is the "no
+             * datadir" startup, and it has to reach the directory check.
+             */
+            if (val == NULL)
+                break;
+            if (key[0] == '\0')
+                continue;
             if ( strcmp(key,"logfile") == 0 ) {
                 output = val;
             } else if ( strcmp(key,"nofsync") == 0 ) {
@@ -144,7 +162,10 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
             } else if ( strcmp(key,"objectloader") == 0 ) {
                 SetJavaObjectLoader(val);
             } else if ( strcmp(key,"datadir") == 0 ) {
-                DataDir = strdup(val);
+                if (owned_datadir != NULL)
+                    free(owned_datadir);
+                owned_datadir = strdup(val);
+                DataDir = owned_datadir;
             } else if ( strcmp(key,"delegatedtransfermax") == 0 ) {
                 DelegatedSetTransferMax(atoi(val));
             } else if ( strcmp(key,"fastindexbuild") == 0 ) {
@@ -170,6 +191,14 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
             sleep(start_delay);
         }
 
+	/*
+	 * The directory has to be a database before the lock file is
+	 * created. checklockfile() used to run first, and a missing
+	 * directory (ENOENT) was reported as "in use" and exit()'d.
+	 */
+	if (!validate_data_directory())
+		return fail_startup(tofree, owned_datadir);
+
 	master = false;
 /*  this is the only route to start multithreaded, multiuser  */	
 	GoMultiuser();
@@ -181,7 +210,8 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
 /*  create an exclusive semaphore so only one backend is using the
         data dir at a time   */
         if ( ipc_key == PrivateIPCKey ) {
-            checklockfile();
+            if (!checklockfile())
+                return fail_startup(tofree, owned_datadir);
 	}    
 
 	if ( PropertyIsValid("buffers") ) {
@@ -277,9 +307,12 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
 /*        chdir(DataDir);       */
 	ValidateWeaverVersion(DataDir, &reason);
         if (reason != NULL) {
-                elog(NOTICE, "%s", reason);
+                set_startup_error("%s Run initdb to create a database for this version of WeaverDB.", reason);
+                elog(NOTICE, "%s", startup_error);
+                free(reason);
                 pthread_mutex_unlock(&init_lock);
                 release_lockfile();
+                free(tofree);
                 return FALSE;
         }
 
@@ -291,10 +324,13 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
 	memset(datpath,0,MAXPGPATH);
 
 	/* Verify if DataDir is ok */
-	if (access(DataDir, F_OK) == -1) {
-                elog(NOTICE, "Database system not found. Data directory '%s' does not exist.",DataDir);
+	if (DataDir == NULL || access(DataDir, F_OK) == -1) {
+                set_startup_error("Database system not found. Data directory '%s' does not exist. Run initdb to create a database.",
+                        DataDir != NULL ? DataDir : "(not set)");
+                elog(NOTICE, "%s", startup_error);
                 pthread_mutex_unlock(&init_lock);
                 release_lockfile();
+                free(tofree);
                 return FALSE;
         }
 
@@ -429,7 +465,8 @@ if ( master ) {
     SetEnv(NULL);
 
     free(tofree);
-        
+    startup_error[0] = '\0';
+
     return true;
 }
 
@@ -524,53 +561,256 @@ GetProcessorCount() {
     return procs;
 }
 
-static int 
-checklockfile(void) {
-        char  pid[255];
+static void
+set_startup_error(const char *fmt, ...)
+{
+	va_list		ap;
 
-        memset(pid,0x00,255);
-        sprintf(pid,"%d",getpid());
+	va_start(ap, fmt);
+	vsnprintf(startup_error, sizeof(startup_error), fmt, ap);
+	va_end(ap);
+	fprintf(stderr, "%s\n", startup_error);
+}
 
-        snprintf(lock_name,sizeof(lock_name),"%s%cLOCK",DataDir,SEP_CHAR);
+LIB_EXTERN const char *
+weaver_startup_error(void)
+{
+	if (startup_error[0] == '\0')
+		return NULL;
+	return startup_error;
+}
 
-        while ( exclusive_lock < 0 ) {
-            exclusive_lock = open((const char*)lock_name,(O_WRONLY | O_EXCL | O_CREAT),0500);
-            if ( exclusive_lock < 0 ) {
-                char  check[255];
-                memset(check,0x00,255);
-                exclusive_lock = open((const char*)lock_name,(O_RDONLY));
-                if ( exclusive_lock < 0 ) {
-                    printf("Data Directory in use.  System is Exiting...\n");
-                    printf("delete %s to force startup\n",lock_name);
-                    exit(2);
-                } else {
-                    pid_t checkid = 0;
-                    read(exclusive_lock,check,255);
+static bool
+fail_startup(char *tofree, char *owned_datadir)
+{
+	DestroyProperties();
+	if (owned_datadir != NULL)
+	{
+		free(owned_datadir);
+		if (DataDir == owned_datadir)
+			DataDir = NULL;
+	}
+	free(tofree);
+	pthread_mutex_unlock(&init_lock);
+	return false;
+}
 
-                    checkid = atoi(check);
-                    checkid = getpgid(checkid);
+/*
+ * 1 when the directory has no entries besides . and .., 0 when it has
+ * some, -1 when it cannot be read.
+ */
+static int
+directory_is_empty(const char *path)
+{
+	DIR		   *dir;
+	struct dirent *de;
 
-                    if ( checkid < 0 && errno == EPERM ) {
-                        printf("Permissions for group lookup not allowed \n");
-                        printf("delete %s to force startup\n",lock_name);
-                        exit(3);
-                    } else if ( checkid < 0 && errno == ESRCH ) {
-                        close(exclusive_lock);
-                        unlink((const char*)lock_name);
-                        exclusive_lock = -1;
-                    } else {
-                        printf("Data Directory in use by process %s.  System is Exiting...\n",check);
-                        printf("delete %s to force startup\n",lock_name);
-                        exit(4);
-                    }
-                }
-            } else {
-                write(exclusive_lock,pid,strlen(pid));
-                fsync(exclusive_lock);
-                close(exclusive_lock);
-            }
-        }
-        return 1;
+	dir = opendir(path);
+	if (dir == NULL)
+		return -1;
+	while ((de = readdir(dir)) != NULL)
+	{
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+			continue;
+		closedir(dir);
+		return 0;
+	}
+	closedir(dir);
+	return 1;
+}
+
+static bool
+validate_data_directory(void)
+{
+	struct stat st;
+	char		verpath[MAXPGPATH];
+	char		catpath[MAXPGPATH];
+	char	   *reason = NULL;
+	int			empty;
+	int			n;
+
+	if (DataDir == NULL || DataDir[0] == '\0')
+	{
+		set_startup_error("No data directory is set. Set the datadir property or the WEAVERDATA environment variable, then run initdb to create a database.");
+		return false;
+	}
+
+	if (stat(DataDir, &st) != 0)
+	{
+		if (errno == ENOENT)
+			set_startup_error("Data directory '%s' does not exist. Run initdb to create a database.", DataDir);
+		else if (errno == ENOTDIR)
+			set_startup_error("Data directory '%s' is not a directory. Run initdb to create a database.", DataDir);
+		else
+			set_startup_error("Data directory '%s' cannot be accessed: %s.", DataDir, strerror(errno));
+		return false;
+	}
+	if (!S_ISDIR(st.st_mode))
+	{
+		set_startup_error("Data directory '%s' is not a directory. Run initdb to create a database.", DataDir);
+		return false;
+	}
+
+	empty = directory_is_empty(DataDir);
+	if (empty < 0)
+	{
+		set_startup_error("Data directory '%s' cannot be read: %s.", DataDir, strerror(errno));
+		return false;
+	}
+	if (empty)
+	{
+		set_startup_error("Data directory '%s' is empty and is not an initialized database. Run initdb to create a database.", DataDir);
+		return false;
+	}
+
+	n = snprintf(verpath, sizeof(verpath), "%s%c%s", DataDir, SEP_CHAR, WEAVER_VERFILE);
+	if (n < 0 || n >= (int) sizeof(verpath))
+	{
+		set_startup_error("Data directory '%s' is not a WeaverDB database (path is too long). Run initdb to create a database.", DataDir);
+		return false;
+	}
+	if (access(verpath, F_OK) != 0)
+	{
+		set_startup_error("Data directory '%s' is not a WeaverDB database (%s is missing). Run initdb to create a database.", DataDir, WEAVER_VERFILE);
+		return false;
+	}
+
+	ValidateWeaverVersion(DataDir, &reason);
+	if (reason != NULL)
+	{
+		set_startup_error("%s Run initdb to create a database for this version of WeaverDB.", reason);
+		free(reason);
+		return false;
+	}
+
+	n = snprintf(catpath, sizeof(catpath), "%s%cbase%ctemplate1%cweaver_class",
+				 DataDir, SEP_CHAR, SEP_CHAR, SEP_CHAR);
+	if (n < 0 || n >= (int) sizeof(catpath) || access(catpath, R_OK) != 0)
+	{
+		set_startup_error("Data directory '%s' is not a WeaverDB database (missing base/template1/weaver_class). Run initdb to create a database.", DataDir);
+		return false;
+	}
+	return true;
+}
+
+static bool
+checklockfile(void)
+{
+	char		pid[64];
+	char		check[255];
+	int			saved;
+
+	if (DataDir == NULL || DataDir[0] == '\0')
+	{
+		set_startup_error("No data directory is set. Set the datadir property or the WEAVERDATA environment variable, then run initdb to create a database.");
+		return false;
+	}
+
+	snprintf(pid, sizeof(pid), "%d", (int) getpid());
+	snprintf(lock_name, sizeof(lock_name), "%s%cLOCK", DataDir, SEP_CHAR);
+
+	while (exclusive_lock < 0)
+	{
+		exclusive_lock = open(lock_name, (O_WRONLY | O_EXCL | O_CREAT), 0500);
+		if (exclusive_lock < 0)
+		{
+			saved = errno;
+			/*
+			 * O_EXCL fails with EEXIST only when LOCK is already there.
+			 * ENOENT and ENOTDIR mean the directory is missing; that is
+			 * not another process holding the data directory.
+			 */
+			if (saved != EEXIST)
+			{
+				exclusive_lock = -1;
+				lock_name[0] = '\0';
+				if (saved == ENOENT || saved == ENOTDIR)
+					set_startup_error("Data directory '%s' does not exist. Run initdb to create a database.", DataDir);
+				else
+					set_startup_error("Data directory '%s' cannot be locked: %s.", DataDir, strerror(saved));
+				return false;
+			}
+
+			exclusive_lock = open(lock_name, O_RDONLY);
+			if (exclusive_lock < 0)
+			{
+				saved = errno;
+				exclusive_lock = -1;
+				lock_name[0] = '\0';
+				set_startup_error("Data directory lock cannot be read (%s).", strerror(saved));
+				return false;
+			}
+
+			memset(check, 0, sizeof(check));
+			if (read(exclusive_lock, check, sizeof(check) - 1) < 0)
+			{
+				saved = errno;
+				close(exclusive_lock);
+				exclusive_lock = -1;
+				lock_name[0] = '\0';
+				set_startup_error("Data directory lock cannot be read (%s).", strerror(saved));
+				return false;
+			}
+
+			{
+				pid_t		owner = (pid_t) atoi(check);
+				pid_t		group = getpgid(owner);
+
+				if (group < 0 && errno == ESRCH)
+				{
+					close(exclusive_lock);
+					unlink(lock_name);
+					exclusive_lock = -1;
+					continue;
+				}
+				if (group < 0 && errno == EPERM)
+				{
+					close(exclusive_lock);
+					exclusive_lock = -1;
+					lock_name[0] = '\0';
+					set_startup_error("Permissions for group lookup are not allowed. Delete %s%cLOCK to force startup.",
+									  DataDir, SEP_CHAR);
+					return false;
+				}
+				if (group < 0)
+				{
+					saved = errno;
+					close(exclusive_lock);
+					exclusive_lock = -1;
+					lock_name[0] = '\0';
+					set_startup_error("Data directory lock could not be checked: %s.", strerror(saved));
+					return false;
+				}
+
+				close(exclusive_lock);
+				exclusive_lock = -1;
+				/* Do not unlink a lock this process does not hold. */
+				lock_name[0] = '\0';
+				set_startup_error("Data directory is in use by process %d. Delete %s%cLOCK to force startup.",
+								  (int) owner, DataDir, SEP_CHAR);
+				return false;
+			}
+		}
+		else
+		{
+			ssize_t		wrote = write(exclusive_lock, pid, strlen(pid));
+
+			if (wrote < 0 || (size_t) wrote != strlen(pid))
+			{
+				saved = errno;
+				close(exclusive_lock);
+				unlink(lock_name);
+				exclusive_lock = -1;
+				lock_name[0] = '\0';
+				set_startup_error("Data directory lock could not be written: %s.", strerror(saved));
+				return false;
+			}
+			fsync(exclusive_lock);
+			close(exclusive_lock);
+			/* Closed fd number stays >= 0 as the "held" flag. */
+		}
+	}
+	return true;
 }
 
 LIB_EXTERN bool

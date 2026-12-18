@@ -37,6 +37,7 @@
                 WConnectStdIO;
                 WDisconnectStdIO;
                 initweaverbackend;
+                weaver_startup_error;
                 isinitialized;
                 prepareforshutdown;
                 wrapupweaverbackend;

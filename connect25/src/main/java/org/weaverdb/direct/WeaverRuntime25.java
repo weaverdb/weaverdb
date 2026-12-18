@@ -36,6 +36,7 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
     private static boolean loaded;
 
     private static MethodHandle initWeaverBackend;
+    private static MethodHandle startupError;
     private static MethodHandle wrapupWeaverBackend;
     private static MethodHandle registerJavaInvoker;
 
@@ -61,6 +62,10 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
                     lookup.find("initweaverbackend").orElseThrow(),
                     FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS));
 
+            startupError = linker.downcallHandle(
+                    lookup.find("weaver_startup_error").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.ADDRESS));
+
             wrapupWeaverBackend = linker.downcallHandle(
                     lookup.find("wrapupweaverbackend").orElseThrow(),
                     FunctionDescriptor.ofVoid());
@@ -76,7 +81,7 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
         try (Arena arena = Arena.ofConfined()) {
             boolean success = (boolean) initWeaverBackend.invokeExact(arena.allocateFrom(database));
             if (!success) {
-                throw new UnsatisfiedLinkError("environment not valid, see db log");
+                throw new IllegalStateException(readStartupError());
             }
 
             try {
@@ -88,8 +93,26 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
                         + "LANGUAGE 'java' functions may fall back to legacy JNI or be unavailable: " + t);
                 javaFunctionInvoker = null;
             }
+        } catch (IllegalStateException e) {
+            throw e;
         } catch (Throwable e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    private static String readStartupError() {
+        try {
+            MemorySegment seg = (MemorySegment) startupError.invokeExact();
+            if (seg == null || seg.address() == 0L) {
+                return "environment not valid, see db log";
+            }
+            String text = seg.reinterpret(4096).getString(0);
+            if (text == null || text.isEmpty()) {
+                return "environment not valid, see db log";
+            }
+            return text;
+        } catch (Throwable t) {
+            return "environment not valid, see db log";
         }
     }
 
