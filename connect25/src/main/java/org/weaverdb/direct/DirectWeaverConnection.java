@@ -316,26 +316,6 @@ class DirectWeaverConnection implements DBReference {
         return claim;
     }
 
-    private <T> Input<T> guardedInput(Input.Setter<T> setter) {
-        return new Input<>(value -> {
-            try (ConnectionGuard.Use ignored = enter()) {
-                setter.value(value);
-            }
-        });
-    }
-
-    private <T> Output<T> guardedOutput(Supplier<String> name, Output.Getter<T> getter, int index) {
-        return new Output<>(() -> {
-            try (ConnectionGuard.Use ignored = enter()) {
-                return name.get();
-            }
-        }, () -> {
-            try (ConnectionGuard.Use ignored = enter()) {
-                return getter.value();
-            }
-        }, index);
-    }
-
     public String idDatabaseRoots() {
         return "Weaver";
     }
@@ -760,7 +740,7 @@ class DirectWeaverConnection implements DBReference {
                 } catch (Throwable t) {
                     throw new ExecutionException(t);
                 }
-                return guardedOutput(bo::getName, bo::get, index);
+                return new Output<>(bo::getName, bo::get, index);
             }
         }
         
@@ -777,7 +757,7 @@ class DirectWeaverConnection implements DBReference {
                 } catch (Throwable t) {
                     throw new ExecutionException(t);
                 }
-                return guardedInput(bi::set);
+                return new Input<>(bi::set);
             }
         }
         
@@ -794,7 +774,7 @@ class DirectWeaverConnection implements DBReference {
                 } catch (Throwable t) {
                     throw new ExecutionException(t);
                 }
-                return guardedInput(channel::transform);
+                return new Input<>(channel::transform);
             }
         }
         
@@ -815,7 +795,7 @@ class DirectWeaverConnection implements DBReference {
                 } catch (Throwable t) {
                     throw new ExecutionException(t);
                 }
-                return guardedOutput(channel::getName, channel::transform, channel.getIndex());
+                return new Output<>(channel::getName, channel::transform, channel.getIndex());
             }
         }
         
@@ -836,7 +816,7 @@ class DirectWeaverConnection implements DBReference {
                 } catch (Throwable t) {
                     throw new ExecutionException(t);
                 }
-                return guardedOutput(receiver::getName, receiver::transform, receiver.getIndex());
+                return new Output<>(receiver::getName, receiver::transform, receiver.getIndex());
             }
         }
         
@@ -874,25 +854,21 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public Collection<Output<?>> outputs() {
-            try (ConnectionGuard.Use ignored = enter()) {
-                List<Output<?>> send = new ArrayList<>(outputs.size());
-                for (DirectOutput out : outputs.values()) {
-                    send.add(guardedOutput(out::getName, out::get, out.getIndex()));
-                }
-                send.sort((a,b)->Integer.compare(a.getIndex(), b.getIndex()));
-                return send;
+            List<Output<?>> send = new ArrayList<>(outputs.size());
+            for (DirectOutput out : outputs.values()) {
+                send.add(new Output<>(out::getName, out::get, out.getIndex()));
             }
+            send.sort((a,b)->Integer.compare(a.getIndex(), b.getIndex()));
+            return send;
         }
         
         @Override
         public Collection<Input<?>> inputs() {
-            try (ConnectionGuard.Use ignored = enter()) {
-                List<Input<?>> send = new ArrayList<>(inputs.size());
-                for (DirectInput<?> in : inputs.values()) {
-                    send.add(guardedInput(in::set));
-                }
-                return send;
+            List<Input<?>> send = new ArrayList<>(inputs.size());
+            for (DirectInput<?> in : inputs.values()) {
+                send.add(new Input<>(in::set));
             }
+            return send;
         }
         
         @Override
@@ -916,9 +892,7 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public boolean isValid() {
-            try (ConnectionGuard.Use ignored = enter()) {
-                return !link.equals(MemorySegment.NULL) && isOpen.get();
-            }
+            return !link.equals(MemorySegment.NULL) && isOpen.get();
         }
         
         @Override

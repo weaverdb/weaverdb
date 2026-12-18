@@ -205,26 +205,6 @@ class BaseWeaverConnection implements DBReference {
         return claim;
     }
 
-    private <T> Input<T> guardedInput(Input.Setter<T> setter) {
-        return new Input<>(value -> {
-            try (ConnectionGuard.Use ignored = enter()) {
-                setter.value(value);
-            }
-        });
-    }
-
-    private <T> Output<T> guardedOutput(Supplier<String> name, Output.Getter<T> getter, int index) {
-        return new Output<>(() -> {
-            try (ConnectionGuard.Use ignored = enter()) {
-                return name.get();
-            }
-        }, () -> {
-            try (ConnectionGuard.Use ignored = enter()) {
-                return getter.value();
-            }
-        }, index);
-    }
-
     public String idDatabaseRoots() {
         return "Weaver";
     }
@@ -452,32 +432,26 @@ class BaseWeaverConnection implements DBReference {
             
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
-            try (ConnectionGuard.Use ignored = enter()) {
-                BoundOutput<T> bo = new BoundOutput<>(index, type);
-                Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
-                outputLinks = null;
-                return guardedOutput(bo::getName, bo::get, bo.getIndex());
-            }
+            BoundOutput<T> bo = new BoundOutput<>(index, type);
+            Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
+            outputLinks = null;
+            return new Output<>(bo::getName, bo::get, bo.getIndex());
         }
         
         @Override
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
-            try (ConnectionGuard.Use ignored = enter()) {
-                BoundInput<T> bi = new BoundInput<>(name, type);
-                Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
-                inputLinks = null;
-                return guardedInput(bi::set);
-            }
+            BoundInput<T> bi = new BoundInput<>(name, type);
+            Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
+            inputLinks = null;
+            return new Input<>(bi::set);
         }
         
         @Override
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
-            try (ConnectionGuard.Use ignored = enter()) {
-                BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
-                Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
-                inputLinks = null;
-                return guardedInput(channel::put);
-            }
+            BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
+            Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
+            inputLinks = null;
+            return new Input<>(channel::put);
         }
         
         @Override
@@ -487,12 +461,10 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
-            try (ConnectionGuard.Use ignored = enter()) {
-                BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
-                Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
-                outputLinks = null;
-                return guardedOutput(channel::getName, channel::transform, channel.getIndex());
-            }
+            BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
+            Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
+            outputLinks = null;
+            return new Output<>(channel::getName, channel::transform, channel.getIndex());
         }
         
         @Override
@@ -502,12 +474,10 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
-            try (ConnectionGuard.Use ignored = enter()) {
-                BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
-                Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
-                outputLinks = null;
-                return guardedOutput(receiver::getName, receiver::value, receiver.getIndex());
-            }
+            BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
+            Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
+            outputLinks = null;
+            return new Output<>(receiver::getName, receiver::value, receiver.getIndex());
         }
         
         @Override
@@ -529,25 +499,21 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public Collection<Output<?>> outputs() {
-            try (ConnectionGuard.Use ignored = enter()) {
-                List<Output<?>> values = new ArrayList<>(outputs.size());
-                for (BoundOutput out : outputs.values()) {
-                    values.add(guardedOutput(out::getName, out::get, out.getIndex()));
-                }
-                values.sort((i1,i2)->Integer.compare(i1.getIndex(), i2.getIndex()));
-                return values;
+            List<Output<?>> values = new ArrayList<>(outputs.size());
+            for (BoundOutput out : outputs.values()) {
+                values.add(new Output<>(out::getName, out::get, out.getIndex()));
             }
+            values.sort((i1,i2)->Integer.compare(i1.getIndex(), i2.getIndex()));
+            return values;
         }
         
         @Override
         public Collection<Input<?>> inputs() {
-            try (ConnectionGuard.Use ignored = enter()) {
-                List<Input<?>> values = new ArrayList<>(inputs.size());
-                for (BoundInput in : inputs.values()) {
-                    values.add(guardedInput(in::set));
-                }
-                return values;
+            List<Input<?>> values = new ArrayList<>(inputs.size());
+            for (BoundInput in : inputs.values()) {
+                values.add(new Input<>(in::set));
             }
+            return values;
         }
         
         @Override
@@ -567,9 +533,7 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public boolean isValid() {
-            try (ConnectionGuard.Use ignored = enter()) {
-                return link != 0 && isOpen.get();
-            }
+            return link != 0 && isOpen.get();
         }
         
         @Override
