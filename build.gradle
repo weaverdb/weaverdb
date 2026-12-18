@@ -7,7 +7,7 @@ description = 'weaver db system'
 
 // Maven coordinates for every published Java module. Change the version here.
 group = 'org.weaverdb'
-version = '1.0.2'
+version = '1.1.0'
 
 abstract class BuildNative extends DefaultTask {
     @Inject
