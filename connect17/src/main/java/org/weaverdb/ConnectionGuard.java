@@ -10,23 +10,24 @@
  *-------------------------------------------------------------------------
  */
 
-package org.weaverdb.base;
+package org.weaverdb;
 
 /**
  * One native call at a time. The claim lasts for that call and is released
  * when it returns, so the next call may come from another Java thread.
- * The engine attaches the env on each entry.
+ * The engine attaches the env on each entry. Shared by the JNI and FFM
+ * connections.
  */
-final class ConnectionGuard {
+public final class ConnectionGuard {
 
     private Thread holder;
     private int depth;
 
-    static ConnectionGuard create() {
+    public static ConnectionGuard create() {
         return new ConnectionGuard();
     }
 
-    Use enter() {
+    public Use enter() {
         Thread current = Thread.currentThread();
         synchronized (this) {
             Thread held = holder;
@@ -52,7 +53,7 @@ final class ConnectionGuard {
         }
     }
 
-    final class Use implements AutoCloseable {
+    public final class Use implements AutoCloseable {
         private boolean open = true;
 
         @Override

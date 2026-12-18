@@ -31,6 +31,7 @@ import java.util.function.Supplier;
 
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.weaverdb.ConnectionGuard;
 import org.weaverdb.DBReference;
 import org.weaverdb.ExecutionException;
 import org.weaverdb.Input;

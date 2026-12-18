@@ -1,4 +1,4 @@
-package org.weaverdb.direct;
+package org.weaverdb;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
