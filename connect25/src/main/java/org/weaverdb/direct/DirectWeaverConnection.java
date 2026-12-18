@@ -41,6 +41,7 @@ import java.lang.invoke.MethodHandles.Lookup;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
+import org.weaverdb.ConnectionGuard;
 import org.weaverdb.DBReference;
 import org.weaverdb.ExecutionException;
 import org.weaverdb.Input;
@@ -170,6 +171,8 @@ class DirectWeaverConnection implements DBReference {
     private final MemorySegment nativePointer;
     private final AtomicBoolean isOpen = new AtomicBoolean(true);
     private final StreamingTransformer transformer;
+    private final boolean subConnection;
+    private final ConnectionGuard guard;
     
     private long transactionId;
     
@@ -181,16 +184,22 @@ class DirectWeaverConnection implements DBReference {
     private DirectWeaverConnection(MemorySegment nativePointer) {
         this.nativePointer = nativePointer;
         this.transformer = null;
+        this.subConnection = true;
+        this.guard = ConnectionGuard.create();
     }
 
     private DirectWeaverConnection(String username, String password, String database, StreamingTransformer version) throws ExecutionException {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
+        this.subConnection = false;
+        this.guard = ConnectionGuard.create();
     }
     
     private DirectWeaverConnection(String db, StreamingTransformer version) throws ExecutionException {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
+        this.subConnection = false;
+        this.guard = ConnectionGuard.create();
     }
     
     static DirectWeaverConnection connectAnonymously(String db, StreamingTransformer version) {
@@ -241,7 +250,7 @@ class DirectWeaverConnection implements DBReference {
     
     @Override
     public boolean isValid() {
-        return !nativePointer.equals(MemorySegment.NULL) && isOpen.get();
+        return nativePointer != null && !nativePointer.equals(MemorySegment.NULL) && isOpen.get();
     }
 
     private MemorySegment connectToDatabaseAnonymously(String db) throws ExecutionException {
@@ -254,6 +263,10 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void close() throws ExecutionException {
+        /*
+         * Close may run on another thread. Destroy rebinds a Java helper
+         * when canJump is false, and does not join a JVM carrier.
+         */
         if (transformer != null) {
             transformer.close();
         }
@@ -266,6 +279,8 @@ class DirectWeaverConnection implements DBReference {
             if (ref != null && ref.dispose()) {
                 disposeConnection(nativePointer);
             }
+        } else {
+            isOpen.set(false);
         }
     }
     
@@ -275,7 +290,31 @@ class DirectWeaverConnection implements DBReference {
     }
     
     public DBReference helper() throws ExecutionException {
-        return new DirectWeaverConnection(this.connectSubConnection());
+        try (ConnectionGuard.Use ignored = use()) {
+            if (nativePointer == null || nativePointer.equals(MemorySegment.NULL)) {
+                throw new ExecutionException("could not create sub connection");
+            }
+            if (subConnection) {
+                throw new ExecutionException("a sub-connection cannot spawn children");
+            }
+            MemorySegment created = connectSubConnection();
+            DirectWeaverConnection helper = new DirectWeaverConnection(created);
+            liveConnections.put(created, new ConnectionRef(helper, connections));
+            return helper;
+        }
+    }
+
+    private ConnectionGuard.Use enter() {
+        return guard.enter();
+    }
+
+    private ConnectionGuard.Use use() throws ExecutionException {
+        ConnectionGuard.Use claim = enter();
+        if (!isOpen.get()) {
+            claim.close();
+            throw new ExecutionException("connection closed");
+        }
+        return claim;
     }
 
     public String idDatabaseRoots() {
@@ -284,26 +323,40 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public long begin() throws ExecutionException {
-        if (transactionId == 0) {
-            transactionId = beginTransaction();
-            return transactionId;
-        } else {
-            throw new ExecutionException("transaction already active");
+        try (ConnectionGuard.Use ignored = use()) {
+            if (transactionId == 0) {
+                transactionId = beginTransaction();
+                return transactionId;
+            } else {
+                throw new ExecutionException("transaction already active");
+            }
         }
     }
 
     public void prepare() throws ExecutionException {
-        prepareTransaction();
+        try (ConnectionGuard.Use ignored = use()) {
+            prepareTransaction();
+        }
     }
 
     @Override
     public void cancel() {
+        /*
+         * Callable from another thread while the owner is inside a statement.
+         * WCancel only raises the env flag.
+         */
+        if (nativePointer == null || nativePointer.equals(MemorySegment.NULL)) {
+            return;
+        }
         cancelTransaction();
     }
 
     @Override
     public void abort() {
         try {
+            if (!isOpen.get()) {
+                throw new ExecutionException("connection closed");
+            }
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
@@ -314,44 +367,54 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void commit() throws ExecutionException {
-        try {
-            commitTransaction();
-        } finally {
-            transactionId = 0;
+        try (ConnectionGuard.Use ignored = use()) {
+            try {
+                commitTransaction();
+            } finally {
+                transactionId = 0;
+            }
         }
     }
 
     @Override
     public void start() throws ExecutionException {
-        beginProcedure();
+        try (ConnectionGuard.Use ignored = use()) {
+            beginProcedure();
+        }
     }
 
     @Override
     public void end() throws ExecutionException {
-        endProcedure();
+        try (ConnectionGuard.Use ignored = use()) {
+            endProcedure();
+        }
     }
     
     @Override
     public Statement statement(String stmt) throws ExecutionException {
-        StatementRef ref = (StatementRef)statements.poll();
-        while (ref != null) {
-            disposeStatement(ref.link);
-            ref = (StatementRef)statements.poll();
-        }
+        try (ConnectionGuard.Use ignored = use()) {
+            StatementRef ref = (StatementRef)statements.poll();
+            while (ref != null) {
+                disposeStatement(ref.link);
+                ref = (StatementRef)statements.poll();
+            }
 
-        DirectWeaverStatement s = new DirectWeaverStatement(stmt);
-        liveStatements.put(s.getIdentity(), new StatementRef(s, statements));
-        return s;
+            DirectWeaverStatement s = new DirectWeaverStatement(stmt);
+            liveStatements.put(s.getIdentity(), new StatementRef(s, statements));
+            return s;
+        }
     }
     
     @Override
     public void stream(String stmt) throws ExecutionException {
-        StatementRef ref = (StatementRef)statements.poll();
-        while (ref != null) {
-            disposeStatement(ref.link);
-            ref = (StatementRef)statements.poll();
+        try (ConnectionGuard.Use ignored = use()) {
+            StatementRef ref = (StatementRef)statements.poll();
+            while (ref != null) {
+                disposeStatement(ref.link);
+                ref = (StatementRef)statements.poll();
+            }
+            streamExec(stmt);
         }
-        streamExec(stmt);
     }
     
     @Override
@@ -375,7 +438,9 @@ class DirectWeaverConnection implements DBReference {
     
     @Override
     public long transaction() {
-        return transactionId;
+        try (ConnectionGuard.Use ignored = enter()) {
+            return transactionId;
+        }
     }
     
     private MemorySegment grabConnection(String name, String password, String connect) throws ExecutionException {
@@ -666,46 +731,52 @@ class DirectWeaverConnection implements DBReference {
             
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
-            DirectOutput<T> bo = new DirectOutput(index, type);
-            Optional.ofNullable(outputs.put(index, bo)).ifPresent(DirectOutput::deactivate);
-            try {
-                check((long)WOutputTransfer.invokeExact(link, (short)index, bo.getType(), MemorySegment.NULL, bo.createUpcallStub()));
-            } catch (ExecutionException ee) {
-                throw ee;
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
+            try (ConnectionGuard.Use ignored = enter()) {
+                DirectOutput<T> bo = new DirectOutput(index, type);
+                Optional.ofNullable(outputs.put(index, bo)).ifPresent(DirectOutput::deactivate);
+                try {
+                    check((long)WOutputTransfer.invokeExact(link, (short)index, bo.getType(), MemorySegment.NULL, bo.createUpcallStub()));
+                } catch (ExecutionException ee) {
+                    throw ee;
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                }
+                return new Output<>(bo::getName, bo::get, index);
             }
-            return new Output<>(bo::getName, bo::get, index);
         }
         
         @Override
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
-            DirectInput<T> bi = new DirectInput(name, type);
-            Optional.ofNullable(inputs.put(name, bi)).ifPresent(DirectInput::deactivate);
-            try {
-                MemorySegment nameSeg = Arena.ofAuto().allocateFrom(name);
-                check((long)WBindTransfer.invokeExact(link, nameSeg, bi.getType(), MemorySegment.NULL, bi.createUpcallStub()));
-            } catch (ExecutionException ee) {
-                throw ee;
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
+            try (ConnectionGuard.Use ignored = enter()) {
+                DirectInput<T> bi = new DirectInput(name, type);
+                Optional.ofNullable(inputs.put(name, bi)).ifPresent(DirectInput::deactivate);
+                try {
+                    MemorySegment nameSeg = Arena.ofAuto().allocateFrom(name);
+                    check((long)WBindTransfer.invokeExact(link, nameSeg, bi.getType(), MemorySegment.NULL, bi.createUpcallStub()));
+                } catch (ExecutionException ee) {
+                    throw ee;
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                }
+                return new Input<>(bi::set);
             }
-        return new Input<>(bi::set);
         }
         
         @Override
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
-            DirectInputChannel<T> channel = new DirectInputChannel<>(transformer, name, transform);
-            Optional.ofNullable(inputs.put(name, channel)).ifPresent(DirectInput::deactivate);
-            try {
-                MemorySegment nameSeg = Arena.ofAuto().allocateFrom(name);
-                check((long)WBindTransfer.invokeExact(link, nameSeg, channel.getType(), MemorySegment.NULL, channel.createUpcallStub()));
-            } catch (ExecutionException ee) {
-                throw ee;
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
+            try (ConnectionGuard.Use ignored = enter()) {
+                DirectInputChannel<T> channel = new DirectInputChannel<>(transformer, name, transform);
+                Optional.ofNullable(inputs.put(name, channel)).ifPresent(DirectInput::deactivate);
+                try {
+                    MemorySegment nameSeg = Arena.ofAuto().allocateFrom(name);
+                    check((long)WBindTransfer.invokeExact(link, nameSeg, channel.getType(), MemorySegment.NULL, channel.createUpcallStub()));
+                } catch (ExecutionException ee) {
+                    throw ee;
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                }
+                return new Input<>(channel::transform);
             }
-            return new Input<>(channel::transform);
         }
         
         @Override
@@ -715,16 +786,18 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
-            DirectOutputChannel<T> channel = new DirectOutputChannel<>(transformer, index, transform);
-            Optional.ofNullable(outputs.put(index, channel)).ifPresent(DirectOutput::deactivate);
-            try {
-                check((long)WOutputTransfer.invokeExact(link, (short)index, channel.getType(), MemorySegment.NULL, channel.createUpcallStub()));
-            } catch (ExecutionException ee) {
-                throw ee;
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
+            try (ConnectionGuard.Use ignored = enter()) {
+                DirectOutputChannel<T> channel = new DirectOutputChannel<>(transformer, index, transform);
+                Optional.ofNullable(outputs.put(index, channel)).ifPresent(DirectOutput::deactivate);
+                try {
+                    check((long)WOutputTransfer.invokeExact(link, (short)index, channel.getType(), MemorySegment.NULL, channel.createUpcallStub()));
+                } catch (ExecutionException ee) {
+                    throw ee;
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                }
+                return new Output<>(channel::getName, channel::transform, channel.getIndex());
             }
-            return new Output<>(channel::getName, channel::transform, channel.getIndex());
         }
         
         @Override
@@ -734,46 +807,50 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
-            DirectOutputReceiver<T> receiver = new DirectOutputReceiver<>(index, cstor);
-            Optional.ofNullable(outputs.put(index, receiver)).ifPresent(DirectOutput::deactivate);
-            try {
-                check((long)WOutputTransfer.invokeExact(link, (short)index, receiver.getType(), MemorySegment.NULL, receiver.createUpcallStub()));
-            } catch (ExecutionException ee) {
-                throw ee;
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
+            try (ConnectionGuard.Use ignored = enter()) {
+                DirectOutputReceiver<T> receiver = new DirectOutputReceiver<>(index, cstor);
+                Optional.ofNullable(outputs.put(index, receiver)).ifPresent(DirectOutput::deactivate);
+                try {
+                    check((long)WOutputTransfer.invokeExact(link, (short)index, receiver.getType(), MemorySegment.NULL, receiver.createUpcallStub()));
+                } catch (ExecutionException ee) {
+                    throw ee;
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                }
+                return new Output<>(receiver::getName, receiver::transform, receiver.getIndex());
             }
-            return new Output<>(receiver::getName, receiver::transform, receiver.getIndex());
         }
         
         @Override
         public boolean fetch() throws ExecutionException {
-            if (!executed) {
-                execute();
-            }
-            if (closed) {
-                return false;
-            }
-            
-            for (DirectOutput<?> out : outputs.values()) {
-                out.reset();
-            }
-            long result = 0;
-            try {
-                result = (long)WFetch.invokeExact(link);
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
-            }
-            
-            if (result == 4) { /* EOT (End of Transmission) */
-                return false;
-            } else if (result != 0) {
-                handleError(result);
-            } else {
-                return true;
-            }
+            try (ConnectionGuard.Use ignored = enter()) {
+                if (!executed) {
+                    execute();
+                }
+                if (closed) {
+                    return false;
+                }
 
-            return false;
+                for (DirectOutput<?> out : outputs.values()) {
+                    out.reset();
+                }
+                long result = 0;
+                try {
+                    result = (long)WFetch.invokeExact(link);
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                }
+
+                if (result == 4) { /* EOT (End of Transmission) */
+                    return false;
+                } else if (result != 0) {
+                    handleError(result);
+                } else {
+                    return true;
+                }
+
+                return false;
+            }
         }
         
         @Override
@@ -797,18 +874,20 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public long execute() throws ExecutionException {
-            long processed = 0;
-            
-            try {
-                processed = (long) WExec.invokeExact(link);
-                check(processed);
-                return (long) WExecCount.invokeExact(link);
-            } catch (ExecutionException ee) {
-                throw ee;
-            } catch (Throwable t) {
-                throw new ExecutionException(t);
-            } finally {
-                executed = true;
+            try (ConnectionGuard.Use ignored = enter()) {
+                long processed = 0;
+
+                try {
+                    processed = (long) WExec.invokeExact(link);
+                    check(processed);
+                    return (long) WExecCount.invokeExact(link);
+                } catch (ExecutionException ee) {
+                    throw ee;
+                } catch (Throwable t) {
+                    throw new ExecutionException(t);
+                } finally {
+                    executed = true;
+                }
             }
         }
         
@@ -819,14 +898,18 @@ class DirectWeaverConnection implements DBReference {
         
         @Override
         public long command() {
-            return DirectWeaverConnection.this.getCommandId(link);
+            try (ConnectionGuard.Use ignored = enter()) {
+                return DirectWeaverConnection.this.getCommandId(link);
+            }
         }
 
         @Override
         public void close() {
-            if (!closed) {
-                dispose();
-                closed = true;
+            try (ConnectionGuard.Use ignored = enter()) {
+                if (!closed) {
+                    dispose();
+                    closed = true;
+                }
             }
         }
 

@@ -410,8 +410,8 @@ public final class BattleChildMain {
     }
 
     /**
-     * A second thread must not use the parent's connection. That call has
-     * to throw. A helper sub-connection is a different scenario.
+     * A second thread may use the connection once the first call has
+     * returned. The engine attaches the env on that entry.
      */
     private static void shared(String mode, String datadir) throws Exception {
         boot(mode, datadir);
@@ -423,7 +423,6 @@ public final class BattleChildMain {
             Thread t2 = new Thread(() -> {
                 try {
                     conn.execute("insert into bt_shared (id) values (2)");
-                    foreign.set(new IllegalStateException("foreign thread insert succeeded"));
                 } catch (Throwable t) {
                     foreign.set(t);
                 }
@@ -435,14 +434,13 @@ public final class BattleChildMain {
                 System.exit(4);
             }
             Throwable thrown = foreign.get();
-            String msg = text(thrown);
-            System.out.println("BATTLE CHILD shared foreign=" + msg);
-            if (thrown == null || !msg.contains("owned by a different thread")) {
+            System.out.println("BATTLE CHILD shared foreign=" + (thrown == null ? "null" : text(thrown)));
+            if (thrown != null) {
                 System.exit(3);
             }
             int rows = count(conn, "select id from bt_shared");
             System.out.println("BATTLE CHILD shared rows=" + rows);
-            if (rows != 1) {
+            if (rows != 2) {
                 System.exit(3);
             }
         }
@@ -704,8 +702,9 @@ public final class BattleChildMain {
                 System.exit(3);
             }
             AtomicReference<Throwable> otherErr = new AtomicReference<>();
+            DBReference handed = conn.helper();
             Thread other = new Thread(() -> {
-                try (DBReference sub = conn.helper()) {
+                try (DBReference sub = handed) {
                     sub.execute("insert into bt_help (id) values (2)");
                 } catch (Throwable t) {
                     otherErr.set(t);

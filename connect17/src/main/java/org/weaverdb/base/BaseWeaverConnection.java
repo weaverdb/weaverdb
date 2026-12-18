@@ -31,6 +31,7 @@ import java.util.function.Supplier;
 
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.weaverdb.ConnectionGuard;
 import org.weaverdb.DBReference;
 import org.weaverdb.ExecutionException;
 import org.weaverdb.Input;
@@ -64,6 +65,8 @@ class BaseWeaverConnection implements DBReference {
     private final long nativePointer;
     private final AtomicBoolean isOpen = new AtomicBoolean(true);
     private final StreamingTransformer transformer;
+    private final boolean subConnection;
+    private final ConnectionGuard guard;
     
     private long transactionId;
     
@@ -75,16 +78,22 @@ class BaseWeaverConnection implements DBReference {
     private BaseWeaverConnection(long nativePointer) {
         this.nativePointer = nativePointer;
         this.transformer = null;
+        this.subConnection = true;
+        this.guard = ConnectionGuard.create();
     }
 
     private BaseWeaverConnection(String username, String password, String database, StreamingTransformer version) {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
+        this.subConnection = false;
+        this.guard = ConnectionGuard.create();
     }
     
     private BaseWeaverConnection(String db, StreamingTransformer version) {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
+        this.subConnection = false;
+        this.guard = ConnectionGuard.create();
     }
     
     static BaseWeaverConnection connectAnonymously(String db, StreamingTransformer version) {
@@ -144,6 +153,10 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void close() throws ExecutionException {
+        /*
+         * Close may run on another thread. Destroy rebinds a Java helper
+         * when canJump is false, and does not join a JVM carrier.
+         */
         if (transformer != null) {
             transformer.close();
         }
@@ -151,21 +164,46 @@ class BaseWeaverConnection implements DBReference {
     }
 
     private synchronized void dispose() throws ExecutionException {
-        if ( nativePointer != 0 && isOpen.compareAndSet(true, false)) {
+        if (nativePointer != 0 && isOpen.compareAndSet(true, false)) {
             ConnectionRef ref = liveConnections.remove(nativePointer);
             if (ref != null && ref.dispose()) {
                 disposeConnection(nativePointer);
             }
+        } else {
+            isOpen.set(false);
         }
     }
 
-    private  BaseWeaverConnection spawnHelper() throws ExecutionException {
-        return new BaseWeaverConnection(this.connectSubConnection());
-    }
-    
     @Override
     public DBReference helper() throws ExecutionException {
-        return spawnHelper();
+        try (ConnectionGuard.Use ignored = use()) {
+            if (nativePointer == 0) {
+                throw new ExecutionException("could not create sub connection");
+            }
+            if (subConnection) {
+                throw new ExecutionException("a sub-connection cannot spawn children");
+            }
+            long created = connectSubConnection();
+            if (created == 0) {
+                throw new ExecutionException("could not create sub connection");
+            }
+            BaseWeaverConnection helper = new BaseWeaverConnection(created);
+            liveConnections.put(created, new ConnectionRef(helper, connections));
+            return helper;
+        }
+    }
+
+    private ConnectionGuard.Use enter() {
+        return guard.enter();
+    }
+
+    private ConnectionGuard.Use use() throws ExecutionException {
+        ConnectionGuard.Use claim = enter();
+        if (!isOpen.get()) {
+            claim.close();
+            throw new ExecutionException("connection closed");
+        }
+        return claim;
     }
 
     public String idDatabaseRoots() {
@@ -174,26 +212,40 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public long begin() throws ExecutionException {
-        if (transactionId == 0) {
-            transactionId = beginTransaction();
-            return transactionId;
-        } else {
-            throw new ExecutionException("transaction already active");
+        try (ConnectionGuard.Use ignored = use()) {
+            if (transactionId == 0) {
+                transactionId = beginTransaction();
+                return transactionId;
+            } else {
+                throw new ExecutionException("transaction already active");
+            }
         }
     }
 
     public void prepare() throws ExecutionException {
-        prepareTransaction();
+        try (ConnectionGuard.Use ignored = use()) {
+            prepareTransaction();
+        }
     }
 
     @Override
     public void cancel() throws ExecutionException {
+        /*
+         * Callable from another thread while the owner is inside a statement.
+         * The native cancel only raises the env flag.
+         */
+        if (nativePointer == 0) {
+            return;
+        }
         cancelTransaction();
     }
 
     @Override
     public void abort() {
         try {
+            if (!isOpen.get()) {
+                throw new ExecutionException("connection closed");
+            }
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
@@ -204,44 +256,54 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void commit() throws ExecutionException {
-        try {
-            commitTransaction();
-        } finally {
-            transactionId = 0;
+        try (ConnectionGuard.Use ignored = use()) {
+            try {
+                commitTransaction();
+            } finally {
+                transactionId = 0;
+            }
         }
     }
 
     @Override
     public void start() throws ExecutionException {
-        beginProcedure();
+        try (ConnectionGuard.Use ignored = use()) {
+            beginProcedure();
+        }
     }
 
     @Override
     public void end() throws ExecutionException {
-        endProcedure();
+        try (ConnectionGuard.Use ignored = use()) {
+            endProcedure();
+        }
     }
     
     @Override
     public Statement statement(String stmt) throws ExecutionException {
-        StatementRef ref = (StatementRef)statements.poll();
-        while (ref != null) {
-            disposeStatement(ref.link);
-            ref = (StatementRef)statements.poll();
+        try (ConnectionGuard.Use ignored = use()) {
+            StatementRef ref = (StatementRef)statements.poll();
+            while (ref != null) {
+                disposeStatement(ref.link);
+                ref = (StatementRef)statements.poll();
+            }
+
+            WeaverStatement s = new WeaverStatement(stmt);
+            liveStatements.put(s.link, new StatementRef(s, statements));
+            return s;
         }
-        
-        WeaverStatement s = new WeaverStatement(stmt);
-        liveStatements.put(s.link, new StatementRef(s, statements));
-        return s;
     }
     
     @Override
     public void stream(String stmt) throws ExecutionException {
-        StatementRef ref = (StatementRef)statements.poll();
-        while (ref != null) {
-            disposeStatement(ref.link);
-            ref = (StatementRef)statements.poll();
+        try (ConnectionGuard.Use ignored = use()) {
+            StatementRef ref = (StatementRef)statements.poll();
+            while (ref != null) {
+                disposeStatement(ref.link);
+                ref = (StatementRef)statements.poll();
+            }
+            streamExec(stmt);
         }
-        streamExec(stmt);
     }
     
     @Override
@@ -265,10 +327,15 @@ class BaseWeaverConnection implements DBReference {
     
     @Override
     public long transaction() {
-        if (transactionId == 0) {
-            return getTransactionId();
-        } else {
-            return transactionId;
+        try (ConnectionGuard.Use ignored = enter()) {
+            if (nativePointer == 0) {
+                return -1L;
+            }
+            if (transactionId == 0) {
+                return getTransactionId();
+            } else {
+                return transactionId;
+            }
         }
     }
     
@@ -416,17 +483,19 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public boolean fetch() throws ExecutionException {
-            if (!executed) {
-                execute();
+            try (ConnectionGuard.Use ignored = enter()) {
+                if (!executed) {
+                    execute();
+                }
+                if (closed) {
+                    return false;
+                }
+
+                for (BoundOutput out : outputs.values()) {
+                    out.reset();
+                }
+                return fetchResults(link, outputLinks());
             }
-            if (closed) {
-                return false;
-            }
-            
-            for (BoundOutput out : outputs.values()) {
-                out.reset();
-            }
-            return fetchResults(link, outputLinks());
         }
         
         @Override
@@ -450,15 +519,17 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public long execute() throws ExecutionException {
-            long processed = 0;
-            
-            try {
-                processed = executeStatement(link, inputLinks());
-            } finally {
-                executed = true;
-            }
+            try (ConnectionGuard.Use ignored = enter()) {
+                long processed = 0;
 
-            return processed;
+                try {
+                    processed = executeStatement(link, inputLinks());
+                } finally {
+                    executed = true;
+                }
+
+                return processed;
+            }
         }
         
         @Override
@@ -468,14 +539,18 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public long command() {
-            return BaseWeaverConnection.this.getCommandId(link);
+            try (ConnectionGuard.Use ignored = enter()) {
+                return BaseWeaverConnection.this.getCommandId(link);
+            }
         }
 
         @Override
         public void close() {
-            if (!closed) {
-                dispose();
-                closed = true;
+            try (ConnectionGuard.Use ignored = enter()) {
+                if (!closed) {
+                    dispose();
+                    closed = true;
+                }
             }
         }
 

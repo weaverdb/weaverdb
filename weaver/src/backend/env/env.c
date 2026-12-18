@@ -191,9 +191,11 @@ extern Env* GetEnv(void) {
 
 }
 
-extern bool SetEnv(void* envp)
+static bool
+attach_env(void* envp, bool java_entry)
 {
 #ifdef ENV_TLS
+        (void) java_entry;
         if ( envp != NULL ) {
             Assert(env_cache == NULL || env_cache->parent == env || env->parent == env_cache);
             env_cache = envp;
@@ -208,7 +210,15 @@ extern bool SetEnv(void* envp)
         if ( env != NULL ) {
             Assert(current == NULL || current == env);
             pthread_mutex_lock(env->env_guard);
-            if ( env->owner != 0 && env->owner != pthread_self() ) {
+            /*
+             * java_entry is set only by a Java connection call. Combined
+             * with EnvCarrierMayRebind it lets that call take a Java env
+             * whose previous call has returned. Every other SetEnv refuses
+             * an env another pthread still owns. canJump stays inside
+             * EnvCarrierMayRebind so a live setjmp is never stolen.
+             */
+            if ( env->owner != 0 && env->owner != pthread_self()
+                    && !(java_entry && EnvCarrierMayRebind(env)) ) {
                 pthread_mutex_unlock(env->env_guard);
                 return FALSE;
             } else {
@@ -220,10 +230,10 @@ extern bool SetEnv(void* envp)
             if ( current == NULL ) return FALSE;
            if ( current->parent != NULL ) {
             /*
-             * Keep owner so a parent can join this thread. Clear the
-             * thread-local env so this thread can enter its other
-             * connection. Sub-connections do not drop owner the way a
-             * top-level env does.
+             * Keep owner so the next Java carrier can be told apart
+             * from a poolsweep or other engine thread, and so a parent
+             * can join an engine worker. Clear the thread-local env so
+             * this thread can enter its other connection.
              */
                 pthread_setspecific(envkey, NULL);
             } else {
@@ -237,13 +247,51 @@ extern bool SetEnv(void* envp)
 #endif
 }
 
+bool
+SetEnv(void* envp)
+{
+    return attach_env(envp, false);
+}
+
+bool
+SetJavaEnv(void* envp)
+{
+    return attach_env(envp, true);
+}
+
+bool
+EnvCarrierMayRebind(Env* env)
+{
+    if (env == NULL || env->canJump)
+        return false;
+    /* Top-level connection, or a Java helper sub-connection. */
+    if (env->parent == NULL || env->independent)
+        return true;
+    return false;
+}
+
+bool
+EnvOwnerJoinable(Env* env)
+{
+    /*
+     * Only an engine-created worker pthread is joinable. A top-level
+     * owner and a Java helper owner are JVM carriers.
+     */
+    if (env == NULL || env->owner == 0)
+        return false;
+    if (env->parent == NULL || env->independent)
+        return false;
+    return true;
+}
+
 pthread_t FindChildThread(Env* env) {
     pthread_t   child = 0;
     int counter =0;
     pthread_mutex_lock(&envlock);
     for (counter=0;counter<GetMaxBackends();counter++) {
         if ( envmap[counter] == env ) {
-            child = env->owner;
+            if (EnvOwnerJoinable(env))
+                child = env->owner;
             break;
         }
     }
@@ -256,7 +304,7 @@ CancelEnvAndJoin(Env* env) {
     pthread_t  id = 0;
     void*      result;
     pthread_mutex_lock(env->env_guard);
-    if ( env->owner != 0 ) {
+    if ( EnvOwnerJoinable(env) ) {
         if ( env->in_transaction ) {
             env->cancelled = true;
         }

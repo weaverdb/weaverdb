@@ -27,9 +27,9 @@ public class FfmBattleIsolatedTest {
     public void sharedConnectionDoesNotCrash() throws Exception {
         BattleScenarios.ChildResult result = BattleScenarios.launchChild("ffm", "shared", 40);
         Assertions.assertEquals(0, result.code,
-                "foreign thread did not get a clean rejection\n" + result.output);
-        Assertions.assertTrue(result.output.contains("owned by a different thread"), result.output);
-        Assertions.assertTrue(result.output.contains("shared rows=1"), result.output);
+                "foreign thread could not use the connection between calls\n" + result.output);
+        Assertions.assertTrue(result.output.contains("shared foreign=null"), result.output);
+        Assertions.assertTrue(result.output.contains("shared rows=2"), result.output);
     }
 
     @Test
