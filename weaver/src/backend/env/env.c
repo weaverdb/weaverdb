@@ -37,7 +37,6 @@
 #define INITENVCACHESIZE  30
 
 static int                      envcount;
-static __thread int             adopt_carrier;
 static pthread_key_t		envkey;
 static bool			envkey_ready = false;
 static CommitType               default_type = SOFT_COMMIT;
@@ -192,9 +191,11 @@ extern Env* GetEnv(void) {
 
 }
 
-extern bool SetEnv(void* envp)
+static bool
+attach_env(void* envp, bool java_entry)
 {
 #ifdef ENV_TLS
+        (void) java_entry;
         if ( envp != NULL ) {
             Assert(env_cache == NULL || env_cache->parent == env || env->parent == env_cache);
             env_cache = envp;
@@ -210,19 +211,17 @@ extern bool SetEnv(void* envp)
             Assert(current == NULL || current == env);
             pthread_mutex_lock(env->env_guard);
             /*
-             * canJump means a setjmp is live on the owning carrier.
-             * Engine workers (a child env that is not a Java helper)
-             * stay pinned to the pthread that entered them. A Java
-             * connection may be resumed on a new carrier once the
-             * previous call has returned.
+             * java_entry is set only by a Java connection call. Combined
+             * with EnvCarrierMayRebind it lets that call take a Java env
+             * whose previous call has returned. Every other SetEnv refuses
+             * an env another pthread still owns. canJump stays inside
+             * EnvCarrierMayRebind so a live setjmp is never stolen.
              */
             if ( env->owner != 0 && env->owner != pthread_self()
-                    && !(adopt_carrier && EnvCarrierMayRebind(env)) ) {
-                adopt_carrier = 0;
+                    && !(java_entry && EnvCarrierMayRebind(env)) ) {
                 pthread_mutex_unlock(env->env_guard);
                 return FALSE;
             } else {
-                adopt_carrier = 0;
                 pthread_setspecific(envkey,&envmap[env->eid]);
                 env->owner = pthread_self();
                 pthread_mutex_unlock(env->env_guard);
@@ -248,10 +247,16 @@ extern bool SetEnv(void* envp)
 #endif
 }
 
-void
-AllowCarrierRebind(Env* env)
+bool
+SetEnv(void* envp)
 {
-    adopt_carrier = EnvCarrierMayRebind(env) ? 1 : 0;
+    return attach_env(envp, false);
+}
+
+bool
+SetJavaEnv(void* envp)
+{
+    return attach_env(envp, true);
 }
 
 bool

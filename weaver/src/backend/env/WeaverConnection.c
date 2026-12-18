@@ -88,8 +88,7 @@ static SectionId   connection_section_id = SECTIONID("CONN");
 #define SETUP(target) (WConn)target
 
 #define READY(target, err, usingTransaction)  \
-    AllowCarrierRebind((target)->env); \
-    if (!SetEnv(target->env)) { \
+    if (!SetJavaEnv(target->env)) { \
         err = 454; \
         SetError(target, err, "CONTEXT", "could not attach connection to this thread"); \
     } else { \
@@ -363,10 +362,9 @@ WDestroyConnection(OpaqueWConn conn) {
     while ( conn->plan ) {
         /*
          * A helper may be closed by a thread other than the last carrier.
-         * Adopt only when no setjmp is live, so destroy does not race a call.
+         * SetJavaEnv adopts only when no setjmp is live.
          */
-        AllowCarrierRebind(conn->env);
-        if (!SetEnv(conn->env))
+        if (!SetJavaEnv(conn->env))
             return 0;
         WDestroyPreparedStatement(conn->plan);
         SetEnv(NULL);
@@ -698,8 +696,7 @@ WExec(OpaquePreparedStatement plan) {
      */
     volatile int xactAbortStarted = 0;
 
-    AllowCarrierRebind(connection->env);
-    if (!SetEnv(connection->env)) {
+    if (!SetJavaEnv(connection->env)) {
         err = 454;
         SetError(connection, err, "CONTEXT", "could not attach connection to this thread");
         return err;
@@ -1180,8 +1177,7 @@ WDisposeConnection(OpaqueWConn conn) {
     if (connection->env == NULL)
         return sqlError;
 
-    AllowCarrierRebind(connection->env);
-    if ( !SetEnv(connection->env) ) return -1;
+    if ( !SetJavaEnv(connection->env) ) return -1;
     
     if (setjmp(connection->env->errorContext) == 0) {
         if (connection->validFlag == 1 && CurrentXactInProgress()) {
@@ -1533,8 +1529,7 @@ WStreamExec(OpaqueWConn conn, const char *statement) {
     WConn connection = SETUP(conn);
     long err = 0;
 
-    AllowCarrierRebind(connection->env);
-    if (!SetEnv(connection->env)) {
+    if (!SetJavaEnv(connection->env)) {
         err = 454;
         SetError(connection, err, "CONTEXT", "could not attach connection to this thread");
         return err;
@@ -1860,7 +1855,6 @@ short CheckThreadContext(WConn connection) {
         connection->thread_owner = self;
         if (connection->transaction_owner != 0)
             connection->transaction_owner = self;
-        AllowCarrierRebind(connection->env);
         return 0;
     }
     if (connection->transaction_owner == 0) {
@@ -1868,7 +1862,6 @@ short CheckThreadContext(WConn connection) {
     } else if (!pthread_equal(connection->transaction_owner, self)) {
         if (EnvCarrierMayRebind(connection->env)) {
             connection->transaction_owner = self;
-            AllowCarrierRebind(connection->env);
             return 0;
         }
         char msg[256];

@@ -229,6 +229,12 @@ MKS  12-11-2000
 Env* CreateEnv(Env* parent);
 Env* GetEnv(void);
 bool SetEnv(void* env);
+/*
+ * Java connection entry. Same attach as SetEnv, except a top-level
+ * connection or Java helper may be taken by this pthread when no
+ * setjmp is live. Engine workers stay on the pthread that created them.
+ */
+bool SetJavaEnv(void* env);
 void DestroyEnv(void* env);
 
 void* AllocateEnvSpace(SectionId id,size_t size);
@@ -262,7 +268,6 @@ pthread_t FindChildThread(Env* env);
  * worker keeps the pthread that created it.
  */
 bool EnvCarrierMayRebind(Env* env);
-void AllowCarrierRebind(Env* env);
 /* pthread_join(env->owner) is only valid for an engine-created worker. */
 bool EnvOwnerJoinable(Env* env);
 
