@@ -178,10 +178,15 @@ SIBackendInit(SISeg *segP)
 	stateP->procStruct = MAKE_OFFSET(GetMyThread());
 
 	/* register exit routine to mark my entry inactive at exit */
-/*	on_shmem_exit(CleanupInvalidationState, (caddr_t) segP);  */
-/*  do this on proc exit so it is cleaned up when the process ends  MKS  12.26.2000  */
+	/*
+	 * proc_exit() runs shmem_exit() first, and that frees the slock
+	 * segment. CleanupInvalidationState takes SInvalLock, so it has
+	 * to run as a shmem exit while the mutex is still alive.
+	 * Multiuser connections call CallableCleanupInvalidationState
+	 * when they close.
+	 */
 	if ( !IsMultiuser() ) {
-		on_proc_exit(CleanupInvalidationState, (caddr_t) segP);  
+		on_shmem_exit(CleanupInvalidationState, (caddr_t) segP);
 	}
 
 	return 1;
