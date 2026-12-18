@@ -24,8 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
- * Platform-thread ownership. Virtual-thread carrier hops are a separate
- * question; these threads are ordinary {@link Thread}s.
+ * A connection may move between platform threads between native calls.
+ * Overlapping calls are rejected by {@code ConnectionGuard}.
  */
 @ExtendWith(InstallNative.class)
 public class ThreadOwnershipTest {
@@ -63,34 +63,33 @@ public class ThreadOwnershipTest {
     }
 
     @Test
-    public void wrongThreadOnConnectionAndStatementThrows() throws Exception {
-        String owner = Thread.currentThread().getName();
+    public void anotherThreadBetweenCallsWorks() throws Exception {
         try (DBReference conn = DBReferenceManager.connect("template1")) {
-            Throwable execute = callOn("intruder-execute", () -> conn.execute("select 1"));
-            assertWrongThread(execute, owner, "intruder-execute");
+            Throwable execute = callOn("other-execute", () -> conn.execute("select 1"));
+            Assertions.assertNull(execute);
             assertSelectOne(conn);
 
             try (Statement s = conn.statement("select 1")) {
                 Output<Integer> out = s.linkOutput(1, Integer.class);
-                Throwable statementUse = callOn("intruder-statement", s::execute);
-                assertWrongThread(statementUse, owner, "intruder-statement");
-                s.execute();
-                Throwable fetch = callOn("intruder-fetch", s::fetch);
-                assertWrongThread(fetch, owner, "intruder-fetch");
-                Assertions.assertTrue(s.fetch());
-                Throwable read = callOn("intruder-output", out::get);
-                assertWrongThread(read, owner, "intruder-output");
+                Throwable statementUse = callOn("other-statement", s::execute);
+                Assertions.assertNull(statementUse);
+                Throwable fetch = callOn("other-fetch", s::fetch);
+                Assertions.assertNull(fetch);
+                Throwable read = callOn("other-output", out::get);
+                Assertions.assertNull(read);
                 Assertions.assertEquals(1, out.get());
             }
             try (Statement s = conn.statement("select $n")) {
                 Input<Integer> in = s.linkInput("n", Integer.class);
-                Throwable write = callOn("intruder-input", () -> in.set(1));
-                assertWrongThread(write, owner, "intruder-input");
-                in.set(1);
+                Throwable write = callOn("other-input", () -> in.set(1));
+                Assertions.assertNull(write);
                 Output<Integer> out = s.linkOutput(1, Integer.class);
-                s.execute();
-                Assertions.assertTrue(s.fetch());
-                Assertions.assertEquals(1, out.get());
+                Throwable ran = callOn("other-bound", () -> {
+                    s.execute();
+                    Assertions.assertTrue(s.fetch());
+                    Assertions.assertEquals(1, out.get());
+                });
+                Assertions.assertNull(ran);
             }
             AtomicReference<Throwable> status = new AtomicReference<>();
             Thread peek = new Thread(() -> {
@@ -131,8 +130,8 @@ public class ThreadOwnershipTest {
             worker.start();
             Assertions.assertTrue(ready.await(20, TimeUnit.SECONDS));
             Assertions.assertNull(workerError.get());
-            Throwable parentUse = callOn("intruder-helper", () -> helper.execute("select 1"));
-            assertWrongThread(parentUse, "helper-worker", "intruder-helper");
+            Throwable parentUse = callOn("helper-next", () -> helper.execute("select 1"));
+            Assertions.assertNull(parentUse);
             helper.close();
             Assertions.assertFalse(helper.isValid());
             release.countDown();
@@ -145,10 +144,9 @@ public class ThreadOwnershipTest {
 
     @Test
     public void workerCanOpenItsOwnHelper() throws Exception {
-        String owner = Thread.currentThread().getName();
         try (DBReference conn = DBReferenceManager.connect("template1")) {
             Throwable foreign = callOn("helper-caller", () -> conn.helper().close());
-            assertWrongThread(foreign, owner, "helper-caller");
+            Assertions.assertNull(foreign);
             assertSelectOne(conn);
             try (DBReference child = conn.helper()) {
                 ExecutionException nested = Assertions.assertThrows(ExecutionException.class, child::helper);
@@ -212,17 +210,6 @@ public class ThreadOwnershipTest {
             Assertions.assertTrue(s.fetch());
             Assertions.assertEquals(1, out.get());
         }
-    }
-
-    private static void assertWrongThread(Throwable thrown, String owner, String caller) {
-        Assertions.assertTrue(thrown instanceof IllegalStateException, String.valueOf(thrown));
-        String msg = thrown.getMessage();
-        Assertions.assertNotNull(msg);
-        Assertions.assertTrue(msg.contains("owned by a different thread"), msg);
-        Assertions.assertTrue(msg.contains("owner \"" + owner + "\""), msg);
-        Assertions.assertTrue(msg.contains("caller \"" + caller + "\""), msg);
-        Assertions.assertTrue(msg.contains("helper()"), msg);
-        Assertions.assertTrue(msg.contains("separate connection"), msg);
     }
 
     private static Throwable callOn(String name, ThrowingRunnable work) throws InterruptedException {

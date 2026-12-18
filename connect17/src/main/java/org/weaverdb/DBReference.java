@@ -22,10 +22,10 @@ import java.io.OutputStream;
  * hold references to native resources and should always be closed on 
  * when they are no longer in use.
  *
- * A reference is owned by one Java thread. Sharing it with another thread
- * throws {@link IllegalStateException}. The owner calls {@link #helper()}
- * and hands that sub-connection to the worker; the worker claims it on
- * first use. {@link #cancel()} and {@link #close()} may run on another thread.
+ * One native call runs at a time. Between calls another thread may use the
+ * reference; the engine attaches its env on each entry. A second thread that
+ * enters during a call throws {@link IllegalStateException}.
+ * {@link #cancel()} and {@link #close()} may run on another thread.
  */
 public interface DBReference extends AutoCloseable {
     /**

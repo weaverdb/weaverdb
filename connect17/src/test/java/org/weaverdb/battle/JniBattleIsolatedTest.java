@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Process-isolated JNI cases: engine restart, lock waits, and a second
- * thread that uses a connection it does not own. A crash here does not kill the in-process suite.
+ * thread that uses a connection between calls. A crash here does not kill the in-process suite.
  */
 public class JniBattleIsolatedTest {
 
@@ -26,9 +26,9 @@ public class JniBattleIsolatedTest {
     public void sharedConnectionDoesNotCrash() throws Exception {
         BattleScenarios.ChildResult result = BattleScenarios.launchChild("jni", "shared", 40);
         Assertions.assertEquals(0, result.code,
-                "foreign thread did not get a clean rejection\n" + result.output);
-        Assertions.assertTrue(result.output.contains("owned by a different thread"), result.output);
-        Assertions.assertTrue(result.output.contains("shared rows=1"), result.output);
+                "foreign thread could not use the connection between calls\n" + result.output);
+        Assertions.assertTrue(result.output.contains("shared foreign=null"), result.output);
+        Assertions.assertTrue(result.output.contains("shared rows=2"), result.output);
     }
 
     @Test

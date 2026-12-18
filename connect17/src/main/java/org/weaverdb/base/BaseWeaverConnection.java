@@ -78,21 +78,21 @@ class BaseWeaverConnection implements DBReference {
         this.nativePointer = nativePointer;
         this.transformer = null;
         this.subConnection = true;
-        this.guard = ConnectionGuard.unbound();
+        this.guard = ConnectionGuard.create();
     }
 
     private BaseWeaverConnection(String username, String password, String database, StreamingTransformer version) {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
         this.subConnection = false;
-        this.guard = ConnectionGuard.boundToCaller();
+        this.guard = ConnectionGuard.create();
     }
     
     private BaseWeaverConnection(String db, StreamingTransformer version) {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
         this.subConnection = false;
-        this.guard = ConnectionGuard.boundToCaller();
+        this.guard = ConnectionGuard.create();
     }
     
     static BaseWeaverConnection connectAnonymously(String db, StreamingTransformer version) {
@@ -175,47 +175,53 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public DBReference helper() throws ExecutionException {
-        enter();
-        if (!isOpen.get() || nativePointer == 0) {
-            throw new ExecutionException("could not create sub connection");
+        try (ConnectionGuard.Use ignored = use()) {
+            if (nativePointer == 0) {
+                throw new ExecutionException("could not create sub connection");
+            }
+            if (subConnection) {
+                throw new ExecutionException("a sub-connection cannot spawn children");
+            }
+            long created = connectSubConnection();
+            if (created == 0) {
+                throw new ExecutionException("could not create sub connection");
+            }
+            BaseWeaverConnection helper = new BaseWeaverConnection(created);
+            liveConnections.put(created, new ConnectionRef(helper, connections));
+            return helper;
         }
-        if (subConnection) {
-            throw new ExecutionException("a sub-connection cannot spawn children");
-        }
-        long created = connectSubConnection();
-        if (created == 0) {
-            throw new ExecutionException("could not create sub connection");
-        }
-        BaseWeaverConnection helper = new BaseWeaverConnection(created);
-        liveConnections.put(created, new ConnectionRef(helper, connections));
-        return helper;
     }
 
-    private void enter() {
-        guard.enter();
+    private ConnectionGuard.Use enter() {
+        return guard.enter();
     }
 
-    private void use() throws ExecutionException {
-        enter();
+    private ConnectionGuard.Use use() throws ExecutionException {
+        ConnectionGuard.Use claim = enter();
         if (!isOpen.get()) {
+            claim.close();
             throw new ExecutionException("connection closed");
         }
+        return claim;
     }
 
     private <T> Input<T> guardedInput(Input.Setter<T> setter) {
         return new Input<>(value -> {
-            enter();
-            setter.value(value);
+            try (ConnectionGuard.Use ignored = enter()) {
+                setter.value(value);
+            }
         });
     }
 
     private <T> Output<T> guardedOutput(Supplier<String> name, Output.Getter<T> getter, int index) {
         return new Output<>(() -> {
-            enter();
-            return name.get();
+            try (ConnectionGuard.Use ignored = enter()) {
+                return name.get();
+            }
         }, () -> {
-            enter();
-            return getter.value();
+            try (ConnectionGuard.Use ignored = enter()) {
+                return getter.value();
+            }
         }, index);
     }
 
@@ -225,18 +231,20 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public long begin() throws ExecutionException {
-        use();
-        if (transactionId == 0) {
-            transactionId = beginTransaction();
-            return transactionId;
-        } else {
-            throw new ExecutionException("transaction already active");
+        try (ConnectionGuard.Use ignored = use()) {
+            if (transactionId == 0) {
+                transactionId = beginTransaction();
+                return transactionId;
+            } else {
+                throw new ExecutionException("transaction already active");
+            }
         }
     }
 
     public void prepare() throws ExecutionException {
-        use();
-        prepareTransaction();
+        try (ConnectionGuard.Use ignored = use()) {
+            prepareTransaction();
+        }
     }
 
     @Override
@@ -253,8 +261,10 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void abort() {
-        try {
-            use();
+        try (ConnectionGuard.Use ignored = enter()) {
+            if (!isOpen.get()) {
+                throw new ExecutionException("connection closed");
+            }
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
@@ -265,49 +275,54 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void commit() throws ExecutionException {
-        use();
-        try {
-            commitTransaction();
-        } finally {
-            transactionId = 0;
+        try (ConnectionGuard.Use ignored = use()) {
+            try {
+                commitTransaction();
+            } finally {
+                transactionId = 0;
+            }
         }
     }
 
     @Override
     public void start() throws ExecutionException {
-        use();
-        beginProcedure();
+        try (ConnectionGuard.Use ignored = use()) {
+            beginProcedure();
+        }
     }
 
     @Override
     public void end() throws ExecutionException {
-        use();
-        endProcedure();
+        try (ConnectionGuard.Use ignored = use()) {
+            endProcedure();
+        }
     }
     
     @Override
     public Statement statement(String stmt) throws ExecutionException {
-        use();
-        StatementRef ref = (StatementRef)statements.poll();
-        while (ref != null) {
-            disposeStatement(ref.link);
-            ref = (StatementRef)statements.poll();
+        try (ConnectionGuard.Use ignored = use()) {
+            StatementRef ref = (StatementRef)statements.poll();
+            while (ref != null) {
+                disposeStatement(ref.link);
+                ref = (StatementRef)statements.poll();
+            }
+
+            WeaverStatement s = new WeaverStatement(stmt);
+            liveStatements.put(s.link, new StatementRef(s, statements));
+            return s;
         }
-        
-        WeaverStatement s = new WeaverStatement(stmt);
-        liveStatements.put(s.link, new StatementRef(s, statements));
-        return s;
     }
     
     @Override
     public void stream(String stmt) throws ExecutionException {
-        use();
-        StatementRef ref = (StatementRef)statements.poll();
-        while (ref != null) {
-            disposeStatement(ref.link);
-            ref = (StatementRef)statements.poll();
+        try (ConnectionGuard.Use ignored = use()) {
+            StatementRef ref = (StatementRef)statements.poll();
+            while (ref != null) {
+                disposeStatement(ref.link);
+                ref = (StatementRef)statements.poll();
+            }
+            streamExec(stmt);
         }
-        streamExec(stmt);
     }
     
     @Override
@@ -331,14 +346,15 @@ class BaseWeaverConnection implements DBReference {
     
     @Override
     public long transaction() {
-        enter();
-        if (nativePointer == 0) {
-            return -1L;
-        }
-        if (transactionId == 0) {
-            return getTransactionId();
-        } else {
-            return transactionId;
+        try (ConnectionGuard.Use ignored = enter()) {
+            if (nativePointer == 0) {
+                return -1L;
+            }
+            if (transactionId == 0) {
+                return getTransactionId();
+            } else {
+                return transactionId;
+            }
         }
     }
     
@@ -389,14 +405,16 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void setStandardOutput(OutputStream out) {
-        enter();
-        os = out;
+        try (ConnectionGuard.Use ignored = enter()) {
+            os = out;
+        }
     }
 
     @Override
     public void setStandardInput(InputStream in) {
-        enter();
-        is = in;
+        try (ConnectionGuard.Use ignored = enter()) {
+            is = in;
+        }
     }
     
     private class WeaverStatement implements Statement {
@@ -438,29 +456,32 @@ class BaseWeaverConnection implements DBReference {
             
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
-            enter();
-            BoundOutput<T> bo = new BoundOutput<>(index, type);
-            Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
-            outputLinks = null;
-            return guardedOutput(bo::getName, bo::get, bo.getIndex());
+            try (ConnectionGuard.Use ignored = enter()) {
+                BoundOutput<T> bo = new BoundOutput<>(index, type);
+                Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
+                outputLinks = null;
+                return guardedOutput(bo::getName, bo::get, bo.getIndex());
+            }
         }
         
         @Override
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
-            enter();
-            BoundInput<T> bi = new BoundInput<>(name, type);
-            Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
-            inputLinks = null;
-            return guardedInput(bi::set);
+            try (ConnectionGuard.Use ignored = enter()) {
+                BoundInput<T> bi = new BoundInput<>(name, type);
+                Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
+                inputLinks = null;
+                return guardedInput(bi::set);
+            }
         }
         
         @Override
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
-            enter();
-            BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
-            Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
-            inputLinks = null;
-            return guardedInput(channel::put);
+            try (ConnectionGuard.Use ignored = enter()) {
+                BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
+                Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
+                inputLinks = null;
+                return guardedInput(channel::put);
+            }
         }
         
         @Override
@@ -470,11 +491,12 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
-            enter();
-            BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
-            Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
-            outputLinks = null;
-            return guardedOutput(channel::getName, channel::transform, channel.getIndex());
+            try (ConnectionGuard.Use ignored = enter()) {
+                BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
+                Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
+                outputLinks = null;
+                return guardedOutput(channel::getName, channel::transform, channel.getIndex());
+            }
         }
         
         @Override
@@ -484,82 +506,90 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
-            enter();
-            BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
-            Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
-            outputLinks = null;
-            return guardedOutput(receiver::getName, receiver::value, receiver.getIndex());
+            try (ConnectionGuard.Use ignored = enter()) {
+                BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
+                Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
+                outputLinks = null;
+                return guardedOutput(receiver::getName, receiver::value, receiver.getIndex());
+            }
         }
         
         @Override
         public boolean fetch() throws ExecutionException {
-            enter();
-            if (!executed) {
-                execute();
+            try (ConnectionGuard.Use ignored = enter()) {
+                if (!executed) {
+                    execute();
+                }
+                if (closed) {
+                    return false;
+                }
+
+                for (BoundOutput out : outputs.values()) {
+                    out.reset();
+                }
+                return fetchResults(link, outputLinks());
             }
-            if (closed) {
-                return false;
-            }
-            
-            for (BoundOutput out : outputs.values()) {
-                out.reset();
-            }
-            return fetchResults(link, outputLinks());
         }
         
         @Override
         public Collection<Output<?>> outputs() {
-            enter();
-            List<Output<?>> values = new ArrayList<>(outputs.size());
-            for (BoundOutput out : outputs.values()) {
-                values.add(guardedOutput(out::getName, out::get, out.getIndex()));
+            try (ConnectionGuard.Use ignored = enter()) {
+                List<Output<?>> values = new ArrayList<>(outputs.size());
+                for (BoundOutput out : outputs.values()) {
+                    values.add(guardedOutput(out::getName, out::get, out.getIndex()));
+                }
+                values.sort((i1,i2)->Integer.compare(i1.getIndex(), i2.getIndex()));
+                return values;
             }
-            values.sort((i1,i2)->Integer.compare(i1.getIndex(), i2.getIndex()));
-            return values;
         }
         
         @Override
         public Collection<Input<?>> inputs() {
-            enter();
-            List<Input<?>> values = new ArrayList<>(inputs.size());
-            for (BoundInput in : inputs.values()) {
-                values.add(guardedInput(in::set));
+            try (ConnectionGuard.Use ignored = enter()) {
+                List<Input<?>> values = new ArrayList<>(inputs.size());
+                for (BoundInput in : inputs.values()) {
+                    values.add(guardedInput(in::set));
+                }
+                return values;
             }
-            return values;
         }
         
         @Override
         public long execute() throws ExecutionException {
-            enter();
-            long processed = 0;
-            
-            try {
-                processed = executeStatement(link, inputLinks());
-            } finally {
-                executed = true;
-            }
+            try (ConnectionGuard.Use ignored = enter()) {
+                long processed = 0;
 
-            return processed;
+                try {
+                    processed = executeStatement(link, inputLinks());
+                } finally {
+                    executed = true;
+                }
+
+                return processed;
+            }
         }
         
         @Override
         public boolean isValid() {
-            enter();
-            return link != 0 && isOpen.get();
+            try (ConnectionGuard.Use ignored = enter()) {
+                return link != 0 && isOpen.get();
+            }
         }
         
         @Override
         public long command() {
-            enter();
-            return BaseWeaverConnection.this.getCommandId(link);
+            try (ConnectionGuard.Use ignored = enter()) {
+                return BaseWeaverConnection.this.getCommandId(link);
+            }
         }
 
         @Override
         public void close() {
-            enter();
-            if (!closed) {
-                dispose();
-                closed = true;
+            try (ConnectionGuard.Use ignored = enter()) {
+                if (!closed) {
+                    dispose();
+                    closed = true;
+                }
             }
         }
 

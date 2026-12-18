@@ -13,54 +13,62 @@
 package org.weaverdb.base;
 
 /**
- * Java thread that may call into one connection.
- * A top-level connection is bound to the thread that opened it.
- * A helper stays unbound until the first real use, so the creating
- * thread can hand it to a worker before anyone calls it.
+ * One native call at a time. The claim lasts for that call and is released
+ * when it returns, so the next call may come from another Java thread.
+ * The engine attaches the env on each entry.
  */
 final class ConnectionGuard {
 
-    private volatile Thread owner;
+    private Thread holder;
+    private int depth;
 
-    private ConnectionGuard(Thread owner) {
-        this.owner = owner;
+    static ConnectionGuard create() {
+        return new ConnectionGuard();
     }
 
-    static ConnectionGuard boundToCaller() {
-        return new ConnectionGuard(Thread.currentThread());
-    }
-
-    static ConnectionGuard unbound() {
-        return new ConnectionGuard(null);
-    }
-
-    void enter() {
+    Use enter() {
         Thread current = Thread.currentThread();
-        Thread owned = owner;
-        if (owned == current) {
-            return;
-        }
-        if (owned == null) {
-            synchronized (this) {
-                if (owner == null) {
-                    owner = current;
-                    return;
-                }
-                owned = owner;
+        synchronized (this) {
+            Thread held = holder;
+            if (held != null && held != current) {
+                throw inUse(held, current);
             }
-            if (owned == current) {
+            holder = current;
+            depth++;
+        }
+        return new Use();
+    }
+
+    private void leave() {
+        Thread current = Thread.currentThread();
+        synchronized (this) {
+            if (holder != current || depth <= 0) {
                 return;
             }
+            depth--;
+            if (depth == 0) {
+                holder = null;
+            }
         }
-        throw misuse(owned, current);
     }
 
-    private static IllegalStateException misuse(Thread owned, Thread current) {
+    final class Use implements AutoCloseable {
+        private boolean open = true;
+
+        @Override
+        public void close() {
+            if (!open) {
+                return;
+            }
+            open = false;
+            leave();
+        }
+    }
+
+    private static IllegalStateException inUse(Thread held, Thread current) {
         return new IllegalStateException(
-                "connection is owned by a different thread: owner \""
-                        + owned.getName()
+                "connection is in use by thread \"" + held.getName()
                         + "\", caller \"" + current.getName()
-                        + "\". A DBReference cannot be shared across threads. "
-                        + "Call helper() for a sub-connection, or open a separate connection.");
+                        + "\". One native call runs at a time.");
     }
 }
