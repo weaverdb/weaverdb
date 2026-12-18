@@ -88,8 +88,12 @@ static SectionId   connection_section_id = SECTIONID("CONN");
 #define SETUP(target) (WConn)target
 
 #define READY(target, err, usingTransaction)  \
-    SetEnv(target->env);\
-    target->env->canJump = true;\
+    AllowCarrierRebind((target)->env); \
+    if (!SetEnv(target->env)) { \
+        err = 454; \
+        SetError(target, err, "CONTEXT", "could not attach connection to this thread"); \
+    } else { \
+    target->env->canJump = true; \
     \
     err = setjmp(target->env->errorContext);\
     if (err != 0) {\
@@ -121,7 +125,8 @@ static SectionId   connection_section_id = SECTIONID("CONN");
         } \
     } \
     if ((target)->env) (target)->env->canJump = false; \
-    SetEnv(NULL);  \
+    SetEnv(NULL); \
+    } \
 
 
 OpaqueWConn
@@ -686,7 +691,12 @@ WExec(OpaquePreparedStatement plan) {
      */
     volatile int xactAbortStarted = 0;
 
-    SetEnv(connection->env);
+    AllowCarrierRebind(connection->env);
+    if (!SetEnv(connection->env)) {
+        err = 454;
+        SetError(connection, err, "CONTEXT", "could not attach connection to this thread");
+        return err;
+    }
     connection->env->canJump = true;
 
     err = setjmp(connection->env->errorContext);
@@ -1513,9 +1523,14 @@ WDisconnectStdIO(OpaqueWConn conn) {
 long
 WStreamExec(OpaqueWConn conn, const char *statement) {
     WConn connection = SETUP(conn);
-    long err;
+    long err = 0;
 
-    SetEnv(connection->env);
+    AllowCarrierRebind(connection->env);
+    if (!SetEnv(connection->env)) {
+        err = 454;
+        SetError(connection, err, "CONTEXT", "could not attach connection to this thread");
+        return err;
+    }
     connection->env->canJump = true;
 
     err = setjmp(connection->env->errorContext);
@@ -1816,19 +1831,38 @@ ParsePlan(PreparedPlan* plan) {
 
 short CheckThreadContext(WConn connection) {
     long err;
+    pthread_t self;
+    if (connection == NULL || connection->env == NULL) {
+        return 1;
+    }
+    self = pthread_self();
     /*
-     * The opening thread owns the connection for its whole life.
-     * Another thread has to call helper() and use that sub-connection.
+     * Java's DBReference guard keeps one Java thread. A virtual thread
+     * may resume on a new carrier between calls. Record that carrier
+     * when the env is not inside setjmp. Engine workers stay on the
+     * pthread that created them.
      */
     if (connection->thread_owner != 0
-        && !pthread_equal(connection->thread_owner, pthread_self())) {
-        err = 454;
-        SetError(connection, err, "CONTEXT", "connection is owned by a different thread");
-        return 1;
+        && !pthread_equal(connection->thread_owner, self)) {
+        if (!EnvCarrierMayRebind(connection->env)) {
+            err = 454;
+            SetError(connection, err, "CONTEXT", "connection is owned by a different thread");
+            return 1;
+        }
+        connection->thread_owner = self;
+        if (connection->transaction_owner != 0)
+            connection->transaction_owner = self;
+        AllowCarrierRebind(connection->env);
+        return 0;
     }
     if (connection->transaction_owner == 0) {
         return 0;
-    } else if (!pthread_equal(connection->transaction_owner, pthread_self())) {
+    } else if (!pthread_equal(connection->transaction_owner, self)) {
+        if (EnvCarrierMayRebind(connection->env)) {
+            connection->transaction_owner = self;
+            AllowCarrierRebind(connection->env);
+            return 0;
+        }
         char msg[256];
         err = 454;
         snprintf(msg, 255, "transaction is owned by a different thread, cannot make call from this context");

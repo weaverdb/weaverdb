@@ -319,6 +319,9 @@ class DirectWeaverConnection implements DBReference {
 
     private void use() throws ExecutionException {
         enter();
+        if (!isOpen.get()) {
+            throw new ExecutionException("connection closed");
+        }
         ensureNative();
     }
 

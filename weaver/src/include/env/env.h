@@ -256,6 +256,16 @@ void CancelEnvAndJoin(Env* env);
 void CancelAllEnvs(void);
 pthread_t FindChildThread(Env* env);
 
+/*
+ * A Java connection (top-level, or a helper with independent set) may
+ * be entered by a different carrier pthread between calls. An engine
+ * worker keeps the pthread that created it.
+ */
+bool EnvCarrierMayRebind(Env* env);
+void AllowCarrierRebind(Env* env);
+/* pthread_join(env->owner) is only valid for an engine-created worker. */
+bool EnvOwnerJoinable(Env* env);
+
 bool WeaverIsPanicked(void);
 void WeaverPanicShutdown(const char *msg);
 
