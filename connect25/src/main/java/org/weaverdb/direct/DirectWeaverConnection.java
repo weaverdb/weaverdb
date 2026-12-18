@@ -167,10 +167,10 @@ class DirectWeaverConnection implements DBReference {
     public final static int LENGTH_QUERY_OP= -8;
     public final static int NULL_CHECK_OP= -16;
     
-    private volatile MemorySegment nativePointer;
+    private final MemorySegment nativePointer;
     private final AtomicBoolean isOpen = new AtomicBoolean(true);
     private final StreamingTransformer transformer;
-    private final DirectWeaverConnection parent;
+    private final boolean subConnection;
     private final ConnectionGuard guard;
     
     private long transactionId;
@@ -180,24 +180,24 @@ class DirectWeaverConnection implements DBReference {
     private final ReferenceQueue<Statement> statements = new ReferenceQueue<>();
     private static final ReferenceQueue<DirectWeaverConnection> connections = new ReferenceQueue<>();
         
-    private DirectWeaverConnection(DirectWeaverConnection parent) {
-        this.nativePointer = null;
+    private DirectWeaverConnection(MemorySegment nativePointer) {
+        this.nativePointer = nativePointer;
         this.transformer = null;
-        this.parent = parent;
+        this.subConnection = true;
         this.guard = ConnectionGuard.unbound();
     }
 
     private DirectWeaverConnection(String username, String password, String database, StreamingTransformer version) throws ExecutionException {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
-        this.parent = null;
+        this.subConnection = false;
         this.guard = ConnectionGuard.boundToCaller();
     }
     
     private DirectWeaverConnection(String db, StreamingTransformer version) throws ExecutionException {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
-        this.parent = null;
+        this.subConnection = false;
         this.guard = ConnectionGuard.boundToCaller();
     }
     
@@ -249,17 +249,7 @@ class DirectWeaverConnection implements DBReference {
     
     @Override
     public boolean isValid() {
-        if (!isOpen.get()) {
-            return false;
-        }
-        if (hasNative()) {
-            return true;
-        }
-        return parent != null && parent.isOpen.get() && parent.hasNative();
-    }
-
-    private boolean hasNative() {
-        return nativePointer != null && !nativePointer.equals(MemorySegment.NULL);
+        return nativePointer != null && !nativePointer.equals(MemorySegment.NULL) && isOpen.get();
     }
 
     private MemorySegment connectToDatabaseAnonymously(String db) throws ExecutionException {
@@ -273,14 +263,9 @@ class DirectWeaverConnection implements DBReference {
     @Override
     public void close() throws ExecutionException {
         /*
-         * Top-level close stays open to other threads: the engine drops
-         * pthread ownership between calls and destroy joins the owner.
-         * A helper keeps that pthread until destroy, so only its owner
-         * (or a closer of a helper nobody has used yet) may close it.
+         * Close may run on another thread. Destroy rebinds a Java helper
+         * when canJump is false, and does not join a JVM carrier.
          */
-        if (parent != null) {
-            enter();
-        }
         if (transformer != null) {
             transformer.close();
         }
@@ -288,7 +273,7 @@ class DirectWeaverConnection implements DBReference {
     }
 
     private synchronized void dispose() {
-        if (hasNative() && isOpen.compareAndSet(true, false)) {
+        if (isValid() && isOpen.compareAndSet(true, false)) {
             ConnectionRef ref = liveConnections.remove(nativePointer);
             if (ref != null && ref.dispose()) {
                 disposeConnection(nativePointer);
@@ -304,13 +289,17 @@ class DirectWeaverConnection implements DBReference {
     }
     
     public DBReference helper() throws ExecutionException {
-        if (parent != null) {
-            throw new ExecutionException("a sub-connection cannot spawn children");
-        }
-        if (!isOpen.get() || !hasNative()) {
+        enter();
+        if (!isOpen.get() || nativePointer == null || nativePointer.equals(MemorySegment.NULL)) {
             throw new ExecutionException("could not create sub connection");
         }
-        return new DirectWeaverConnection(this);
+        if (subConnection) {
+            throw new ExecutionException("a sub-connection cannot spawn children");
+        }
+        MemorySegment created = connectSubConnection();
+        DirectWeaverConnection helper = new DirectWeaverConnection(created);
+        liveConnections.put(created, new ConnectionRef(helper, connections));
+        return helper;
     }
 
     private void enter() {
@@ -321,29 +310,6 @@ class DirectWeaverConnection implements DBReference {
         enter();
         if (!isOpen.get()) {
             throw new ExecutionException("connection closed");
-        }
-        ensureNative();
-    }
-
-    /**
-     * The native sub-connection is created on the thread that first uses the
-     * helper, so the engine's pthread owner matches that Java thread.
-     */
-    private void ensureNative() throws ExecutionException {
-        if (hasNative()) {
-            return;
-        }
-        synchronized (this) {
-            if (hasNative()) {
-                return;
-            }
-            if (!isOpen.get()) {
-                throw new ExecutionException("connection closed");
-            }
-            if (parent == null) {
-                throw new ExecutionException("could not connect to weaver");
-            }
-            nativePointer = parent.connectSubConnection();
         }
     }
 
@@ -390,7 +356,7 @@ class DirectWeaverConnection implements DBReference {
          * Callable from another thread while the owner is inside a statement.
          * WCancel only raises the env flag.
          */
-        if (!hasNative()) {
+        if (nativePointer == null || nativePointer.equals(MemorySegment.NULL)) {
             return;
         }
         cancelTransaction();
@@ -398,9 +364,8 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void abort() {
-        enter();
         try {
-            ensureNative();
+            use();
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);

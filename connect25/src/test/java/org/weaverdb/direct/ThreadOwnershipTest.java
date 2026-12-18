@@ -120,7 +120,6 @@ public class ThreadOwnershipTest {
 
     @Test
     public void helperHandoffBindsTheWorker() throws Exception {
-        String parent = Thread.currentThread().getName();
         try (DBReference conn = DBReference.connect("template1")) {
             DBReference helper = conn.helper();
             CountDownLatch ready = new CountDownLatch(1);
@@ -143,8 +142,8 @@ public class ThreadOwnershipTest {
             Assertions.assertNull(workerError.get());
             Throwable parentUse = callOn("intruder-helper", () -> helper.execute("select 1"));
             assertWrongThread(parentUse, "helper-worker", "intruder-helper");
-            IllegalStateException close = Assertions.assertThrows(IllegalStateException.class, helper::close);
-            assertWrongThread(close, "helper-worker", parent);
+            helper.close();
+            Assertions.assertFalse(helper.isValid());
             release.countDown();
             worker.join(20_000);
             Assertions.assertFalse(worker.isAlive());
@@ -155,24 +154,42 @@ public class ThreadOwnershipTest {
 
     @Test
     public void workerCanOpenItsOwnHelper() throws Exception {
-        AtomicReference<Throwable> error = new AtomicReference<>();
+        String owner = Thread.currentThread().getName();
         try (DBReference conn = DBReference.connect("template1")) {
-            Thread worker = new Thread(() -> {
-                try (DBReference child = conn.helper()) {
-                    assertSelectOne(child);
-                } catch (Throwable t) {
-                    error.set(t);
-                }
-            }, "helper-caller");
-            worker.start();
-            worker.join(20_000);
-            Assertions.assertFalse(worker.isAlive());
-            Assertions.assertNull(error.get());
+            Throwable foreign = callOn("helper-caller", () -> conn.helper().close());
+            assertWrongThread(foreign, owner, "helper-caller");
             assertSelectOne(conn);
             try (DBReference child = conn.helper()) {
                 ExecutionException nested = Assertions.assertThrows(ExecutionException.class, child::helper);
                 Assertions.assertTrue(nested.getMessage().contains("sub-connection"), nested.getMessage());
             }
+        }
+    }
+
+    @Test
+    public void helperCloseFromAnotherThread() throws Exception {
+        try (DBReference conn = DBReference.connect("template1")) {
+            DBReference unused = conn.helper();
+            Assertions.assertTrue(unused.isValid());
+            Throwable closed = callOn("helper-closer", unused::close);
+            Assertions.assertNull(closed);
+            Assertions.assertFalse(unused.isValid());
+            DBReference used = conn.helper();
+            AtomicReference<Throwable> workerError = new AtomicReference<>();
+            Thread worker = new Thread(() -> {
+                try {
+                    assertSelectOne(used);
+                } catch (Throwable t) {
+                    workerError.set(t);
+                }
+            }, "helper-user");
+            worker.start();
+            worker.join(20_000);
+            Assertions.assertFalse(worker.isAlive());
+            Assertions.assertNull(workerError.get());
+            used.close();
+            Assertions.assertFalse(used.isValid());
+            assertSelectOne(conn);
         }
     }
 

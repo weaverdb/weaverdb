@@ -361,14 +361,21 @@ WDestroyConnection(OpaqueWConn conn) {
     }
     
     while ( conn->plan ) {
-        SetEnv(conn->env);
+        /*
+         * A helper may be closed by a thread other than the last carrier.
+         * Adopt only when no setjmp is live, so destroy does not race a call.
+         */
+        AllowCarrierRebind(conn->env);
+        if (!SetEnv(conn->env))
+            return 0;
         WDestroyPreparedStatement(conn->plan);
         SetEnv(NULL);
     }
     
     if (conn->validFlag >= 0) {
         WCancelAndJoin(conn);
-        WDisposeConnection(conn);
+        if (WDisposeConnection(conn) != 0)
+            return 0;
     }
 
     if (conn->env != NULL) {
@@ -1172,7 +1179,8 @@ WDisposeConnection(OpaqueWConn conn) {
 
     if (connection->env == NULL)
         return sqlError;
-    
+
+    AllowCarrierRebind(connection->env);
     if ( !SetEnv(connection->env) ) return -1;
     
     if (setjmp(connection->env->errorContext) == 0) {

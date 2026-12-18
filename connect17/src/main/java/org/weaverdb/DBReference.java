@@ -23,9 +23,9 @@ import java.io.OutputStream;
  * when they are no longer in use.
  *
  * A reference is owned by one Java thread. Sharing it with another thread
- * throws {@link IllegalStateException}. Call {@link #helper()} for the
- * thread that will use the sub-connection, or open a separate connection.
- * {@link #cancel()} and {@link #close()} may run on another thread.
+ * throws {@link IllegalStateException}. The owner calls {@link #helper()}
+ * and hands that sub-connection to the worker; the worker claims it on
+ * first use. {@link #cancel()} and {@link #close()} may run on another thread.
  */
 public interface DBReference extends AutoCloseable {
     /**

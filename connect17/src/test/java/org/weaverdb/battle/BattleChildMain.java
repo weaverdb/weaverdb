@@ -704,8 +704,9 @@ public final class BattleChildMain {
                 System.exit(3);
             }
             AtomicReference<Throwable> otherErr = new AtomicReference<>();
+            DBReference handed = conn.helper();
             Thread other = new Thread(() -> {
-                try (DBReference sub = conn.helper()) {
+                try (DBReference sub = handed) {
                     sub.execute("insert into bt_help (id) values (2)");
                 } catch (Throwable t) {
                     otherErr.set(t);

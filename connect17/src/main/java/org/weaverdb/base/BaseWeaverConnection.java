@@ -61,10 +61,10 @@ class BaseWeaverConnection implements DBReference {
     public final static int bindDirect = 43;
     public final static int bindNull = 0;
     
-    private volatile long nativePointer;
+    private final long nativePointer;
     private final AtomicBoolean isOpen = new AtomicBoolean(true);
     private final StreamingTransformer transformer;
-    private final BaseWeaverConnection parent;
+    private final boolean subConnection;
     private final ConnectionGuard guard;
     
     private long transactionId;
@@ -74,24 +74,24 @@ class BaseWeaverConnection implements DBReference {
     private final ReferenceQueue<Statement> statements = new ReferenceQueue<>();
     private static final ReferenceQueue<BaseWeaverConnection> connections = new ReferenceQueue<>();
         
-    private BaseWeaverConnection(BaseWeaverConnection parent) {
-        this.nativePointer = 0;
+    private BaseWeaverConnection(long nativePointer) {
+        this.nativePointer = nativePointer;
         this.transformer = null;
-        this.parent = parent;
+        this.subConnection = true;
         this.guard = ConnectionGuard.unbound();
     }
 
     private BaseWeaverConnection(String username, String password, String database, StreamingTransformer version) {
         nativePointer = connectToDatabaseWithUsername(username, password, database);
         this.transformer = version;
-        this.parent = null;
+        this.subConnection = false;
         this.guard = ConnectionGuard.boundToCaller();
     }
     
     private BaseWeaverConnection(String db, StreamingTransformer version) {
         nativePointer = connectToDatabaseAnonymously(db);
         this.transformer = version;
-        this.parent = null;
+        this.subConnection = false;
         this.guard = ConnectionGuard.boundToCaller();
     }
     
@@ -131,13 +131,7 @@ class BaseWeaverConnection implements DBReference {
     
     @Override
     public boolean isValid() {
-        if (!isOpen.get()) {
-            return false;
-        }
-        if (nativePointer != 0) {
-            return true;
-        }
-        return parent != null && parent.isOpen.get() && parent.nativePointer != 0;
+        return nativePointer != 0 && isOpen.get();
     }
 
     private long connectToDatabaseAnonymously(String db) {
@@ -159,14 +153,9 @@ class BaseWeaverConnection implements DBReference {
     @Override
     public void close() throws ExecutionException {
         /*
-         * Top-level close stays open to other threads: the engine drops
-         * pthread ownership between calls and destroy joins the owner.
-         * A helper keeps that pthread until destroy, so only its owner
-         * (or a closer of a helper nobody has used yet) may close it.
+         * Close may run on another thread. Destroy rebinds a Java helper
+         * when canJump is false, and does not join a JVM carrier.
          */
-        if (parent != null) {
-            enter();
-        }
         if (transformer != null) {
             transformer.close();
         }
@@ -186,13 +175,20 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public DBReference helper() throws ExecutionException {
-        if (parent != null) {
-            throw new ExecutionException("a sub-connection cannot spawn children");
-        }
+        enter();
         if (!isOpen.get() || nativePointer == 0) {
             throw new ExecutionException("could not create sub connection");
         }
-        return new BaseWeaverConnection(this);
+        if (subConnection) {
+            throw new ExecutionException("a sub-connection cannot spawn children");
+        }
+        long created = connectSubConnection();
+        if (created == 0) {
+            throw new ExecutionException("could not create sub connection");
+        }
+        BaseWeaverConnection helper = new BaseWeaverConnection(created);
+        liveConnections.put(created, new ConnectionRef(helper, connections));
+        return helper;
     }
 
     private void enter() {
@@ -203,33 +199,6 @@ class BaseWeaverConnection implements DBReference {
         enter();
         if (!isOpen.get()) {
             throw new ExecutionException("connection closed");
-        }
-        ensureNative();
-    }
-
-    /**
-     * The native sub-connection is created on the thread that first uses the
-     * helper, so the engine's pthread owner matches that Java thread.
-     */
-    private void ensureNative() throws ExecutionException {
-        if (nativePointer != 0) {
-            return;
-        }
-        synchronized (this) {
-            if (nativePointer != 0) {
-                return;
-            }
-            if (!isOpen.get()) {
-                throw new ExecutionException("connection closed");
-            }
-            if (parent == null) {
-                throw new ExecutionException("could not connect to weaver");
-            }
-            long created = parent.connectSubConnection();
-            if (created == 0) {
-                throw new ExecutionException("could not create sub connection");
-            }
-            nativePointer = created;
         }
     }
 
@@ -284,9 +253,8 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void abort() {
-        enter();
         try {
-            ensureNative();
+            use();
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
