@@ -241,7 +241,7 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void abort() {
-        try (ConnectionGuard.Use ignored = enter()) {
+        try {
             if (!isOpen.get()) {
                 throw new ExecutionException("connection closed");
             }
