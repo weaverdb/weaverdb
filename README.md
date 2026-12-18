@@ -2,6 +2,8 @@
 
 **Embedded PostgreSQL-derived SQL plus pgvector, inside your Java or Android app. No server process.**
 
+Website: [weaverdb.github.io](https://weaverdb.github.io/)
+
 WeaverDB is an embeddable database engine written in C and derived from PostgreSQL. It runs in the same process as your application and is used from Java through JNI (Java 17+) or FFM (Java 25) bindings. A port of [pgvector](https://github.com/pgvector/pgvector) with HNSW and IVFFlat indexes is built in, so relational data and vector search live in one embedded store. The Android AAR is built from the companion repository [weaver_android](https://github.com/weaverdb/weaver_android).
 
 > **Status: stabilizing.** WeaverDB does not have the development and reliability testing of modern PostgreSQL and should not be considered production-ready yet. Crash-recovery durability work is ongoing. See [Project status](#project-status).
