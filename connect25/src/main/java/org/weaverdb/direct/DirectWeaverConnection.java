@@ -726,16 +726,12 @@ class DirectWeaverConnection implements DBReference {
 
     @Override
     public void setStandardOutput(OutputStream out) {
-        try (ConnectionGuard.Use ignored = enter()) {
-            os = out;
-        }
+        os = out;
     }
 
     @Override
     public void setStandardInput(InputStream in) {
-        try (ConnectionGuard.Use ignored = enter()) {
-            is = in;
-        }
+        is = in;
     }
     
     private class DirectWeaverStatement implements Statement {
