@@ -1,0 +1,193 @@
+// Native library packaging for the connect17 (org.weaverdb:weaverdb) artifact.
+//
+// Local builds copy this machine's libweaver and libweaver_jni into:
+//   org/weaverdb/natives/<os>-<arch>/
+// inside the fat jar, and also emit a classifier jar such as
+//   weaver-<version>-natives-linux-x86_64.jar
+//
+// A later multi-OS CI workflow can drop prebuilt libraries into
+//   natives-staging/<os>-<arch>/libweaver.{so,dylib}
+//   natives-staging/<os>-<arch>/libweaver_jni.{so,dylib}
+// or pass -Pweaver.natives.dir=/path/to/staging. Every staged platform is
+// packed into the fat jar and gets its own classifier jar.
+
+ext.weaverNativePlatforms = ['linux-x86_64', 'linux-aarch64', 'macos-aarch64']
+
+ext.detectWeaverNativePlatform = {
+    def os = System.getProperty('os.name', '').toLowerCase(Locale.ROOT)
+    def arch = System.getProperty('os.arch', '').toLowerCase(Locale.ROOT)
+    def osKey
+    if (os.contains('linux')) {
+        osKey = 'linux'
+    } else if (os.contains('mac') || os.contains('darwin')) {
+        osKey = 'macos'
+    } else {
+        throw new GradleException("Unsupported OS for WeaverDB natives: ${System.getProperty('os.name')}")
+    }
+    def archKey
+    if (arch in ['amd64', 'x86_64', 'x86-64']) {
+        archKey = 'x86_64'
+    } else if (arch in ['aarch64', 'arm64']) {
+        archKey = 'aarch64'
+    } else {
+        throw new GradleException("Unsupported architecture for WeaverDB natives: ${System.getProperty('os.arch')}")
+    }
+    def id = "${osKey}-${archKey}".toString()
+    if (!weaverNativePlatforms.contains(id)) {
+        throw new GradleException(
+                "Unsupported WeaverDB native platform ${id}. Supported: ${weaverNativePlatforms.join(', ')}")
+    }
+    return id
+}
+
+ext.weaverNativeLibNames = { String platform ->
+    if (platform.startsWith('macos-')) {
+        return ['libweaver.dylib', 'libweaver_jni.dylib']
+    }
+    return ['libweaver.so', 'libweaver_jni.so']
+}
+
+def generatedNativesDir = layout.buildDirectory.dir('generated/natives')
+def stagingDirProperty = findProperty('weaver.natives.dir')
+def stagingDir = stagingDirProperty
+        ? rootProject.file(stagingDirProperty.toString())
+        : rootProject.file('natives-staging')
+
+sourceSets {
+    main {
+        resources {
+            srcDir generatedNativesDir
+        }
+    }
+}
+
+tasks.register('stageNatives') {
+    group = 'build'
+    description = 'Copy native libraries into generated resources for the fat jar and classifier jars'
+    dependsOn rootProject.tasks.named('buildNative')
+    inputs.dir(rootProject.file('build_test/weaver/lib')).optional()
+    if (stagingDir.isDirectory()) {
+        inputs.dir(stagingDir)
+    }
+    outputs.dir(generatedNativesDir)
+
+    doLast {
+        def outRoot = generatedNativesDir.get().asFile
+        project.delete(outRoot)
+        outRoot.mkdirs()
+
+        def versionFile = new File(outRoot, 'org/weaverdb/natives/VERSION')
+        versionFile.parentFile.mkdirs()
+        versionFile.text = project.version.toString() + '\n'
+
+        def stagedPlatforms = []
+        if (stagingDir.isDirectory()) {
+            stagingDir.eachDir { dir ->
+                if (weaverNativePlatforms.contains(dir.name)) {
+                    stagedPlatforms << dir.name
+                }
+            }
+        }
+
+        if (stagedPlatforms.isEmpty()) {
+            def platform = detectWeaverNativePlatform()
+            def libDir = rootProject.file('build_test/weaver/lib')
+            def names = weaverNativeLibNames(platform)
+            names.each { name ->
+                def src = new File(libDir, name)
+                if (!src.isFile()) {
+                    throw new GradleException("Missing native library ${src}. Build natives first.")
+                }
+            }
+            def dest = new File(outRoot, "org/weaverdb/natives/${platform}")
+            dest.mkdirs()
+            names.each { name ->
+                project.copy {
+                    from new File(libDir, name)
+                    into dest
+                }
+            }
+            stagedPlatforms << platform
+        } else {
+            stagedPlatforms.each { platform ->
+                def srcDir = new File(stagingDir, platform)
+                def names = weaverNativeLibNames(platform)
+                names.each { name ->
+                    def src = new File(srcDir, name)
+                    if (!src.isFile()) {
+                        throw new GradleException("Staged natives for ${platform} are missing ${src}")
+                    }
+                }
+                def dest = new File(outRoot, "org/weaverdb/natives/${platform}")
+                dest.mkdirs()
+                names.each { name ->
+                    project.copy {
+                        from new File(srcDir, name)
+                        into dest
+                    }
+                }
+            }
+        }
+
+        project.ext.stagedNativePlatforms = stagedPlatforms
+        logger.lifecycle("Staged WeaverDB natives for ${stagedPlatforms}")
+    }
+}
+
+tasks.named('processResources').configure {
+    dependsOn tasks.named('stageNatives')
+}
+
+tasks.matching { it.name == 'sourcesJar' }.configureEach {
+    dependsOn tasks.named('stageNatives')
+    exclude 'org/weaverdb/natives/**'
+}
+
+def classifierTasks = []
+weaverNativePlatforms.each { platform ->
+    def taskName = "nativesJar_${platform.replace('-', '_')}"
+    def classifierTask = tasks.register(taskName, Jar) {
+        group = 'build'
+        description = "Classifier jar with WeaverDB natives for ${platform}"
+        dependsOn tasks.named('stageNatives')
+        archiveBaseName = 'weaver'
+        archiveClassifier = "natives-${platform}"
+        destinationDirectory = layout.buildDirectory.dir('libs')
+        from(generatedNativesDir) {
+            include "org/weaverdb/natives/VERSION"
+            include "org/weaverdb/natives/${platform}/**"
+        }
+        onlyIf {
+            def platformDir = generatedNativesDir.get().asFile.toPath()
+                    .resolve("org/weaverdb/natives/${platform}").toFile()
+            platformDir.isDirectory()
+        }
+    }
+    classifierTasks << classifierTask
+}
+
+tasks.register('nativesJars') {
+    group = 'build'
+    description = 'Build per-platform native classifier jars for every staged platform'
+    dependsOn classifierTasks
+}
+
+tasks.named('jar').configure {
+    dependsOn tasks.named('stageNatives')
+}
+
+tasks.named('assemble').configure {
+    dependsOn tasks.named('nativesJars')
+}
+
+afterEvaluate {
+    publishing {
+        publications {
+            maven(MavenPublication) {
+                classifierTasks.each { provider ->
+                    artifact provider
+                }
+            }
+        }
+    }
+}
