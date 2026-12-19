@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.weaverdb.NativeLoader;
 
 /**
  * Shared JNI native backend used by the Java 17 and Java 21 runtime bindings.
@@ -54,7 +55,7 @@ public final class JniWeaverInitializer {
         try {
             init(vars.toString());
         } catch (UnsatisfiedLinkError us) {
-            System.loadLibrary(library);
+            NativeLoader.loadJni(props, library);
             init(vars.toString());
         }
 

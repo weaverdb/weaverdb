@@ -79,7 +79,9 @@ subprojects { sub ->
             manifest {
                 attributes(
                     'Runtime-Version': Runtime.version(),
-                    'Language-Version': sub.java.toolchain.languageVersion
+                    'Language-Version': sub.java.toolchain.languageVersion,
+                    'Implementation-Title': sub.ext.has('mavenArtifactId') ? sub.ext.mavenArtifactId : sub.name,
+                    'Implementation-Version': sub.version.toString()
                 )
             }
         }
