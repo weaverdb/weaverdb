@@ -42,9 +42,10 @@ import java.util.concurrent.TimeUnit;
  *   <li>Explicit {@code weaver.native.path} (properties or system property),
  *       then {@code java.library.path} when the libraries are present there.</li>
  *   <li>Android: {@code System.loadLibrary}, matching the APK layout.</li>
- *   <li>Bundled classpath resources under
- *       {@code /org/weaverdb/natives/&lt;os&gt;-&lt;arch&gt;/}, extracted to a
- *       versioned cache directory.</li>
+ *   <li>Classifier-jar resources under
+ *       {@code /org/weaverdb/natives/&lt;os&gt;-&lt;arch&gt;/} from
+ *       {@code natives-&lt;os&gt;-&lt;arch&gt;}, extracted to a versioned cache
+ *       directory. The main {@code weaver} jar is Java-only.</li>
  *   <li>{@code System.loadLibrary} fallback.</li>
  * </ol>
  *
@@ -114,7 +115,7 @@ public final class NativeLoader {
 
     /**
      * How the libraries were found: {@code override}, {@code java.library.path},
-     * {@code android}, {@code bundled}, or {@code loadLibrary}.
+     * {@code android}, {@code classifier}, or {@code loadLibrary}.
      */
     public static String loadSource() {
         return loadSource;
@@ -160,6 +161,19 @@ public final class NativeLoader {
                 || "macos-aarch64".equals(platform);
     }
 
+    /**
+     * Maven classifier that carries natives for {@code platform}, for example
+     * {@code natives-linux-x86_64}.
+     */
+    public static String classifierFor(String platform) {
+        return "natives-" + platform;
+    }
+
+    /** Classifier jar required on this JVM, for example {@code natives-linux-x86_64}. */
+    public static String requiredClassifier() {
+        return classifierFor(platformId());
+    }
+
     static Path cacheDirectory(String version, String platform) throws IOException {
         Path root = cacheRoot();
         Path dir = root.resolve(sanitize(version)).resolve(platform);
@@ -195,13 +209,13 @@ public final class NativeLoader {
             return;
         }
 
-        UnsatisfiedLinkError bundledError = null;
+        UnsatisfiedLinkError classifierError = null;
         try {
-            if (tryLoadBundled(jni, jniLibrary, tried)) {
+            if (tryLoadClassifier(jni, jniLibrary, tried)) {
                 return;
             }
         } catch (UnsatisfiedLinkError e) {
-            bundledError = e;
+            classifierError = e;
         }
 
         try {
@@ -209,10 +223,11 @@ public final class NativeLoader {
             loadSource = "loadLibrary";
             markLoaded(jni);
         } catch (UnsatisfiedLinkError fallback) {
-            UnsatisfiedLinkError error = new UnsatisfiedLinkError(failureMessage(jni, tried, bundledError, fallback));
+            UnsatisfiedLinkError error = new UnsatisfiedLinkError(
+                    failureMessage(jni, tried, classifierError, fallback));
             error.addSuppressed(fallback);
-            if (bundledError != null) {
-                error.addSuppressed(bundledError);
+            if (classifierError != null) {
+                error.addSuppressed(classifierError);
             }
             throw error;
         }
@@ -238,24 +253,24 @@ public final class NativeLoader {
         return true;
     }
 
-    private static boolean tryLoadBundled(boolean jni, String jniLibrary, List<String> tried) {
+    private static boolean tryLoadClassifier(boolean jni, String jniLibrary, List<String> tried) {
         String platform;
         try {
             platform = platformId();
         } catch (UnsatisfiedLinkError e) {
-            tried.add("bundled (" + e.getMessage() + ")");
+            tried.add("classifier (" + e.getMessage() + ")");
             throw e;
         }
+        String classifier = classifierFor(platform);
         String engineResource = RESOURCE_ROOT + platform + "/" + mappedName("weaver");
         String jniResource = RESOURCE_ROOT + platform + "/" + jniFileName(jniLibrary);
-        tried.add("classpath:/" + engineResource);
+        tried.add("classifier " + classifier + " resource /" + engineResource);
         if (jni) {
-            tried.add("classpath:/" + jniResource);
+            tried.add("classifier " + classifier + " resource /" + jniResource);
         }
-        if (openResource(engineResource) == null) {
-            return false;
-        }
-        if (jni && openResource(jniResource) == null) {
+        if (openResource(engineResource) == null
+                || (jni && openResource(jniResource) == null)) {
+            tried.add("missing classifier jar " + classifier);
             return false;
         }
 
@@ -268,11 +283,12 @@ public final class NativeLoader {
             }
         } catch (IOException e) {
             UnsatisfiedLinkError error = new UnsatisfiedLinkError(
-                    "Failed to extract WeaverDB native libraries for " + platform + ": " + e.getMessage());
+                    "Failed to extract WeaverDB native libraries from classifier "
+                            + classifier + ": " + e.getMessage());
             error.initCause(e);
             throw error;
         }
-        return tryLoadFromDirectory(cache, jni, jniLibrary, "bundled");
+        return tryLoadFromDirectory(cache, jni, jniLibrary, "classifier");
     }
 
     private static void extractLibrary(String resource, Path dest) throws IOException {
@@ -356,14 +372,26 @@ public final class NativeLoader {
 
     private static void loadLibraryFallback(boolean jni, String jniLibrary, List<String> tried) {
         tried.add("System.loadLibrary(weaver)");
+        UnsatisfiedLinkError engineError = null;
         try {
             System.loadLibrary("weaver");
-        } catch (UnsatisfiedLinkError ignored) {
+        } catch (UnsatisfiedLinkError e) {
+            engineError = e;
+            if (!jni) {
+                throw e;
+            }
             /* JNI historically loaded only weaver_jni; keep going so that path still works. */
         }
         if (jni) {
             tried.add("System.loadLibrary(" + jniLibrary + ")");
-            System.loadLibrary(jniLibrary);
+            try {
+                System.loadLibrary(jniLibrary);
+            } catch (UnsatisfiedLinkError e) {
+                if (engineError != null) {
+                    e.addSuppressed(engineError);
+                }
+                throw e;
+            }
         }
         loadedEnginePath = null;
         loadedJniPath = null;
@@ -434,11 +462,15 @@ public final class NativeLoader {
             } catch (IOException ignored) {
             }
         }
-        ClassLoader cl = NativeLoader.class.getClassLoader();
-        if (cl == null) {
-            cl = ClassLoader.getSystemClassLoader();
+        in = fromClassLoader(NativeLoader.class.getClassLoader(), relative);
+        if (in != null) {
+            return in;
         }
-        in = cl.getResourceAsStream(relative);
+        in = fromClassLoader(Thread.currentThread().getContextClassLoader(), relative);
+        if (in != null) {
+            return in;
+        }
+        in = fromClassLoader(ClassLoader.getSystemClassLoader(), relative);
         if (in != null) {
             return in;
         }
@@ -446,13 +478,36 @@ public final class NativeLoader {
         if (in != null) {
             return in;
         }
-        ModuleLayer layer = ModuleLayer.boot();
+        in = fromModuleLayer(ModuleLayer.boot(), module, relative);
+        if (in != null) {
+            return in;
+        }
+        if (module != null && module.getLayer() != null && module.getLayer() != ModuleLayer.boot()) {
+            in = fromModuleLayer(module.getLayer(), module, relative);
+            if (in != null) {
+                return in;
+            }
+        }
+        return null;
+    }
+
+    private static InputStream fromClassLoader(ClassLoader cl, String relative) {
+        if (cl == null) {
+            return null;
+        }
+        return cl.getResourceAsStream(relative);
+    }
+
+    private static InputStream fromModuleLayer(ModuleLayer layer, Module self, String relative) {
+        if (layer == null) {
+            return null;
+        }
         for (Module other : layer.modules()) {
-            if (other == module) {
+            if (other == self) {
                 continue;
             }
             try {
-                in = other.getResourceAsStream(relative);
+                InputStream in = other.getResourceAsStream(relative);
                 if (in != null) {
                     return in;
                 }
@@ -576,14 +631,25 @@ public final class NativeLoader {
         } catch (UnsatisfiedLinkError e) {
             sb.append(" platform=unsupported");
         }
+        try {
+            String platform = platformId();
+            String classifier = classifierFor(platform);
+            sb.append(". Add the classifier jar ").append(classifier);
+            sb.append(" (org.weaverdb:weaverdb:<version>:").append(classifier);
+            sb.append(", file weaver-<version>-").append(classifier).append(".jar)");
+            sb.append(" to the classpath or module path");
+        } catch (UnsatisfiedLinkError ignored) {
+            sb.append(". This platform has no WeaverDB classifier jar");
+        }
         sb.append(". Tried: ");
         sb.append(String.join("; ", tried));
         if (bundled != null && bundled.getMessage() != null) {
-            sb.append(". Bundled load: ").append(bundled.getMessage());
+            sb.append(". Classifier load: ").append(bundled.getMessage());
         }
         if (fallback != null && fallback.getMessage() != null) {
             sb.append(". loadLibrary: ").append(fallback.getMessage());
         }
+        sb.append(". Or set ").append(PATH_PROPERTY).append(" or java.library.path.");
         return sb.toString();
     }
 }

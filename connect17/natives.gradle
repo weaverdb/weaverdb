@@ -1,15 +1,17 @@
 // Native library packaging for the connect17 (org.weaverdb:weaverdb) artifact.
 //
+// The main weaver-<version>.jar stays Java-only. Native libraries ship only in
+// per-platform classifier jars such as weaver-<version>-natives-linux-x86_64.jar.
+//
 // Local builds copy this machine's libweaver and libweaver_jni into:
 //   org/weaverdb/natives/<os>-<arch>/
-// inside the fat jar, and also emit a classifier jar such as
-//   weaver-<version>-natives-linux-x86_64.jar
+// inside that classifier jar.
 //
 // A later multi-OS CI workflow can drop prebuilt libraries into
 //   natives-staging/<os>-<arch>/libweaver.{so,dylib}
 //   natives-staging/<os>-<arch>/libweaver_jni.{so,dylib}
-// or pass -Pweaver.natives.dir=/path/to/staging. Every staged platform is
-// packed into the fat jar and gets its own classifier jar.
+// or pass -Pweaver.natives.dir=/path/to/staging. Every staged platform gets
+// its own classifier jar.
 
 ext.weaverNativePlatforms = ['linux-x86_64', 'linux-aarch64', 'macos-aarch64']
 
@@ -53,17 +55,9 @@ def stagingDir = stagingDirProperty
         ? rootProject.file(stagingDirProperty.toString())
         : rootProject.file('natives-staging')
 
-sourceSets {
-    main {
-        resources {
-            srcDir generatedNativesDir
-        }
-    }
-}
-
 tasks.register('stageNatives') {
     group = 'build'
-    description = 'Copy native libraries into generated resources for the fat jar and classifier jars'
+    description = 'Copy native libraries into generated resources for classifier jars'
     dependsOn rootProject.tasks.named('buildNative')
     inputs.dir(rootProject.file('build_test/weaver/lib')).optional()
     if (stagingDir.isDirectory()) {
@@ -135,12 +129,13 @@ tasks.register('stageNatives') {
 }
 
 tasks.named('processResources').configure {
-    dependsOn tasks.named('stageNatives')
+    exclude 'org/weaverdb/natives/**'
 }
 
-tasks.matching { it.name == 'sourcesJar' }.configureEach {
-    dependsOn tasks.named('stageNatives')
-    exclude 'org/weaverdb/natives/**'
+tasks.named('jar', Jar).configure {
+    exclude '**/*.so'
+    exclude '**/*.dylib'
+    exclude 'org/weaverdb/natives/VERSION'
 }
 
 def classifierTasks = []
@@ -170,10 +165,6 @@ tasks.register('nativesJars') {
     group = 'build'
     description = 'Build per-platform native classifier jars for every staged platform'
     dependsOn classifierTasks
-}
-
-tasks.named('jar').configure {
-    dependsOn tasks.named('stageNatives')
 }
 
 tasks.named('assemble').configure {

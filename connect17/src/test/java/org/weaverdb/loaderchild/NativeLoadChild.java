@@ -21,7 +21,7 @@ public final class NativeLoadChild {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
-            System.out.println("usage: NativeLoadChild <extract|query> [datadir]");
+            System.out.println("usage: NativeLoadChild <extract|query|missing> [datadir]");
             System.exit(1);
         }
         String mode = args[0];
@@ -35,6 +35,21 @@ public final class NativeLoadChild {
             }
             printLoad();
             System.out.println("EXTRACT OK");
+            return;
+        }
+        if ("missing".equals(mode)) {
+            try {
+                if (ffm) {
+                    NativeLoader.loadEngine(props);
+                } else {
+                    NativeLoader.loadJni(props, "weaver_jni");
+                }
+                System.out.println("MISSING UNEXPECTED SUCCESS");
+                System.exit(5);
+            } catch (Throwable t) {
+                System.out.println("LOAD ERROR " + t.getClass().getName() + ": " + t.getMessage());
+                System.out.println("JVM ALIVE");
+            }
             return;
         }
         if (!"query".equals(mode) || args.length < 2) {

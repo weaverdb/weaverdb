@@ -60,7 +60,7 @@ tasks.named('test', Test) {
         }
     }
     doFirst {
-        systemProperty 'weaver.test.fat.jar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+        systemProperty 'weaver.test.main.jar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
         systemProperty 'weaver.test.connect17.classes', sourceSets.main.output.classesDirs.asPath
         systemProperty 'weaver.test.connect17.resources', sourceSets.main.output.resourcesDir.absolutePath
         systemProperty 'weaver.test.child.classpath', sourceSets.test.output.classesDirs.asPath

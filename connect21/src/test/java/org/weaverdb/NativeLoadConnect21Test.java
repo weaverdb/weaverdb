@@ -3,13 +3,13 @@ package org.weaverdb;
 import org.junit.jupiter.api.Test;
 
 /**
- * Java 21 JNI native loading from bundled jars. Reuses the connect17 cases.
+ * Java 21 JNI native loading from classifier jars. Reuses the connect17 cases.
  */
 public class NativeLoadConnect21Test {
 
     @Test
-    public void bundledFatJarQuery() throws Exception {
-        NativeLoadCases.bundledFatJarQuery("jni");
+    public void classifierJarQuery() throws Exception {
+        NativeLoadCases.classifierJarQuery("jni");
     }
 
     @Test
@@ -23,7 +23,12 @@ public class NativeLoadConnect21Test {
     }
 
     @Test
-    public void classifierJarQuery() throws Exception {
-        NativeLoadCases.classifierJarQuery("jni");
+    public void missingClassifierJar() throws Exception {
+        NativeLoadCases.missingClassifierJar("jni");
+    }
+
+    @Test
+    public void classifierJarOnModulePath() throws Exception {
+        NativeLoadCases.classifierJarOnModulePath("jni");
     }
 }

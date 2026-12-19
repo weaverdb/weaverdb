@@ -3,13 +3,14 @@ package org.weaverdb;
 import org.junit.jupiter.api.Test;
 
 /**
- * JNI native loading from the fat jar, an override directory, and a classifier jar.
+ * JNI native loading from classifier jars, an override directory, and the
+ * missing-classifier error path.
  */
 public class NativeLoadTest {
 
     @Test
-    public void bundledFatJarQuery() throws Exception {
-        NativeLoadCases.bundledFatJarQuery("jni");
+    public void classifierJarQuery() throws Exception {
+        NativeLoadCases.classifierJarQuery("jni");
     }
 
     @Test
@@ -23,13 +24,8 @@ public class NativeLoadTest {
     }
 
     @Test
-    public void classifierJarQuery() throws Exception {
-        NativeLoadCases.classifierJarQuery("jni");
-    }
-
-    @Test
-    public void fatJarOnModulePath() throws Exception {
-        NativeLoadCases.fatJarOnModulePath("jni");
+    public void missingClassifierJar() throws Exception {
+        NativeLoadCases.missingClassifierJar("jni");
     }
 
     @Test

@@ -4,13 +4,14 @@ import org.junit.jupiter.api.Test;
 import org.weaverdb.NativeLoadCases;
 
 /**
- * FFM native loading from the fat jar, an override directory, and a classifier jar.
+ * FFM native loading from classifier jars, an override directory, and the
+ * missing-classifier error path.
  */
 public class NativeLoadTest {
 
     @Test
-    public void bundledFatJarQuery() throws Exception {
-        NativeLoadCases.bundledFatJarQuery("ffm");
+    public void classifierJarQuery() throws Exception {
+        NativeLoadCases.classifierJarQuery("ffm");
     }
 
     @Test
@@ -24,8 +25,8 @@ public class NativeLoadTest {
     }
 
     @Test
-    public void classifierJarQuery() throws Exception {
-        NativeLoadCases.classifierJarQuery("ffm");
+    public void missingClassifierJar() throws Exception {
+        NativeLoadCases.missingClassifierJar("ffm");
     }
 
     @Test

@@ -21,16 +21,18 @@ public final class NativeLoadCases {
     private NativeLoadCases() {
     }
 
-    public static void bundledFatJarQuery(String backend) throws Exception {
-        Path fatJar = requiredFile("weaver.test.fat.jar");
-        assertJarContainsNatives(fatJar);
-        Path work = Files.createTempDirectory("weaver-native-fat-");
+    public static void classifierJarQuery(String backend) throws Exception {
+        Path mainJar = requiredFile("weaver.test.main.jar");
+        Path classifier = requiredFile("weaver.test.classifier.jar");
+        assertJarHasNoNatives(mainJar);
+        assertJarContainsNatives(classifier);
+        Path work = Files.createTempDirectory("weaver-native-classifier-");
         try {
             Path cache = work.resolve("cache");
             Path data = work.resolve("data");
             initdb(data);
-            Outcome out = run(backend, classpath(fatJar, extraBindingJar()), cache, null, "query", data, 60);
-            assertQuery(out, "bundled");
+            Outcome out = run(backend, runtimeClasspath(mainJar, classifier), cache, null, "query", data, 60);
+            assertQuery(out, "classifier");
             assertExtracted(cache, out);
         } finally {
             deleteTree(work);
@@ -46,8 +48,8 @@ public final class NativeLoadCases {
             Path cache = work.resolve("cache");
             Path data = work.resolve("data");
             initdb(data);
-            Path fatJar = requiredFile("weaver.test.fat.jar");
-            Outcome out = run(backend, classpath(fatJar, extraBindingJar()), cache, override, "query", data, 60);
+            Path mainJar = requiredFile("weaver.test.main.jar");
+            Outcome out = run(backend, runtimeClasspath(mainJar, null), cache, override, "query", data, 60);
             assertQuery(out, "override");
             Assertions.assertTrue(out.output.contains(override.toAbsolutePath().toString()), out.output);
             Assertions.assertFalse(Files.exists(cache.resolve(NativeLoader.platformId())),
@@ -58,7 +60,8 @@ public final class NativeLoadCases {
     }
 
     public static void concurrentAndRepeatedExtraction(String backend) throws Exception {
-        Path fatJar = requiredFile("weaver.test.fat.jar");
+        Path mainJar = requiredFile("weaver.test.main.jar");
+        Path classifier = requiredFile("weaver.test.classifier.jar");
         Path work = Files.createTempDirectory("weaver-native-concurrent-");
         try {
             Path cache = work.resolve("cache");
@@ -66,20 +69,20 @@ public final class NativeLoadCases {
             int n = 4;
             List<Process> children = new ArrayList<>();
             for (int i = 0; i < n; i++) {
-                children.add(start(backend, classpath(fatJar, extraBindingJar()), cache, null, "extract", null));
+                children.add(start(backend, runtimeClasspath(mainJar, classifier), cache, null, "extract", null));
             }
             for (Process child : children) {
                 Outcome out = finish(child, 60);
                 Assertions.assertEquals(0, out.code, out.output);
                 Assertions.assertTrue(out.output.contains("EXTRACT OK"), out.output);
-                Assertions.assertTrue(out.output.contains("LOAD SOURCE bundled"), out.output);
+                Assertions.assertTrue(out.output.contains("LOAD SOURCE classifier"), out.output);
             }
             Path extracted = extractedDir(cache);
             Assertions.assertTrue(Files.isRegularFile(extracted.resolve(NativeLoader.mappedName("weaver"))),
                     "missing extracted libweaver in " + extracted);
             long firstSize = Files.size(extracted.resolve(NativeLoader.mappedName("weaver")));
 
-            Outcome again = run(backend, classpath(fatJar, extraBindingJar()), cache, null, "extract", null, 60);
+            Outcome again = run(backend, runtimeClasspath(mainJar, classifier), cache, null, "extract", null, 60);
             Assertions.assertEquals(0, again.code, again.output);
             Assertions.assertTrue(again.output.contains("EXTRACT OK"), again.output);
             Assertions.assertEquals(firstSize, Files.size(extracted.resolve(NativeLoader.mappedName("weaver"))));
@@ -88,95 +91,50 @@ public final class NativeLoadCases {
         }
     }
 
-    public static void classifierJarQuery(String backend) throws Exception {
-        Path classifier = requiredFile("weaver.test.classifier.jar");
-        assertJarContainsNatives(classifier);
-        Path work = Files.createTempDirectory("weaver-native-classifier-");
+    public static void missingClassifierJar(String backend) throws Exception {
+        Path mainJar = requiredFile("weaver.test.main.jar");
+        assertJarHasNoNatives(mainJar);
+        Path work = Files.createTempDirectory("weaver-native-missing-");
         try {
-            Path services = work.resolve("services");
-            copyServices(services);
             Path cache = work.resolve("cache");
-            Path data = work.resolve("data");
-            initdb(data);
-            List<Path> cp = new ArrayList<>();
-            cp.add(classifier);
-            cp.addAll(connect17Classes());
-            cp.add(services);
-            Path binding = extraBindingJar();
-            if (binding != null) {
-                cp.add(binding);
-            }
-            Outcome out = run(backend, cp, cache, null, "query", data, 60);
-            assertQuery(out, "bundled");
-            assertExtracted(cache, out);
+            Outcome out = run(backend, runtimeClasspath(mainJar, null), cache, null, "missing", null, 30);
+            Assertions.assertEquals(0, out.code, "JVM did not stay alive\n" + out.output);
+            Assertions.assertTrue(out.output.contains("JVM ALIVE"), out.output);
+            Assertions.assertTrue(out.output.contains("LOAD ERROR"), out.output);
+            String classifier = NativeLoader.requiredClassifier();
+            Assertions.assertTrue(out.output.contains(classifier),
+                    "missing classifier name " + classifier + "\n" + out.output);
+            Assertions.assertTrue(out.output.contains("natives-" + NativeLoader.platformId()), out.output);
         } finally {
             deleteTree(work);
         }
     }
 
     public static void classifierJarOnModulePath(String backend) throws Exception {
+        Path mainJar = requiredFile("weaver.test.main.jar");
         Path classifier = requiredFile("weaver.test.classifier.jar");
         Path work = Files.createTempDirectory("weaver-native-classifier-jpms-");
         try {
-            Path services = work.resolve("services");
-            copyServices(services);
             Path cache = work.resolve("cache");
             Path data = work.resolve("data");
             initdb(data);
             List<String> cmd = baseCommand(backend, cache, null);
-            cmd.set(1, "--enable-native-access=ALL-UNNAMED");
             cmd.add("--module-path");
-            cmd.add(classifier.toString());
+            cmd.add(mainJar.toAbsolutePath() + java.io.File.pathSeparator + classifier.toAbsolutePath());
             cmd.add("--add-modules");
-            cmd.add("ALL-MODULE-PATH");
+            cmd.add("org.weaverdb,ALL-MODULE-PATH");
             cmd.add("-cp");
-            StringBuilder cp = new StringBuilder();
-            for (Path path : connect17Classes()) {
-                if (cp.length() > 0) {
-                    cp.append(java.io.File.pathSeparator);
-                }
-                cp.append(path.toAbsolutePath());
-            }
-            cp.append(java.io.File.pathSeparator).append(services.toAbsolutePath());
+            StringBuilder cp = new StringBuilder(testClasses().toString());
             Path binding = extraBindingJar();
             if (binding != null) {
                 cp.append(java.io.File.pathSeparator).append(binding.toAbsolutePath());
             }
-            cp.append(java.io.File.pathSeparator).append(testClasses());
             cmd.add(cp.toString());
             cmd.add("org.weaverdb.loaderchild.NativeLoadChild");
             cmd.add("query");
             cmd.add(data.toString());
             Outcome out = exec(cmd, 60);
-            assertQuery(out, "bundled");
-            assertExtracted(cache, out);
-        } finally {
-            deleteTree(work);
-        }
-    }
-
-    public static void fatJarOnModulePath(String backend) throws Exception {
-        if (!"jni".equals(backend)) {
-            return;
-        }
-        Path fatJar = requiredFile("weaver.test.fat.jar");
-        Path work = Files.createTempDirectory("weaver-native-jpms-");
-        try {
-            Path cache = work.resolve("cache");
-            Path data = work.resolve("data");
-            initdb(data);
-            List<String> cmd = baseCommand(backend, cache, null);
-            cmd.add("--module-path");
-            cmd.add(fatJar.toString());
-            cmd.add("--add-modules");
-            cmd.add("org.weaverdb");
-            cmd.add("-cp");
-            cmd.add(testClasses().toString());
-            cmd.add("org.weaverdb.loaderchild.NativeLoadChild");
-            cmd.add("query");
-            cmd.add(data.toString());
-            Outcome out = exec(cmd, 60);
-            assertQuery(out, "bundled");
+            assertQuery(out, "classifier");
             assertExtracted(cache, out);
         } finally {
             deleteTree(work);
@@ -197,10 +155,6 @@ public final class NativeLoadCases {
         Path engine = extracted.resolve(NativeLoader.mappedName("weaver"));
         Assertions.assertTrue(Files.isRegularFile(engine), "expected extracted " + engine + "\n" + out.output);
         Assertions.assertTrue(out.output.contains(engine.toAbsolutePath().toString()), out.output);
-        if (!WeaverRuntime.factory().requiresForeignMemory()
-                && System.getProperty("weaver.test.force.ffm") == null) {
-            /* Child backend is selected independently; JNI children print a JNI path. */
-        }
         if (out.output.contains("JNI PATH ") && !out.output.contains("JNI PATH null")) {
             Path jni = extracted.resolve(NativeLoader.mappedName("weaver_jni"));
             Assertions.assertTrue(Files.isRegularFile(jni), "expected extracted " + jni + "\n" + out.output);
@@ -213,10 +167,10 @@ public final class NativeLoadCases {
     }
 
     private static String rootProjectVersion() throws Exception {
-        Path fatJar = requiredFile("weaver.test.fat.jar");
-        try (JarFile jar = new JarFile(fatJar.toFile())) {
+        Path classifier = requiredFile("weaver.test.classifier.jar");
+        try (JarFile jar = new JarFile(classifier.toFile())) {
             var entry = jar.getJarEntry("org/weaverdb/natives/VERSION");
-            Assertions.assertNotNull(entry, "fat jar missing natives VERSION");
+            Assertions.assertNotNull(entry, "classifier jar missing natives VERSION");
             try (InputStream in = jar.getInputStream(entry)) {
                 return new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
             }
@@ -233,11 +187,28 @@ public final class NativeLoadCases {
         }
     }
 
-    private static List<Path> classpath(Path fatJar, Path bindingJar) {
+    private static void assertJarHasNoNatives(Path jarPath) throws Exception {
+        try (JarFile jar = new JarFile(jarPath.toFile())) {
+            var entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                String name = entries.nextElement().getName();
+                Assertions.assertFalse(name.startsWith("org/weaverdb/natives/"),
+                        jarPath + " must stay Java-only, found " + name);
+                Assertions.assertFalse(name.endsWith(".so") || name.endsWith(".dylib"),
+                        jarPath + " must stay Java-only, found " + name);
+            }
+        }
+    }
+
+    private static List<Path> runtimeClasspath(Path mainJar, Path classifier) {
         List<Path> cp = new ArrayList<>();
-        cp.add(fatJar);
-        if (bindingJar != null) {
-            cp.add(bindingJar);
+        cp.add(mainJar);
+        if (classifier != null) {
+            cp.add(classifier);
+        }
+        Path binding = extraBindingJar();
+        if (binding != null) {
+            cp.add(binding);
         }
         return cp;
     }
@@ -252,26 +223,6 @@ public final class NativeLoadCases {
             return Path.of(connect25);
         }
         return null;
-    }
-
-    private static List<Path> connect17Classes() {
-        List<Path> paths = new ArrayList<>();
-        String classes = System.getProperty("weaver.test.connect17.classes");
-        Assertions.assertNotNull(classes, "weaver.test.connect17.classes");
-        for (String entry : classes.split(java.io.File.pathSeparator)) {
-            if (!entry.isBlank()) {
-                paths.add(Path.of(entry));
-            }
-        }
-        return paths;
-    }
-
-    private static void copyServices(Path dest) throws Exception {
-        Path resources = Path.of(requiredProperty("weaver.test.connect17.resources"));
-        Path from = resources.resolve("META-INF/services/org.weaverdb.WeaverRuntimeFactory");
-        Path to = dest.resolve("META-INF/services/org.weaverdb.WeaverRuntimeFactory");
-        Files.createDirectories(to.getParent());
-        Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static void copyBuildLibs(Path dest) throws Exception {
@@ -309,7 +260,7 @@ public final class NativeLoadCases {
     private static List<String> baseCommand(String backend, Path cache, Path override) {
         List<String> cmd = new ArrayList<>();
         cmd.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-            cmd.add("--enable-native-access=org.weaverdb,ALL-UNNAMED");
+        cmd.add("--enable-native-access=org.weaverdb,ALL-UNNAMED");
         cmd.add("-Dweaver.native.backend=" + backend);
         cmd.add("-Dweaver.native.tmpdir=" + cache.toAbsolutePath());
         if (override != null) {
@@ -331,9 +282,8 @@ public final class NativeLoadCases {
     }
 
     /**
-     * Only the test output that contains {@link NativeLoadChild}. The parent
-     * Gradle classpath also has main resources with bundled natives, which
-     * would hide a classifier-jar load.
+     * Only the test output that contains {@code NativeLoadChild}. The parent
+     * Gradle classpath must not leak extra native resources into the child.
      */
     private static Path testClasses() {
         String configured = System.getProperty("weaver.test.child.classpath");

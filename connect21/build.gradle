@@ -44,7 +44,7 @@ tasks.named('test', Test) {
     dependsOn tasks.named('jar')
     doFirst {
         def connect17 = project(':connect17')
-        systemProperty 'weaver.test.fat.jar', connect17.tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+        systemProperty 'weaver.test.main.jar', connect17.tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
         systemProperty 'weaver.test.connect21.jar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
         systemProperty 'weaver.test.connect17.classes', connect17.sourceSets.main.output.classesDirs.asPath
         systemProperty 'weaver.test.connect17.resources', connect17.sourceSets.main.output.resourcesDir.absolutePath
