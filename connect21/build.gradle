@@ -33,9 +33,31 @@ tasks.named('test', Test) {
         includeTestsMatching 'org.weaverdb.TestVersioning'
         includeTestsMatching 'org.weaverdb.WeaverRuntimeSelectionTest'
         includeTestsMatching 'org.weaverdb.DatadirStartupConnect21Test'
+        includeTestsMatching 'org.weaverdb.NativeLoadConnect21Test'
+        includeTestsMatching 'org.weaverdb.NativePlatformConnect21Test'
     }
 
     systemProperty 'java.library.path', layout.projectDirectory.dir('build/weaver/lib').asFile.absolutePath
+    dependsOn project(':connect17').tasks.named('jar')
+    dependsOn project(':connect17').tasks.named('nativesJars')
+    dependsOn project(':connect17').tasks.named('testClasses')
+    dependsOn tasks.named('jar')
+    doFirst {
+        def connect17 = project(':connect17')
+        systemProperty 'weaver.test.main.jar', connect17.tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+        systemProperty 'weaver.test.connect21.jar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+        systemProperty 'weaver.test.connect17.classes', connect17.sourceSets.main.output.classesDirs.asPath
+        systemProperty 'weaver.test.connect17.resources', connect17.sourceSets.main.output.resourcesDir.absolutePath
+        systemProperty 'weaver.test.child.classpath', connect17.sourceSets.test.output.classesDirs.asPath
+        def platform = System.getProperty('os.name').toLowerCase().contains('linux')
+                ? (System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'linux-aarch64' : 'linux-x86_64')
+                : (System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'macos-aarch64' : '')
+        if (platform) {
+            def classifierJar = connect17.layout.buildDirectory.file("libs/weaver-${project.version}-natives-${platform}.jar").get().asFile
+            systemProperty 'weaver.test.classifier.jar', classifierJar.absolutePath
+            systemProperty 'weaver.test.native.platform', platform
+        }
+    }
 
     maxHeapSize = '1G'
     javaLauncher = javaToolchains.launcherFor {

@@ -25,6 +25,7 @@ import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.weaverdb.DBReference;
+import org.weaverdb.NativeLoader;
 import org.weaverdb.WeaverRuntime;
 import org.weaverdb.WeaverRuntimeFactory;
 
@@ -47,6 +48,10 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
     private static final Object LINK_LOCK = new Object();
 
     private static void ensureLinked() {
+        ensureLinked(null);
+    }
+
+    private static void ensureLinked(Properties props) {
         if (initWeaverBackend != null) {
             return;
         }
@@ -54,7 +59,7 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
             if (initWeaverBackend != null) {
                 return;
             }
-            System.loadLibrary("weaver");
+            NativeLoader.loadEngine(props);
             Linker linker = Linker.nativeLinker();
             SymbolLookup lookup = SymbolLookup.loaderLookup();
 
@@ -76,8 +81,8 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
         }
     }
 
-    private static synchronized void init(String database) {
-        ensureLinked();
+    private static synchronized void init(String database, Properties props) {
+        ensureLinked(props);
         try (Arena arena = Arena.ofConfined()) {
             boolean success = (boolean) initWeaverBackend.invokeExact(arena.allocateFrom(database));
             if (!success) {
@@ -161,7 +166,7 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
             vars.append(key).append("=").append(props.getProperty(key)).append(";");
         }
 
-        init(vars.toString());
+        init(vars.toString(), props);
         loaded = true;
     }
 

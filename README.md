@@ -30,7 +30,7 @@ mkdir build_test && cmake -S . -B build_test && cmake --build build_test
 ./gradlew build
 ```
 
-This writes the native libraries to `build_test/weaver/lib` (`libweaver` and `libweaver_jni`) and the `initdb` tool to `build_test/weaver/bin`. The Java jars are written under each module's `build/libs`.
+This writes the native libraries to `build_test/weaver/lib` (`libweaver` and `libweaver_jni`) and the `initdb` tool to `build_test/weaver/bin`. The Java jars are written under each module's `build/libs`. The `connect17` jar (`weaver-1.1.0.jar`) is Java-only. Native libraries for the build platform ship in a classifier jar next to it, for example `weaver-1.1.0-natives-linux-x86_64.jar`.
 
 ### 2. Create a data directory
 
@@ -40,13 +40,13 @@ build_test/weaver/bin/initdb -D "$PWD/testdb"
 
 ### 3. Add the jars
 
-Put `connect17` (`connect17/build/libs/weaver-1.0.2.jar`) on your classpath, plus `connect21` on Java 21 or `connect25` on Java 25 if you want that version's binding. Put the native libraries on `java.library.path`:
+Put `connect17` (`connect17/build/libs/weaver-1.1.0.jar`) and the matching classifier jar (for example `weaver-1.1.0-natives-linux-x86_64.jar`) on your classpath, plus `connect21` on Java 21 or `connect25` on Java 25 if you want that version's binding. The loader extracts the classifier natives on first use. You can still point at a directory of libraries with `-Djava.library.path=...` or `-Dweaver.native.path=...`:
 
 ```sh
-java -cp <jars> -Djava.library.path="$PWD/build_test/weaver/lib" QuickStart
+java -cp <jars> QuickStart
 ```
 
-`WeaverInitializer` picks the right native binding for the running Java version and platform automatically. On Java 25, when the FFM binding is selected, add `--enable-native-access=ALL-UNNAMED`.
+`WeaverInitializer` picks the right native binding for the running Java version and platform automatically. On Java 25, when the FFM binding is selected, add `--enable-native-access=ALL-UNNAMED`. Supported classifier platforms are `natives-linux-x86_64`, `natives-linux-aarch64`, and `natives-macos-aarch64` (glibc on Linux). If the classifier for the current platform is missing, startup fails and names that classifier.
 
 ### 4. Run SQL
 
@@ -168,7 +168,7 @@ The CMake step builds the native engine into `build_test/weaver`. The CMake targ
 
 A single entry point, `./gradlew check`, that builds the native engine and runs the unit and integration tests is on the `cursor/gradle-single-entry-e56d` branch and is not merged into `main` yet. Once merged, it will be the recommended command. See `BUILDING.md` on that branch, which still uses the old module name `pgjava_c` because that branch predates the rename to `connect17`. On `main`, the long crash test can be run with `./gradlew :connect17:indexHeapCrashLong`.
 
-Publish the Java modules to the local repository `build/repo` with `./gradlew publish`. The Maven version is set once, as `version` in the root `build.gradle` (currently `1.0.2`).
+Publish the Java modules to the local repository `build/repo` with `./gradlew publish`. The Maven version is set once, as `version` in the root `build.gradle` (currently `1.1.0`). To pack natives for several platforms into classifier jars, stage them under `natives-staging/<os>-<arch>/` (or `-Pweaver.natives.dir=...`) before the `connect17` `nativesJars` task.
 
 ## Comparison
 

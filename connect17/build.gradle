@@ -39,6 +39,8 @@ java {
     withJavadocJar()
 }
 
+apply from: 'natives.gradle'
+
 tasks.named('test', Test) {
     useJUnitPlatform {
         excludeTags 'crash-long'
@@ -48,11 +50,30 @@ tasks.named('test', Test) {
     // InstallNative initdbs from a copy of build_test/weaver. Load natives from
     // build_test directly so AM OIDs match and the dylib exists before BeforeAll.
     systemProperty 'java.library.path', rootProject.file('build_test/weaver/lib').absolutePath
+    dependsOn tasks.named('jar')
+    dependsOn tasks.named('nativesJars')
     ['weaver.crash.rounds', 'weaver.crash.scenario', 'weaver.crash.seed',
      'weaver.crash.keep', 'weaver.crash.stdlog', 'weaver.crash.clients'].each { key ->
         def value = System.getProperty(key)
         if (value != null) {
             systemProperty key, value
+        }
+    }
+    doFirst {
+        systemProperty 'weaver.test.main.jar', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath
+        systemProperty 'weaver.test.connect17.classes', sourceSets.main.output.classesDirs.asPath
+        systemProperty 'weaver.test.connect17.resources', sourceSets.main.output.resourcesDir.absolutePath
+        systemProperty 'weaver.test.child.classpath', sourceSets.test.output.classesDirs.asPath
+        def platform
+        try {
+            platform = detectWeaverNativePlatform()
+        } catch (GradleException ignored) {
+            platform = ''
+        }
+        if (platform) {
+            def classifierJar = layout.buildDirectory.file("libs/weaver-${project.version}-natives-${platform}.jar").get().asFile
+            systemProperty 'weaver.test.classifier.jar', classifierJar.absolutePath
+            systemProperty 'weaver.test.native.platform', platform
         }
     }
 
