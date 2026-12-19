@@ -573,48 +573,69 @@ GetIndexValue(HeapTuple tuple,
 	if (PointerIsValid(fInfo) && FIgetProcOid(fInfo) != InvalidOid)
 	{
 		int			i;
-		Datum	   *attData = (Datum *) palloc(FIgetnArgs(fInfo) * sizeof(Datum));
-		bool		mustfree[FIgetnArgs(fInfo)];
+		int			nargs = FIgetnArgs(fInfo);
+		Datum	   *attData = (Datum *) palloc(nargs * sizeof(Datum));
+		bool		mustfree[nargs];
 
-		for (i = 0; i < FIgetnArgs(fInfo); i++)
+		for (i = 0; i < nargs; i++)
 		{
-			Form_weaver_attribute attr = hTupDesc->attrs[attrNums[i] - 1];
+			AttrNumber	attnum = attrNums[i];
+			Form_weaver_attribute attr = NULL;
 
-					attData[i] = HeapGetAttr(tuple,
-									  attrNums[i],
-									  hTupDesc,
-									  attNull);
-									  
-				mustfree[i] = false;
+			attData[i] = HeapGetAttr(tuple, attnum, hTupDesc, attNull);
+			mustfree[i] = false;
 
-			if (attr->attstorage == 'e' && !(*attNull) &&
+			/*
+			 * oid is attribute -2 and ctid is -1. They are not stored in
+			 * TupleDesc.attrs, so attrs[attnum - 1] is before the array.
+			 */
+			if (attnum > 0)
+				attr = hTupDesc->attrs[attnum - 1];
+
+			if (attr != NULL && attr->attstorage == 'e' && !(*attNull) &&
 				attr->attlen == -1 && !attr->attbyval &&
 				ISINDIRECT(DatumGetPointer(attData[i]))) {
 				attData[i] = materialize_blob_datum(attData[i]);
 				mustfree[i] = true;
 			}
-			
+
 			if (*attNull)
 				isNull = TRUE;
 		}
 		returnVal = (Datum) fmgr_array_args(FIgetProcOid(fInfo),
-											FIgetnArgs(fInfo),
+											nargs,
 											(char **) attData,
 											&isNull);
-		pfree(attData);
-		for (i = 0; i < FIgetnArgs(fInfo); i++)
+		/*
+		 * Free materialized values before the array that holds them.
+		 * The other order reads attData after pfree.
+		 */
+		for (i = 0; i < nargs; i++)
 		{
-			if ( mustfree[i] ) pfree(DatumGetPointer(attData[i]));
+			if (mustfree[i])
+				pfree(DatumGetPointer(attData[i]));
 		}
+		pfree(attData);
 		*attNull = isNull;
 	}
 	else {
-		Form_weaver_attribute attr = hTupDesc->attrs[attrNums[attOff] - 1];
+		AttrNumber	attnum = attrNums[attOff];
 
-		returnVal = HeapGetAttr(tuple, attrNums[attOff], hTupDesc, attNull);
-		if (!(*attNull) && attr->attlen == -1 && !attr->attbyval &&
-			ISINDIRECT(DatumGetPointer(returnVal)))
-			returnVal = materialize_blob_datum(returnVal);
+		returnVal = HeapGetAttr(tuple, attnum, hTupDesc, attNull);
+		/*
+		 * heap_sysoffset indexes the oid system column (attribute -2).
+		 * attrs[attnum - 1] is not that column. Release loads a NULL
+		 * there and faults; Debug happened to read a mapped word and
+		 * continued. System attributes are fixed-length, not indirect.
+		 */
+		if (attnum > 0 && !(*attNull))
+		{
+			Form_weaver_attribute attr = hTupDesc->attrs[attnum - 1];
+
+			if (attr != NULL && attr->attlen == -1 && !attr->attbyval &&
+				ISINDIRECT(DatumGetPointer(returnVal)))
+				returnVal = materialize_blob_datum(returnVal);
+		}
 	}
 
 

@@ -35,6 +35,7 @@ _WStreamExec
 _WConnectStdIO
 _WDisconnectStdIO
 _initweaverbackend
+_weaver_startup_error
 _isinitialized
 _prepareforshutdown
 _wrapupweaverbackend
