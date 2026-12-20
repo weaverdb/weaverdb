@@ -1066,6 +1066,16 @@ void CommitDBBufferWrites(TransactionId xid, int setstate) {
         
     int             position;
     bool            setxid = true;
+
+    /*
+     * Local buffers are not in the write group. CREATE INDEX writes those
+     * pages with smgrwrite, and a finished page can name a sibling that is
+     * still only in the local pool. Sync them before the writer is signaled
+     * and before this backend stores the xid status. A kill during the sync
+     * then leaves the xid uncommitted. The sync at the end of this function
+     * stays, and writes nothing if the pool is already clean.
+     */
+    LocalBufferSync();
     
     cart = GetCurrentWriteGroup(true);
     

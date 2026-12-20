@@ -58,5 +58,18 @@ void
 HnswWriteBuffer(Relation index, Buffer buf)
 {
 	LockBuffer(index, buf, BUFFER_LOCK_UNLOCK);
-	WriteBuffer(index, buf);
+	/*
+	 * The page is filled and the lock is dropped. An insert that already
+	 * holds the executor section joins that group. Build and vacuum have
+	 * no outer section, so this write is the whole group for the page.
+	 */
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		WriteBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 }

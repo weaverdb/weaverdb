@@ -34,6 +34,7 @@
 #include "access/hash.h"
 #include "miscadmin.h"
 #include "env/freespace.h"
+#include "storage/bufmgr.h"
 #include "storage/smgr.h"
 
 static void _hash_setpagelock(Relation rel, BlockNumber blkno, int access);
@@ -269,7 +270,21 @@ _hash_wrtbuf(Relation rel, Buffer buf)
 	BlockNumber blkno;
 
 	blkno = BufferGetBlockNumber(buf);
-	WriteBuffer(rel, buf);
+	/*
+	 * One finished hash page. An insert that already holds the executor
+	 * section joins that group. A build has no outer section, so this
+	 * write is the whole group for the page. The page is filled and the
+	 * hash lock is dropped after the write, and this section does not wait.
+	 */
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		WriteBuffer(rel, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 	_hash_unsetpagelock(rel, blkno, HASH_WRITE);
 }
 
@@ -283,7 +298,13 @@ _hash_wrtbuf(Relation rel, Buffer buf)
 void
 _hash_wrtnorelbuf(Relation rel, Buffer buf)
 {
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
 	WriteNoReleaseBuffer(rel, buf);
+	if (own_section)
+		EndCriticalIO();
 }
 
 Page
@@ -610,8 +631,16 @@ _hash_splitpage(Relation rel,
 				 * (including the overflow pages) are packed as tightly as
 				 * possible.
 				 */
-				_hash_wrtbuf(rel, obuf);
-				_hash_wrtbuf(rel, nbuf);
+				{
+					bool		own_section = (GetCriticalIODepth() == 0);
+
+					if (own_section)
+						BeginCriticalIO();
+					_hash_wrtbuf(rel, obuf);
+					_hash_wrtbuf(rel, nbuf);
+					if (own_section)
+						EndCriticalIO();
+				}
 				_hash_squeezebucket(rel, metap, obucket);
 				return;
 			}

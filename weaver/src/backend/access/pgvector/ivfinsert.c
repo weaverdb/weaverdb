@@ -191,7 +191,15 @@ InsertTuple(Relation index, Datum *values, bool *isnull, ItemPointer heap_tid)
 
 			/* Unlock previous buffer */
                         LockBuffer(index, buf, BUFFER_NOLOCK);
-			WriteBuffer(index, buf);
+			{
+				bool		own_section = (GetCriticalIODepth() == 0);
+
+				if (own_section)
+					BeginCriticalIO();
+				WriteBuffer(index, buf);
+				if (own_section)
+					EndCriticalIO();
+			}
 
 			/* Prepare new buffer */
 			buf = newbuf;

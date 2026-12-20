@@ -24,6 +24,24 @@
 #include "miscadmin.h"
 #include "utils/syscache.h"
 #include "env/freespace.h"
+#include "storage/bufmgr.h"
+
+/*
+ * One finished GiST page. Callers that already hold a section join it.
+ * A build has no outer section, so this write is the whole group.
+ * The page is already filled, so the section does not wait.
+ */
+static void
+gistwritebuf(Relation rel, Buffer buf)
+{
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
+	WriteBuffer(rel, buf);
+	if (own_section)
+		EndCriticalIO();
+}
 
 /* non-export function prototypes */
 static InsertIndexResult gistdoinsert(Relation r, IndexTuple itup,
@@ -121,7 +139,7 @@ gistbuild(Relation heap,
 	{
 		buffer = ReadBuffer(index, P_NEW);
 		GISTInitBuffer(buffer, F_LEAF);
-		WriteBuffer(index,buffer);
+		gistwritebuf(index,buffer);
 	}
 
 	/* init the tuple descriptors and get set for a heap scan */
@@ -421,7 +439,7 @@ gistdoinsert(Relation r,
 		/* need to do a split */
 		res = gistSplit(r, buffer, stack, itup, giststate);
 		gistfreestack(stack);
-		WriteBuffer(r,buffer);	/* don't forget to release buffer! */
+		gistwritebuf(r,buffer);	/* don't forget to release buffer! */
 		return res;
 	}
 
@@ -433,7 +451,7 @@ gistdoinsert(Relation r,
 	/* add the item and write the buffer */
 	l = gistPageAddItem(giststate, r, page, (Item) itup, IndexTupleSize(itup),
 						off, LP_USED, &tmpdentry, &newtup);
-	WriteBuffer(r,buffer);
+	gistwritebuf(r,buffer);
 
 	/* now expand the page boundary in the parent to include the new child */
 	gistAdjustKeys(r, stack, blk, tmpdentry.pred, tmpdentry.bytes, giststate);
@@ -614,7 +632,7 @@ gistAdjustKeys(Relation r,
 
 			pfree(res);
 		}
-		WriteBuffer(r,b);
+		gistwritebuf(r,b);
 
 		if (centry.pred != datum)
 			pfree(datum);
@@ -821,8 +839,16 @@ gistSplit(Relation r,
 
 	if ((bufblock = BufferGetBlockNumber(buffer)) != GISTP_ROOT)
 		PageRestoreTempPage(left, p);
-	WriteBuffer(r, leftbuf);
-	WriteBuffer(r, rightbuf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		gistwritebuf(r, leftbuf);
+		gistwritebuf(r, rightbuf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	/*
 	 * Okay, the page is split.  We have three things left to do:
@@ -908,7 +934,7 @@ gistentryinserttwo(Relation r, GISTSTACK *stk, IndexTuple ltup,
 	if (gistnospace(p, ltup))
 	{
 		res = gistSplit(r, b, stk->gs_parent, ltup, giststate);
-		WriteBuffer(r, b);			/* don't forget to release buffer!  -
+		gistwritebuf(r, b);			/* don't forget to release buffer!  -
 								 * 01/31/94 */
 		pfree(res);
 		gistdoinsert(r, rtup, giststate);
@@ -918,7 +944,7 @@ gistentryinserttwo(Relation r, GISTSTACK *stk, IndexTuple ltup,
 		gistPageAddItem(giststate, r, p, (Item) ltup,
 						IndexTupleSize(ltup), InvalidOffsetNumber,
 						LP_USED, &tmpentry, &newtup);
-		WriteBuffer(r, b);
+		gistwritebuf(r, b);
 		gistAdjustKeys(r, stk->gs_parent, stk->gs_blk, tmpentry.pred,
 					   tmpentry.bytes, giststate);
 		/* be tidy */
@@ -951,7 +977,7 @@ gistentryinsert(Relation r, GISTSTACK *stk, IndexTuple tup,
 	if (gistnospace(p, tup))
 	{
 		res = gistSplit(r, b, stk->gs_parent, tup, giststate);
-		WriteBuffer(r, b);			/* don't forget to release buffer!  -
+		gistwritebuf(r, b);			/* don't forget to release buffer!  -
 								 * 01/31/94 */
 		return res;
 	}
@@ -960,7 +986,7 @@ gistentryinsert(Relation r, GISTSTACK *stk, IndexTuple tup,
 		res = (InsertIndexResult) palloc(sizeof(InsertIndexResultData));
 		off = gistPageAddItem(giststate, r, p, (Item) tup, IndexTupleSize(tup),
 					   InvalidOffsetNumber, LP_USED, &tmpentry, &newtup);
-		WriteBuffer(r, b);
+		gistwritebuf(r, b);
 		ItemPointerSet(&(res->pointerData), stk->gs_blk, off);
 		gistAdjustKeys(r, stk->gs_parent, stk->gs_blk, tmpentry.pred,
 					   tmpentry.bytes, giststate);
@@ -1001,7 +1027,7 @@ gistnewroot(GISTSTATE *giststate, Relation r, IndexTuple lt, IndexTuple rt)
 		pfree(tmpentry.pred);
 	if (rt != newtup)
 		pfree(newtup);
-	WriteBuffer(r, b);
+	gistwritebuf(r, b);
 }
 
 static void
@@ -1123,7 +1149,7 @@ gistdelete(Relation r, ItemPointer tid)
 
 	PageIndexTupleDelete(page, offnum);
 
-	WriteBuffer(r, buf);
+	gistwritebuf(r, buf);
 
 }
 
