@@ -74,6 +74,10 @@ static int IndirectToDirect(void* userenv, int varType, void *varAdd, int varSiz
 static ConnMgr
 initConnMgr(OpaqueWConn conn) {
     ConnMgr mgr = (WeaverConnectionManager*) WAllocConnectionMemory(conn, sizeof (WeaverConnectionManager));
+    if (mgr == NULL) {
+        return NULL;
+    }
+    memset(mgr, 0x00, sizeof (WeaverConnectionManager));
     pthread_mutex_init(&mgr->control, NULL);
     mgr->refCount = 0;
     mgr->theConn = conn;
@@ -88,7 +92,12 @@ CreateWeaverConnection(const char* name, const char * paslong, const char* conne
         WDestroyConnection(conn);
         return NULL;
     }
-    return initConnMgr(conn);
+    ConnMgr mgr = initConnMgr(conn);
+    if (mgr == NULL) {
+        WDestroyConnection(conn);
+        return NULL;
+    }
+    return mgr;
 }
 
 StmtMgr
@@ -123,26 +132,33 @@ CreateWeaverStmtManager(ConnMgr connection) {
 }
 
 void DestroyWeaverConnection(ConnMgr mgr) {
-    if (mgr == NULL) return;
-    if ( !IsValid(mgr) ) {
+    OpaqueWConn connection;
+
+    if (mgr == NULL) {
+        return;
+    }
+    /*
+     * mgr is allocated in connection->memory. WDestroyConnection deletes
+     * that context, so mgr must not be read or written after that call.
+     * Java keeps nativePointer final and marks the connection closed
+     * before any later call could look at this pointer again.
+     */
+    if (mgr->theConn == NULL) {
         return;
     }
     pthread_mutex_lock(&mgr->control);
-    if (mgr->theConn != NULL) {
-        OpaqueWConn connection = mgr->theConn;
-        /*  it's possible the the owning thread is not the
-         *  destroying thread so to a cancel/join for
-         *  safety's sake.
-         */
-        WCancelAndJoin(connection);
-        pthread_mutex_destroy(&mgr->control);
-        
-        WDestroyConnection(connection);
-        mgr->theConn = NULL;
-        memset(mgr, 0x00, sizeof(WeaverConnectionManager));
-    } else {
+    connection = mgr->theConn;
+    if (connection == NULL) {
         pthread_mutex_unlock(&mgr->control);
+        return;
     }
+    /*
+     * The owning thread may not be the destroying thread, so cancel
+     * and join before tearing the env down.
+     */
+    WCancelAndJoin(connection);
+    pthread_mutex_destroy(&mgr->control);
+    WDestroyConnection(connection);
 }
 
 void DestroyWeaverStmtManager(ConnMgr conn, StmtMgr mgr) {
@@ -184,7 +200,12 @@ CreateSubConnection(ConnMgr parent) {
      */
     if (connection == NULL)
         return NULL;
-    return initConnMgr(connection);
+    ConnMgr mgr = initConnMgr(connection);
+    if (mgr == NULL) {
+        WDestroyConnection(connection);
+        return NULL;
+    }
+    return mgr;
 }
 
 short IsValid(ConnMgr mgr) {
