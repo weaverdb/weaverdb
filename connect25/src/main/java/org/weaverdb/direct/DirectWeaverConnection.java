@@ -340,12 +340,13 @@ class DirectWeaverConnection implements DBReference {
     }
 
     @Override
-    public void cancel() {
+    public synchronized void cancel() {
         /*
          * Callable from another thread while the owner is inside a statement.
-         * WCancel only raises the env flag.
+         * WCancel only raises the env flag. Serialize with close() so cancel
+         * cannot touch the connection after WDestroyConnection.
          */
-        if (nativePointer == null || nativePointer.equals(MemorySegment.NULL)) {
+        if (nativePointer == null || nativePointer.equals(MemorySegment.NULL) || !isOpen.get()) {
             return;
         }
         cancelTransaction();
@@ -824,6 +825,9 @@ class DirectWeaverConnection implements DBReference {
         @Override
         public boolean fetch() throws ExecutionException {
             try (ConnectionGuard.Use ignored = enter()) {
+                if (!isOpen.get()) {
+                    throw new ExecutionException("connection closed");
+                }
                 if (!executed) {
                     execute();
                 }
@@ -875,6 +879,9 @@ class DirectWeaverConnection implements DBReference {
         @Override
         public long execute() throws ExecutionException {
             try (ConnectionGuard.Use ignored = enter()) {
+                if (!isOpen.get()) {
+                    throw new ExecutionException("connection closed");
+                }
                 long processed = 0;
 
                 try {
@@ -899,6 +906,9 @@ class DirectWeaverConnection implements DBReference {
         @Override
         public long command() {
             try (ConnectionGuard.Use ignored = enter()) {
+                if (!isOpen.get()) {
+                    return -1L;
+                }
                 return DirectWeaverConnection.this.getCommandId(link);
             }
         }
