@@ -35,6 +35,7 @@ tasks.named('test', Test) {
         includeTestsMatching 'org.weaverdb.DatadirStartupConnect21Test'
         includeTestsMatching 'org.weaverdb.NativeLoadConnect21Test'
         includeTestsMatching 'org.weaverdb.NativePlatformConnect21Test'
+        includeTestsMatching 'org.weaverdb.JniCloseConnect21Test'
     }
 
     systemProperty 'java.library.path', layout.projectDirectory.dir('build/weaver/lib').asFile.absolutePath

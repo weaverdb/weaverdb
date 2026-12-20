@@ -229,12 +229,14 @@ class BaseWeaverConnection implements DBReference {
     }
 
     @Override
-    public void cancel() throws ExecutionException {
+    public synchronized void cancel() throws ExecutionException {
         /*
          * Callable from another thread while the owner is inside a statement.
-         * The native cancel only raises the env flag.
+         * The native cancel only raises the env flag. Serialize with close()
+         * so cancel cannot enter JNI after DestroyWeaverConnection has freed
+         * the manager.
          */
-        if (nativePointer == 0) {
+        if (nativePointer == 0 || !isOpen.get()) {
             return;
         }
         cancelTransaction();
@@ -328,7 +330,7 @@ class BaseWeaverConnection implements DBReference {
     @Override
     public long transaction() {
         try (ConnectionGuard.Use ignored = enter()) {
-            if (nativePointer == 0) {
+            if (nativePointer == 0 || !isOpen.get()) {
                 return -1L;
             }
             if (transactionId == 0) {
@@ -484,6 +486,9 @@ class BaseWeaverConnection implements DBReference {
         @Override
         public boolean fetch() throws ExecutionException {
             try (ConnectionGuard.Use ignored = enter()) {
+                if (!isOpen.get()) {
+                    throw new ExecutionException("connection closed");
+                }
                 if (!executed) {
                     execute();
                 }
@@ -520,6 +525,9 @@ class BaseWeaverConnection implements DBReference {
         @Override
         public long execute() throws ExecutionException {
             try (ConnectionGuard.Use ignored = enter()) {
+                if (!isOpen.get()) {
+                    throw new ExecutionException("connection closed");
+                }
                 long processed = 0;
 
                 try {
@@ -540,6 +548,9 @@ class BaseWeaverConnection implements DBReference {
         @Override
         public long command() {
             try (ConnectionGuard.Use ignored = enter()) {
+                if (!isOpen.get()) {
+                    return -1L;
+                }
                 return BaseWeaverConnection.this.getCommandId(link);
             }
         }
