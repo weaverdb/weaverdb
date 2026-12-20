@@ -24,6 +24,24 @@
 #include "miscadmin.h"
 #include "utils/geo_decls.h"
 #include "env/freespace.h"
+#include "storage/bufmgr.h"
+
+/*
+ * One finished rtree page. Callers that already hold a section join it.
+ * A build has no outer section, so this write is the whole group.
+ * The page is already filled, so the section does not wait.
+ */
+static void
+rtwritebuf(Relation rel, Buffer buf)
+{
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
+	WriteBuffer(rel, buf);
+	if (own_section)
+		EndCriticalIO();
+}
 
 typedef struct SPLITVEC
 {
@@ -115,7 +133,7 @@ rtbuild(Relation heap,
 		buffer = ReadBuffer(index, P_NEW);
                 if (!BufferIsValid(buffer) ) elog(ERROR,"bad buffer read in rtree");
 		RTInitBuffer(buffer, F_LEAF);
-		WriteBuffer(index, buffer);
+		rtwritebuf(index, buffer);
 	}
 
 	/* init the tuple descriptors and get set for a heap scan */
@@ -362,7 +380,7 @@ rtdoinsert(Relation r, IndexTuple itup, RTSTATE *rtstate)
 		/* need to do a split */
 		res = dosplit(r, buffer, stack, itup, rtstate);
 		freestack(stack);
-		WriteBuffer(r, buffer);	/* don't forget to release buffer! */
+		rtwritebuf(r, buffer);	/* don't forget to release buffer! */
 		return res;
 	}
 
@@ -380,7 +398,7 @@ rtdoinsert(Relation r, IndexTuple itup, RTSTATE *rtstate)
 						LP_USED);
 	}
 
-	WriteBuffer(r, buffer);
+	rtwritebuf(r, buffer);
 
 	datum = (((char *) itup) + sizeof(IndexTupleData));
 
@@ -441,7 +459,7 @@ rttighten(Relation r,
 		}
 		else
 			memmove(oldud, datum, att_size);
-		WriteBuffer(r, b);
+		rtwritebuf(r, b);
 
 		/*
 		 * The user may be defining an index on variable-sized data (like
@@ -576,8 +594,16 @@ dosplit(Relation r,
 
 	if ((bufblock = BufferGetBlockNumber(buffer)) != P_ROOT)
 		PageRestoreTempPage(left, p);
-	WriteBuffer(r, leftbuf);
-	WriteBuffer(r, rightbuf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		rtwritebuf(r, leftbuf);
+		rtwritebuf(r, rightbuf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	/*
 	 * Okay, the page is split.  We have three things left to do:
@@ -662,7 +688,7 @@ rtintinsert(Relation r,
 		rttighten(r, stk->rts_parent, newdatum,
 			   (IndexTupleSize(ltup) - sizeof(IndexTupleData)), rtstate);
 		res = dosplit(r, b, stk->rts_parent, rtup, rtstate);
-		WriteBuffer(r, b);			/* don't forget to release buffer!  -
+		rtwritebuf(r, b);			/* don't forget to release buffer!  -
 								 * 01/31/94 */
 		pfree(res);
 	}
@@ -670,7 +696,7 @@ rtintinsert(Relation r,
 	{
 		PageAddItem(p, (Item) rtup, IndexTupleSize(rtup),
 					PageGetMaxOffsetNumber(p), LP_USED);
-		WriteBuffer(r, b);
+		rtwritebuf(r, b);
 		ldatum = (((char *) ltup) + sizeof(IndexTupleData));
 		rdatum = (((char *) rtup) + sizeof(IndexTupleData));
 		newdatum = (char *) (*fmgr_faddr(&rtstate->unionFn)) (ldatum, rdatum);
@@ -696,7 +722,7 @@ rtnewroot(Relation r, IndexTuple lt, IndexTuple rt)
 				FirstOffsetNumber, LP_USED);
 	PageAddItem(p, (Item) rt, IndexTupleSize(rt),
 				OffsetNumberNext(FirstOffsetNumber), LP_USED);
-	WriteBuffer(r, b);
+	rtwritebuf(r, b);
 }
 
 static void
@@ -968,7 +994,7 @@ rtdelete(Relation r, ItemPointer tid)
 
 	PageIndexTupleDelete(page, offnum);
 
-	WriteBuffer(r, buf);
+	rtwritebuf(r, buf);
 
 	return (char *) NULL;
 }

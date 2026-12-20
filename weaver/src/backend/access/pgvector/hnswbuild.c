@@ -95,7 +95,15 @@ CreateMetaPage(HnswBuildState * buildstate)
 	((PageHeader) page)->pd_lower =
 		((char *) metap + sizeof(HnswMetaPageData)) - (char *) page;
 
-	WriteBuffer(index, buf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		WriteBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 }
 
 /*

@@ -257,7 +257,15 @@ void
 IvfflatCommitBuffer(Relation index, Buffer buff)
 {
 	LockBuffer(index, buff, BUFFER_LOCK_UNLOCK);
-	WriteBuffer(index, buff);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		WriteBuffer(index, buff);
+		if (own_section)
+			EndCriticalIO();
+	}
 }
 
 /*
@@ -280,7 +288,15 @@ IvfflatAppendPage(Relation index, Buffer *buf, Page *page, ForkNumber forkNum)
 
 	/* Commit previous page */
 	LockBuffer(index, *buf, BUFFER_LOCK_UNLOCK);
-	WriteBuffer(index, *buf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		WriteBuffer(index, *buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	*page = BufferGetPage(newbuf);
 	*buf = newbuf;
