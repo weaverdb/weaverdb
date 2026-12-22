@@ -9,6 +9,7 @@
  *-------------------------------------------------------------------------
  */
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 
 #include <errno.h>
@@ -47,6 +48,7 @@ static pthread_key_t   attaches;
 #define INV_TAG_VARCHAR     1043
 #define INV_TAG_JAVA_OBJECT 1830
 #define INV_TAG_NULL        -1
+#define INV_TAG_NEED_MORE   -98   /* Result needs a larger buffer; required size in vlen */
 #define INV_TAG_ERROR       -99   /* Error payload written by Java invoker */
 
 /* FFM upcall-based Java function invoker (set via WRegisterJavaFunctionInvoker).
@@ -400,17 +402,47 @@ CallJavaInvokerWithGrowableResult(
 )
 {
     enum { INITIAL_SIZE = 16384 };   /* 16KB starting point */
+    enum { MAX_RESULT_SIZE = 256 * 1024 * 1024 };
     char  stackBuf[INITIAL_SIZE];
     char *currentBuf = stackBuf;
     int   currentSize = INITIAL_SIZE;
     int   rc;
     int   attempts = 0;
     const int MAX_ATTEMPTS = 4;
+    const char *callArgs = argBlock;
+    int   callArgLen = argLen;
 
     while (attempts < MAX_ATTEMPTS) {
         memset(currentBuf, 0, currentSize);
 
-        rc = fn(cname, mname, mdesc, isStaticFlag, argBlock, argLen, currentBuf, currentSize);
+        rc = fn(cname, mname, mdesc, isStaticFlag, callArgs, callArgLen, currentBuf, currentSize);
+
+        /*
+         * rc == 1 with TAG_NEED_MORE means Java already executed the method,
+         * staged the encoded result on this thread, and wrote the exact
+         * required buffer size into the vlen slot. Grow and drain with
+         * argData=NULL, argDataLen=0 so the Java method is not run twice.
+         */
+        if (rc == 1 && currentSize >= 12
+                && *(int *)currentBuf == 1
+                && *(int *)(currentBuf + 4) == INV_TAG_NEED_MORE) {
+            int needed = *(int *)(currentBuf + 8);
+            if (needed <= currentSize || needed > MAX_RESULT_SIZE) {
+                if (currentBuf != stackBuf) pfree(currentBuf);
+                *resultBufOut = NULL;
+                *resultLenOut = 0;
+                return -2;
+            }
+            if (currentBuf != stackBuf) {
+                pfree(currentBuf);
+            }
+            currentBuf = palloc(needed);
+            currentSize = needed;
+            callArgs = NULL;
+            callArgLen = 0;
+            attempts++;
+            continue;
+        }
 
         /* Inspect what Java wrote to decide if the buffer was big enough.
          * On failure the invoker still writes TAG_ERROR into this buffer.
@@ -418,14 +450,14 @@ CallJavaInvokerWithGrowableResult(
         int written = InspectWrittenResultSize(currentBuf, currentSize);
         bool haveError = ResultLooksLikeError(currentBuf, currentSize);
 
-        if (rc != 0 && !(haveError && written <= currentSize)) {
+        if (rc != 0 && !(haveError && written > 0 && written <= currentSize)) {
             if (currentBuf != stackBuf) pfree(currentBuf);
             *resultBufOut = NULL;
             *resultLenOut = 0;
             return rc;
         }
 
-        if (written <= currentSize) {
+        if (written > 0 && written <= currentSize) {
             /* Success - buffer was sufficient */
             if (currentBuf == stackBuf) {
                 /* Copy to heap so caller can always pfree */
@@ -440,8 +472,14 @@ CallJavaInvokerWithGrowableResult(
         }
 
         /* Buffer was too small — grow and retry */
-        int newSize = written + 4096;   /* give a little extra */
+        int newSize = written > 0 ? written + 4096 : currentSize * 2;
         if (newSize < currentSize * 2) newSize = currentSize * 2;
+        if (newSize <= currentSize || newSize > MAX_RESULT_SIZE) {
+            if (currentBuf != stackBuf) pfree(currentBuf);
+            *resultBufOut = NULL;
+            *resultLenOut = 0;
+            return -2;
+        }
 
         if (currentBuf != stackBuf) {
             pfree(currentBuf);
@@ -461,7 +499,8 @@ CallJavaInvokerWithGrowableResult(
 /*
  * Heuristic to determine how many bytes the Java side actually wanted to write.
  * Looks at the protocol: first 4 bytes = num values, then first value's tag+len.
- * Returns the total bytes that appear to be required for a complete result.
+ * Returns the total bytes that appear to be required for a complete result,
+ * or -1 if the header is malformed.
  */
 static int
 InspectWrittenResultSize(const char *buf, int bufSize)
@@ -472,21 +511,25 @@ InspectWrittenResultSize(const char *buf, int bufSize)
     if (num <= 0) return 4;
 
     long off = 4;
-    int totalNeeded = 4;
+    long totalNeeded = 4;
 
     for (int i = 0; i < num && off + 8 <= bufSize; i++) {
         off += 4;
         int vlen = *(int*)(buf + off); off += 4;
-        totalNeeded = off + vlen;
+        if (vlen < 0)
+            return -1;
+        totalNeeded = off + (long) vlen;
 
-        if (off + vlen > bufSize) {
+        if (totalNeeded > bufSize) {
             /* Java probably wanted to write more */
-            return totalNeeded + 1024;
+            if (totalNeeded > INT_MAX - 1024)
+                return -1;
+            return (int)(totalNeeded + 1024);
         }
-        off += vlen;
+        off = totalNeeded;
     }
 
-    return totalNeeded;
+    return (int) totalNeeded;
 }
 
 static int
@@ -527,25 +570,36 @@ ParseInvokerResultToDatum(const char *buf, int bufLen, Oid returnType, bool *isN
     tag = *(int *)(buf + offset); offset += 4;
     vlen = *(int *)(buf + offset); offset += 4;
 
-    if (tag != INV_TAG_NULL && tag != INV_TAG_ERROR && offset + vlen > bufLen)
+    if (vlen < 0)
+        elog(ERROR, "Java function returned a malformed result length (%d)", vlen);
+
+    if (tag != INV_TAG_NULL && tag != INV_TAG_ERROR && offset + (long) vlen > bufLen)
         elog(ERROR, "Java function returned a truncated result");
 
     switch (tag) {
         case INV_TAG_INT4:
+            if (offset + 4 > bufLen)
+                elog(ERROR, "Java function returned a truncated INT4 result");
             return Int32GetDatum(*(int *)(buf + offset));
         case INV_TAG_INT8:
             {
+                if (offset + 8 > bufLen)
+                    elog(ERROR, "Java function returned a truncated INT8 result");
                 void *data = palloc(8);
                 memcpy(data, buf + offset, 8);
                 return PointerGetDatum(data);
             }
         case INV_TAG_FLOAT8:
             {
+                if (offset + 8 > bufLen)
+                    elog(ERROR, "Java function returned a truncated FLOAT8 result");
                 void *data = palloc(8);
                 memcpy(data, buf + offset, 8);
                 return PointerGetDatum(data);
             }
         case INV_TAG_BOOL:
+            if (offset + 1 > bufLen)
+                elog(ERROR, "Java function returned a truncated BOOL result");
             return CharGetDatum(*(buf + offset) != 0);
         case INV_TAG_TEXT:
         case INV_TAG_VARCHAR:
@@ -567,10 +621,12 @@ ParseInvokerResultToDatum(const char *buf, int bufLen, Oid returnType, bool *isN
             {
                 if (CheckForCancel())
                     elog(ERROR, "Query Cancelled");
-                if (vlen > 0) {
-                    char *msg = palloc(vlen + 1);
-                    memcpy(msg, buf + offset, vlen);
-                    msg[vlen] = '\0';
+                int avail = (offset < bufLen) ? (int)(bufLen - offset) : 0;
+                int copyLen = (vlen < avail) ? vlen : avail;
+                if (copyLen > 0) {
+                    char *msg = palloc(copyLen + 1);
+                    memcpy(msg, buf + offset, copyLen);
+                    msg[copyLen] = '\0';
                     elog(ERROR, "Java function error: %s", msg);
                 }
                 elog(ERROR, "Java function error (no message)");

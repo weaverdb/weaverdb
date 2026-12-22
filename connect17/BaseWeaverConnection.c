@@ -13,6 +13,7 @@
 #include <jni.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "connectionutil.h"
 
@@ -55,7 +56,7 @@ static int transferout(void* arg,int type, void* buff,int run);
 static int pipeout(void* args,int type,void* buff,int run);
 static int pipein(void* args,int type, void* buff,int run);
 static int direct_pipeout(void* args,int type,void* buff,int run);
-static int direct_pipein(void* args,int type,void* buff,int run);
+static int direct_pipein(void* args,int type, void* buff,int run);
 
 #define GETSTMT(pointer) ((StmtMgr)(intptr_t)(pointer))
 
@@ -81,6 +82,9 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_JniWeaverInitializer_init(JNIEnv *
     }
 
     variables = (*env)->GetStringUTFChars(env,jd,NULL);
+    if (variables == NULL) {
+        return;
+    }
 
     bool valid = initweaverbackend(variables);
 
@@ -98,17 +102,23 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_JniWeaverInitializer_init(JNIEnv *
         return;
     }
 
+    if (Cache != NULL) {
+        DropCache(env);
+    }
     Cache = CreateCache(env);
 }
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_JniWeaverInitializer_close(JNIEnv *env,jobject talkerObject)
 {
 /*  shutdown any threads resources still hanging around */
-	if ( prepareforshutdown() ) {
-            shuttingdown = true;
-            wrapupweaverbackend();
-        }
+    if ( prepareforshutdown() ) {
+        shuttingdown = true;
+        wrapupweaverbackend();
+    }
+    if ( Cache != NULL ) {
         DropCache(env);
+        Cache = NULL;
+    }
 }
 
 JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_grabConnection
@@ -220,28 +230,37 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_prepareState
 
 static void setInputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base, CommArgs* userspace)
 {
- 	const char*        varname;
+    const char*        varname;
 
-        jstring theVar = (*env)->GetObjectField(env, userspace->target, Cache->iname);
-        jboolean direct = (*env)->IsInstanceOf(env, userspace->target, Cache->boundinchannel);
+    jstring theVar = (*env)->GetObjectField(env, userspace->target, Cache->iname);
+    if ((*env)->ExceptionCheck(env)) {
+        return;
+    }
+    jboolean direct = (*env)->IsInstanceOf(env, userspace->target, Cache->boundinchannel);
 
-        if ((*env)->IsSameObject(env, theVar, NULL)) {
-            if (!(*env)->ExceptionCheck(env) ) 
-                (*env)->ThrowNew(env,Cache->exception,"bind name is null");
-            return;
-        } else if ((*env)->GetStringLength(env,theVar) > 63) {
-            if (!(*env)->ExceptionCheck(env) ) 
-                (*env)->ThrowNew(env,Cache->exception,"bind name is too long");
-            return;
-        }
+    if ((*env)->IsSameObject(env, theVar, NULL)) {
+        if (!(*env)->ExceptionCheck(env))
+            (*env)->ThrowNew(env, Cache->exception, "bind name is null");
+        return;
+    } else if ((*env)->GetStringUTFLength(env, theVar) > 63) {
+        (*env)->DeleteLocalRef(env, theVar);
+        if (!(*env)->ExceptionCheck(env))
+            (*env)->ThrowNew(env, Cache->exception, "bind name is too long");
+        return;
+    }
 
-	varname = (*env)->GetStringUTFChars(env,theVar,NULL);
+    varname = (*env)->GetStringUTFChars(env, theVar, NULL);
+    if (varname == NULL) {
+        (*env)->DeleteLocalRef(env, theVar);
+        return;
+    }
 
-    LinkInput(conn,base,varname,userspace->linkType,userspace,direct ? direct_pipein : transferin);
+    LinkInput(conn, base, varname, userspace->linkType, userspace, direct ? direct_pipein : transferin);
 
-    (*env)->ReleaseStringUTFChars(env,theVar,varname);
+    (*env)->ReleaseStringUTFChars(env, theVar, varname);
+    (*env)->DeleteLocalRef(env, theVar);
 //  report errors
-	checkError(env, conn, talkerObject, base);
+    checkError(env, conn, talkerObject, base);
 }
 
 static void setOutputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtMgr base, CommArgs* userspace)
@@ -250,66 +269,137 @@ static void setOutputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtM
     jboolean direct = (*env)->IsInstanceOf(env, userspace->target, Cache->boundoutchannel) || 
         (*env)->IsInstanceOf(env, userspace->target, Cache->boundoutreceiver);
 
-    LinkOutput(conn,base,index,userspace->linkType,userspace,direct ? direct_pipeout : transferout);
+    LinkOutput(conn, base, index, userspace->linkType, userspace, direct ? direct_pipeout : transferout);
 
 //  report errors
     checkError(env, conn, talkerObject, base);
 }
 
+#define COMM_STACK_CAPACITY 32
 
 JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_executeStatement
   (JNIEnv *env, jobject talkerObject, jlong linkid, jobjectArray inputs)
 {
     int x;
-//	get proper agent	
+    jlong result = 0;
     ConnMgr conn = getConnMgr(env, talkerObject);
     StmtMgr ref = GETSTMT(linkid);
-    
-     jsize inSize = (*env)->GetArrayLength(env, inputs);
-     CommArgs callData[inSize];
-     for (x=0;x<inSize;x++) {
+    if (conn == NULL || ref == NULL) {
+        return 0;
+    }
+
+    jsize inSize = inputs != NULL ? (*env)->GetArrayLength(env, inputs) : 0;
+    CommArgs stackData[COMM_STACK_CAPACITY];
+    CommArgs *callData = stackData;
+    jsize populated = 0;
+    if (inSize > COMM_STACK_CAPACITY) {
+        callData = (CommArgs *) calloc((size_t) inSize, sizeof(CommArgs));
+        if (callData == NULL) {
+            (*env)->ThrowNew(env, Cache->exception, "out of memory allocating input bindings");
+            return 0;
+        }
+    }
+
+    for (x = 0; x < inSize; x++) {
         jobject instep = (*env)->GetObjectArrayElement(env, inputs, x);
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
         callData[x].env = env;
         callData[x].target = instep;
-        callData[x].linkType = translateType((*env)->CallIntMethod(env, instep, Cache->itypeid));
+        populated = x + 1;
+        jint typeId = (*env)->CallIntMethod(env, instep, Cache->itypeid);
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
+        callData[x].linkType = translateType(typeId);
         setInputLink(env, conn, talkerObject, ref, &callData[x]);
-     }     
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
+    }
 // exec
     if ( Exec(conn, ref) ) {
 // report errors
         checkError(env, conn, talkerObject, ref);
-        return 0;
+        result = 0;
     } else {
-        return Count(ref);
+        result = Count(ref);
     }
+
+cleanup:
+    for (x = 0; x < populated; x++) {
+        if (callData[x].target != NULL) {
+            (*env)->DeleteLocalRef(env, callData[x].target);
+        }
+    }
+    if (callData != stackData) {
+        free(callData);
+    }
+    return result;
 }
 
 JNIEXPORT jboolean JNICALL Java_org_weaverdb_base_BaseWeaverConnection_fetchResults
   (JNIEnv *env, jobject talkerObject,jlong linkid, jobjectArray outputs)
 {
     int x;
-//	get proper agent	
+    jboolean result = JNI_FALSE;
     ConnMgr conn = getConnMgr(env, talkerObject);
     StmtMgr ref = GETSTMT(linkid);
+    if (conn == NULL || ref == NULL) {
+        return JNI_FALSE;
+    }
 
-     jsize inSize = (*env)->GetArrayLength(env, outputs);
-     CommArgs callData[inSize];
-     for (x=0;x<inSize;x++) {
+    jsize inSize = outputs != NULL ? (*env)->GetArrayLength(env, outputs) : 0;
+    CommArgs stackData[COMM_STACK_CAPACITY];
+    CommArgs *callData = stackData;
+    jsize populated = 0;
+    if (inSize > COMM_STACK_CAPACITY) {
+        callData = (CommArgs *) calloc((size_t) inSize, sizeof(CommArgs));
+        if (callData == NULL) {
+            (*env)->ThrowNew(env, Cache->exception, "out of memory allocating output bindings");
+            return JNI_FALSE;
+        }
+    }
+
+    for (x = 0; x < inSize; x++) {
         jobject instep = (*env)->GetObjectArrayElement(env, outputs, x);
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
         callData[x].env = env;
         callData[x].target = instep;
-        callData[x].linkType = translateType((*env)->CallIntMethod(env, instep, Cache->otypeid));
+        populated = x + 1;
+        jint typeId = (*env)->CallIntMethod(env, instep, Cache->otypeid);
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
+        callData[x].linkType = translateType(typeId);
         setOutputLink(env, conn, talkerObject, ref, &callData[x]);
+        if ((*env)->ExceptionCheck(env)) {
+            goto cleanup;
+        }
     }
-//	fetch        
+//	fetch
 //  pass results to java if there are no errors
     if ( Fetch(conn, ref) ) {
 // report errors
         checkError(env, conn, talkerObject, ref);
-        return JNI_FALSE;
+        result = JNI_FALSE;
     } else {
-        return JNI_TRUE;
+        result = JNI_TRUE;
     }
+
+cleanup:
+    for (x = 0; x < populated; x++) {
+        if (callData[x].target != NULL) {
+            (*env)->DeleteLocalRef(env, callData[x].target);
+        }
+    }
+    if (callData != stackData) {
+        free(callData);
+    }
+    return result;
 }
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_cancelTransaction
@@ -398,26 +488,36 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_getTransacti
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_streamExec
   (JNIEnv * env, jobject talkerObject, jstring statement)
-{	
+{
     const char*  state;
     CommArgs     commenv;
-    
+
     commenv.env = env;
     commenv.target = talkerObject;
-    //	get proper agent	
-    ConnMgr base = getConnMgr(env,talkerObject);
-	
-    state = (*env)->GetStringUTFChars(env,statement,NULL);
-                
-    ConnectStdIO(base,&commenv,pipein,pipeout);
+    //	get proper agent
+    ConnMgr base = getConnMgr(env, talkerObject);
+    if (base == NULL) {
+        return;
+    }
+    if (statement == NULL) {
+        (*env)->ThrowNew(env, Cache->exception, "no statement");
+        return;
+    }
+
+    state = (*env)->GetStringUTFChars(env, statement, NULL);
+    if (state == NULL) {
+        return;
+    }
+
+    ConnectStdIO(base, &commenv, pipein, pipeout);
 
     /*
      * StreamExec returns 0 when the statement ran, and non-zero when it
      * failed. The failure is already on the connection; surface it.
      */
-    short rc = StreamExec(base,(char*)state);
+    short rc = StreamExec(base, (char*) state);
 
-    (*env)->ReleaseStringUTFChars(env,statement,state);
+    (*env)->ReleaseStringUTFChars(env, statement, state);
 
     if (rc != 0) {
         checkError(env, base, talkerObject, NULL);
@@ -461,17 +561,39 @@ static jlong reportErrorToJava(JNIEnv* env,jobject talkerObject,jlong code, cons
         if ( !errtxt ) errtxt = "no error text";
         if ( !statetxt ) statetxt = "NOSTATE";
 
-        snprintf(combo,255,"%s: %s -- err: %d",statetxt,errtxt,(int)code);
+        snprintf(combo, sizeof(combo), "%s: %s -- err: %d", statetxt, errtxt, (int)code);
         if ((*env)->IsSameObject(env, existing, NULL)) {
-            (*env)->ThrowNew(env,Cache->exception,combo);
+            (*env)->ThrowNew(env, Cache->exception, combo);
         } else {
-            jthrowable throw = (*env)->NewObject(env,Cache->exception,Cache->ecstor, (*env)->NewStringUTF(env, combo));
-            (*env)->CallVoidMethod(env,throw,Cache->suppressed,existing);
+            /* Clear the pending exception before calling any JNI constructors or methods. */
             (*env)->ExceptionClear(env);
-            (*env)->Throw(env,throw);
+            jstring jmsg = (*env)->NewStringUTF(env, combo);
+            if (jmsg != NULL) {
+                jthrowable throwObj = (*env)->NewObject(env, Cache->exception, Cache->ecstor, jmsg);
+                (*env)->DeleteLocalRef(env, jmsg);
+                if (throwObj != NULL) {
+                    (*env)->CallVoidMethod(env, throwObj, Cache->suppressed, existing);
+                    if ((*env)->ExceptionCheck(env)) {
+                        (*env)->ExceptionClear(env);
+                    }
+                    (*env)->Throw(env, throwObj);
+                    (*env)->DeleteLocalRef(env, throwObj);
+                } else {
+                    if ((*env)->ExceptionCheck(env)) {
+                        (*env)->ExceptionClear(env);
+                    }
+                    (*env)->Throw(env, existing);
+                }
+            } else {
+                if ((*env)->ExceptionCheck(env)) {
+                    (*env)->ExceptionClear(env);
+                }
+                (*env)->Throw(env, existing);
+            }
+            (*env)->DeleteLocalRef(env, existing);
         }
     }
-	
+
     return code;
 }
 
@@ -485,13 +607,17 @@ static int transferin(void* arg,int type, void* buff,int run)
         return PIPING_ERROR;
     }
     jobject value = (*env)->GetObjectField(env, target, Cache->ivalue);
+    if ((*env)->ExceptionCheck(env)) {
+        return PIPING_ERROR;
+    }
 
     if ((*env)->IsSameObject(env,value,NULL)) {
         return NULL_VALUE;
     }
 
     int checkTrunc = PassInValue(env,type,value,buff,run);
-    if (checkTrunc == TRUNCATION_VALUE) {
+    (*env)->DeleteLocalRef(env, value);
+    if (checkTrunc == TRUNCATION_VALUE && !(*env)->ExceptionCheck(env)) {
         (*env)->ThrowNew(env,Cache->truncation,"binary truncation");
     }
 
@@ -524,18 +650,18 @@ static int direct_pipeout(void* arg,int type, void* buff,int run)
     if (type == METANAMETYPE) {
         return PassOutValue(env,type,target, buff, run);
     } else if (buff == NULL) {
-        return (*env)->CallIntMethod(env,target,Cache->pipeout,NULL);
+        int res = (*env)->CallIntMethod(env,target,Cache->pipeout,NULL);
+        return (*env)->ExceptionCheck(env) ? PIPING_ERROR : res;
     } else {
         jobject jb = (*env)->NewDirectByteBuffer(env,buff,run);
 
         if ( jb != NULL ) {
             int len = (*env)->CallIntMethod(env,target,Cache->pipeout,jb);
+            (*env)->DeleteLocalRef(env, jb);
             if ( (*env)->ExceptionCheck(env) ) {
                 return PIPING_ERROR;
-            } else {
-                (*env)->DeleteLocalRef(env, jb);
-                return len;
             }
+            return len;
         } else {
             if ( (*env)->ExceptionCheck(env) ) {
                 return PIPING_ERROR;
@@ -556,21 +682,21 @@ static int direct_pipein(void* arg,int type, void* buff,int run)
     }
 
     if (buff == NULL) {
-    	return (*env)->CallIntMethod(env,target,Cache->pipein,NULL);
+        int res = (*env)->CallIntMethod(env,target,Cache->pipein,NULL);
+        return (*env)->ExceptionCheck(env) ? PIPING_ERROR : res;
     }
 
     jobject jb = (*env)->NewDirectByteBuffer(env,buff,run);
 
     if ( jb != NULL ) {
-    	jint count = (*env)->CallIntMethod(env,target,Cache->pipein,jb);
+        jint count = (*env)->CallIntMethod(env,target,Cache->pipein,jb);
+        (*env)->DeleteLocalRef(env, jb);
 
         if ( (*env)->ExceptionCheck(env) ) {
             return PIPING_ERROR;
-        } else {
-            (*env)->DeleteLocalRef(env, jb);
         }
-        
-    	return count;
+
+        return count;
     } else {
         if ( (*env)->ExceptionCheck(env) ) {
             return PIPING_ERROR;
@@ -590,20 +716,26 @@ static int pipeout(void* args,int type, void* buff,int run)
     }
 
     if (buff == NULL) {
-    	return (*env)->CallIntMethod(env,target,Cache->infoout,NULL);
+        int res = (*env)->CallIntMethod(env,target,Cache->infoout,NULL);
+        return (*env)->ExceptionCheck(env) ? PIPING_ERROR : res;
+    }
+
+    if (run < 0) {
+        return PIPING_ERROR;
     }
 
     jbyteArray jb = (*env)->NewByteArray(env,run);
 
     if ( jb != NULL ) {
-    	(*env)->SetByteArrayRegion(env,jb,0,run,(jbyte*)(buff));
-    	int len = (*env)->CallIntMethod(env,target,Cache->infoout,jb);
+        if (run > 0) {
+            (*env)->SetByteArrayRegion(env,jb,0,run,(jbyte*)(buff));
+        }
+        int len = (*env)->CallIntMethod(env,target,Cache->infoout,jb);
+        (*env)->DeleteLocalRef(env, jb);
         if ( (*env)->ExceptionCheck(env) ) {
             return PIPING_ERROR;
-        } else {
-            (*env)->DeleteLocalRef(env, jb);
-            return len;
         }
+        return len;
     } else {
         if ( (*env)->ExceptionCheck(env) ) {
             return PIPING_ERROR;
@@ -621,19 +753,32 @@ static int pipein(void* args,int type, void* buff,int run)
     if ((*env)->IsSameObject(env,target,NULL)) {
         return PIPING_ERROR;
     }
+
+    if (buff == NULL || run <= 0) {
+        return 0;
+    }
     
     jbyteArray jb = (*env)->NewByteArray(env,run);
 
     if ( jb != NULL ) {
-    	jint count = (*env)->CallIntMethod(env,target,Cache->infoin,jb);
+        jint count = (*env)->CallIntMethod(env,target,Cache->infoin,jb);
         if ( (*env)->ExceptionCheck(env) ) {
+            (*env)->DeleteLocalRef(env, jb);
+            return PIPING_ERROR;
+        }
+        if ( count > run ) {
+            (*env)->DeleteLocalRef(env, jb);
             return PIPING_ERROR;
         }
         if ( count > 0 ) {
             (*env)->GetByteArrayRegion(env,jb,0,count,(jbyte*)(buff));
+            if ( (*env)->ExceptionCheck(env) ) {
+                (*env)->DeleteLocalRef(env, jb);
+                return PIPING_ERROR;
+            }
         }
         (*env)->DeleteLocalRef(env, jb);
-    	return count;
+        return count;
     } else {
         if ( (*env)->ExceptionCheck(env) ) {
             return PIPING_ERROR;
@@ -643,45 +788,50 @@ static int pipein(void* args,int type, void* buff,int run)
 }
 
 static ConnMgr allocateWeaver(JNIEnv* env, jstring username,jstring password,jstring connection) {
-	char pass[256];
-	char name[256];
-	char conn[256];
-        const char* errMsg = NULL;
+    char pass[256];
+    char name[256];
+    char conn[256];
+    const char* errMsg = NULL;
 
-        if (!(*env)->IsSameObject(env, username, NULL) && !(*env)->IsSameObject(env, password, NULL)) {
-            jsize passlen = (*env)->GetStringUTFLength(env,password);
-            jsize namelen = (*env)->GetStringUTFLength(env,username);
-            if (passlen >= 0 && passlen < 255 && namelen >= 0 && namelen < 255) {
-                (*env)->GetStringUTFRegion(env,password,0,passlen,pass);
-                (*env)->GetStringUTFRegion(env,username,0,namelen,name);
-                pass[passlen] = '\0';
-                name[namelen] = '\0';
-            } else {
-                errMsg = "Invalid username or password - too many characters";
-            }
+    pass[0] = '\0';
+    name[0] = '\0';
+    conn[0] = '\0';
+
+    if (!(*env)->IsSameObject(env, username, NULL) && !(*env)->IsSameObject(env, password, NULL)) {
+        jsize passUtflen = (*env)->GetStringUTFLength(env, password);
+        jsize nameUtflen = (*env)->GetStringUTFLength(env, username);
+        if (passUtflen >= 0 && passUtflen < (jsize)(sizeof(pass) - 1)
+                && nameUtflen >= 0 && nameUtflen < (jsize)(sizeof(name) - 1)) {
+            jsize passChars = (*env)->GetStringLength(env, password);
+            jsize nameChars = (*env)->GetStringLength(env, username);
+            (*env)->GetStringUTFRegion(env, password, 0, passChars, pass);
+            (*env)->GetStringUTFRegion(env, username, 0, nameChars, name);
+            pass[passUtflen] = '\0';
+            name[nameUtflen] = '\0';
         } else {
-            name[0] = '\0';
-            pass[0] = '\0';
+            errMsg = "Invalid username or password - too many characters";
         }
+    }
 
-        if (!(*env)->IsSameObject(env, connection, NULL)) {
-            jsize connlen = (*env)->GetStringUTFLength(env,connection);
-            if (connlen >= 0 && connlen < 255) {
-                (*env)->GetStringUTFRegion(env,connection,0,connlen,conn);
-                conn[connlen] = '\0';
-            } else {
-                errMsg = "Invalid database - too many characters";
-            }
+    if (!(*env)->IsSameObject(env, connection, NULL)) {
+        jsize connUtflen = (*env)->GetStringUTFLength(env, connection);
+        if (connUtflen >= 0 && connUtflen < (jsize)(sizeof(conn) - 1)) {
+            jsize connChars = (*env)->GetStringLength(env, connection);
+            (*env)->GetStringUTFRegion(env, connection, 0, connChars, conn);
+            conn[connUtflen] = '\0';
+        } else {
+            errMsg = "Invalid database - too many characters";
         }
+    }
 
-	if (errMsg != NULL) {
-            if (!(*env)->ExceptionOccurred(env) ) {
-                (*env)->ThrowNew(env,Cache->exception,errMsg);
-            }
-            return NULL;
-	}
+    if (errMsg != NULL) {
+        if (!(*env)->ExceptionCheck(env)) {
+            (*env)->ThrowNew(env, Cache->exception, errMsg);
+        }
+        return NULL;
+    }
 
-	return CreateWeaverConnection(name, pass, conn);
+    return CreateWeaverConnection(name, pass, conn);
 }
 
 static int translateType(jint type) {

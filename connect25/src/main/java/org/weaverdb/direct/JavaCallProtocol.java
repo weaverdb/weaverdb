@@ -28,6 +28,7 @@ public final class JavaCallProtocol {
 
     // Special internal tags
     public static final int TAG_NULL       = -1;
+    public static final int TAG_NEED_MORE  = -98;   // Result needs a larger buffer (required byte size in length field)
     public static final int TAG_ERROR      = -99;   // Error reported from Java (message in payload)
 
     // ====================== Arg Block Format (v1) ======================
@@ -106,23 +107,43 @@ public final class JavaCallProtocol {
     }
 
     // =====================================================================
-    // Error support for better exception propagation from Java to C
+    // Error and growth signaling support between Java and C
     // =====================================================================
 
     /**
+     * Writes a TAG_NEED_MORE header informing C of the exact buffer size
+     * required to receive the staged result without re-executing the method.
+     */
+    public static void writeNeedMore(MemorySegment resultOut, int requiredBytes) {
+        if (resultOut == null || resultOut.byteSize() < 12) {
+            return;
+        }
+        writeInt4(resultOut, 0, 1);
+        writeInt4(resultOut, 4, TAG_NEED_MORE);
+        writeInt4(resultOut, 8, requiredBytes);
+    }
+
+    /**
      * Writes an error result into the given buffer using the protocol.
+     * Truncates long error messages to fit the available buffer space.
      * The C side will turn this into a proper elog(ERROR).
      */
     public static void writeError(MemorySegment resultOut, String message) {
+        if (resultOut == null || resultOut.byteSize() < 12) {
+            return;
+        }
         if (message == null) message = "Unknown Java error";
 
         byte[] msgBytes = message.getBytes(StandardCharsets.UTF_8);
+        int maxPayload = (int) Math.min(msgBytes.length, resultOut.byteSize() - 12);
 
         writeInt4(resultOut, 0, 1);
         long off = 4;
         writeInt4(resultOut, off, TAG_ERROR); off += 4;
-        writeInt4(resultOut, off, msgBytes.length); off += 4;
-        writeBytes(resultOut, off, msgBytes);
+        writeInt4(resultOut, off, maxPayload); off += 4;
+        if (maxPayload > 0) {
+            MemorySegment.copy(msgBytes, 0, resultOut, ValueLayout.JAVA_BYTE, off, maxPayload);
+        }
     }
 
 }

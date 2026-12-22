@@ -34,6 +34,7 @@ typedef struct javacache {
     jclass                          doubletype;
     jclass                          booltype;
     jclass                          stringtype;
+    jobject                         utf8charset;
    /*  BaseWeaverConnection fields */
     jfieldID                        nativePointer;
     /*  BoundOutput fields */
@@ -72,6 +73,8 @@ typedef struct javacache {
     jmethodID                        createlong;
     jmethodID                        datevalue;
     jmethodID                        createdate;
+    jmethodID                        createstring;
+    jmethodID                        stringgetbytes;
 } javacache;
 
 javacache* CreateCache(JNIEnv* env);

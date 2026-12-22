@@ -45,6 +45,7 @@ class DirectInput<T> {
     private String column;
     private T value;
     private byte[] cachedBytes;
+    private ExecutionException transferError;
 
     DirectInput(String name, Class<T> type) {
         this.name = name;
@@ -98,14 +99,14 @@ class DirectInput<T> {
             }
             return this.type.write(value, type, var, varSize);
         } catch (ExecutionException ee) {
-
+            this.transferError = ee;
+            return DirectWeaverConnection.TRUNCATION_VALUE;
         }
-        return 0;
     }
     
-    MemorySegment createUpcallStub() {
+    MemorySegment createUpcallStub(Arena arena) {
         MethodHandle target = getTransferFunction().bindTo(this);
-        this.upcall = Linker.nativeLinker().upcallStub(target, DirectWeaverConnection.TRANSFER_DESC, Arena.ofAuto());
+        this.upcall = Linker.nativeLinker().upcallStub(target, DirectWeaverConnection.TRANSFER_DESC, arena);
         return this.upcall;
     }
     
@@ -116,6 +117,7 @@ class DirectInput<T> {
     void set(T value) {
         this.value = value;
         this.cachedBytes = null;
+        this.transferError = null;
     }
     
     T get() {
@@ -129,6 +131,19 @@ class DirectInput<T> {
     void reset() {
         value = null;
         cachedBytes = null;
+        transferError = null;
+    }
+
+    void clearError() {
+        transferError = null;
+    }
+
+    void checkError() throws ExecutionException {
+        ExecutionException err = transferError;
+        transferError = null;
+        if (err != null) {
+            throw err;
+        }
     }
     
     void deactivate() {

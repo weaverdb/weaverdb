@@ -18,6 +18,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.charset.StandardCharsets;
 import org.weaverdb.ExecutionException;
 
 /**
@@ -42,6 +43,7 @@ class DirectOutput<T> {
     private MemorySegment upcall;
     private String column;
     private T value;
+    private ExecutionException transferError;
 
     DirectOutput(int index, Class<T> type) {
         this.index = index;
@@ -63,14 +65,16 @@ class DirectOutput<T> {
             }
             var = var.reinterpret(varSize);
             if (type == DirectWeaverConnection.META) {
-                column = new String(var.toArray(ValueLayout.JAVA_BYTE));
+                column = new String(var.toArray(ValueLayout.JAVA_BYTE), StandardCharsets.UTF_8);
             } else {
                 value = (T)this.type.read(type, var, varSize);
             }
+            return varSize;
         } catch (ExecutionException ee) {
             value = null;
+            transferError = ee;
+            return DirectWeaverConnection.PIPING_ERROR;
         }
-        return varSize;
     }
     
     T get() {
@@ -81,9 +85,9 @@ class DirectOutput<T> {
         this.value = value;
     }
     
-    MemorySegment createUpcallStub() {
+    MemorySegment createUpcallStub(Arena arena) {
         MethodHandle target = getTransferFunction().bindTo(this);
-        this.upcall = Linker.nativeLinker().upcallStub(target, DirectWeaverConnection.TRANSFER_DESC, Arena.ofAuto());
+        this.upcall = Linker.nativeLinker().upcallStub(target, DirectWeaverConnection.TRANSFER_DESC, arena);
         return this.upcall;
     }
     
@@ -101,6 +105,15 @@ class DirectOutput<T> {
     
     void reset() throws ExecutionException {
         value = null;
+        transferError = null;
+    }
+
+    void checkError() throws ExecutionException {
+        ExecutionException err = transferError;
+        transferError = null;
+        if (err != null) {
+            throw err;
+        }
     }
     
     void deactivate() {
