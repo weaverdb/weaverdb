@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="WeaverDB: embedded PostgreSQL-derived SQL plus pgvector, inside your Java or Android app. No server process.">
   <title>WeaverDB: embedded PostgreSQL-derived SQL and vector search for Java and Android</title>
+  <link rel="canonical" href="https://weaverdb.org/">
   <link rel="stylesheet" href="styles.css">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
@@ -27,7 +28,7 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow">Embeddable database engine &middot; BSD-style license</p>
+          <p class="eyebrow">Embeddable database engine &middot; BSD 3-Clause license</p>
           <h1>PostgreSQL-style SQL and vector search, inside your Java or Android app.</h1>
           <p class="lead">WeaverDB is an embeddable, multithreaded database engine derived from PostgreSQL, with pgvector built in. It runs in-process from Java through JNI or FFM. No server process to install or manage.</p>
           <div class="cta">
@@ -36,7 +37,8 @@
           </div>
           <p class="status-note"><span class="dot"></span> Stabilizing: crash-recovery durability work is ongoing. Not production-ready yet.</p>
         </div>
-        <pre class="code hero-code" aria-label="Vector search example"><code><span class="c">// Anonymous connection:</span>
+        <pre class="code hero-code" aria-label="Vector search example"><code><span class="c">// After WeaverInitializer.initialize</span>
+<span class="c">// and initdb. Anonymous connection:</span>
 <span class="c">// no username or password</span>
 <span class="k">try</span> (DBReference conn =
         DBReference.connect(<span class="s">"template1"</span>)) {
@@ -82,12 +84,12 @@
       <div class="wrap">
         <h2>How it works</h2>
         <div class="cards three">
-          <div class="card"><span class="num">1</span><h3>Load the engine</h3><p>One call, <code>WeaverInitializer.initialize(prop)</code>, loads the native library into your JVM or Android process and starts the engine on a data directory created with <code>initdb</code>. The right native binding is picked automatically.</p></div>
-          <div class="card"><span class="num">2</span><h3>Open connections</h3><p>Each <code>DBReference</code> is a connection running on its own thread in the same process. <code>DBReference.connect(database)</code> connects anonymously, with no username or password. Statements take bound inputs and typed outputs.</p></div>
+          <div class="card"><span class="num">1</span><h3>Load the engine</h3><p>One call, <code>WeaverInitializer.initialize(prop)</code>, loads the native library into your JVM or Android process and starts the engine on a data directory created with <code>initdb</code>. The right native binding is picked automatically. On the JVM, native libraries load from a classifier jar, or from <code>weaver.native.path</code> / <code>java.library.path</code>.</p></div>
+          <div class="card"><span class="num">2</span><h3>Open connections</h3><p>Each <code>DBReference</code> is a connection running on its own thread in the same process. <code>DBReference.connect(database)</code> connects anonymously, with no username or password. One native call runs at a time; another thread may use the connection between calls. Statements take bound inputs and typed outputs.</p></div>
           <div class="card"><span class="num">3</span><h3>Query SQL and vectors</h3><p>Store rows and embeddings in the same tables, build HNSW or IVFFlat indexes, and order by L2, cosine or inner-product distance.</p></div>
         </div>
         <ul class="facts">
-          <li>Thread per connection, single writer thread</li>
+          <li>Thread per connection, writer threads</li>
           <li>Write groups with shadow logging for crash safety</li>
           <li>SQL functions written in Java (<code>LANGUAGE 'java'</code>)</li>
           <li>JNI on Java 17+, FFM on Java 25</li>
@@ -121,7 +123,7 @@
               <tr><th>Java access</th><td class="hl">DBReference API, no JDBC yet</td><td>JDBC</td><td>JDBC / Android APIs</td><td>JDBC</td><td>Object API</td></tr>
               <tr><th>Vector search</th><td class="hl">pgvector, HNSW and IVFFlat</td><td>No vector type in documented data types</td><td>Extensions such as sqlite-vec</td><td>Extensions such as pgvector</td><td>On-device vector search</td></tr>
               <tr><th>Android</th><td class="hl">Companion AAR</td><td>Runs on the JVM</td><td>Built into Android</td><td>Server binaries</td><td>Supported</td></tr>
-              <tr><th>License</th><td class="hl">BSD-style</td><td>EPL / MPL</td><td>Public domain</td><td>Apache-2.0</td><td>Apache-2.0 (Java repo)</td></tr>
+              <tr><th>License</th><td class="hl">BSD 3-Clause</td><td>EPL 1.0 / MPL 2.0</td><td>Public domain</td><td>Apache-2.0</td><td>Apache-2.0 Java bindings; native Binary License</td></tr>
             </tbody>
           </table>
         </div>
@@ -137,9 +139,10 @@
             <ul>
               <li>JNI and FFM bindings with battle tests</li>
               <li>pgvector port with HNSW and IVFFlat indexes</li>
+              <li>JVM natives load from per-platform classifier jars</li>
               <li>Android NDK cross-build and a companion AAR project</li>
               <li>Stabilizing: crash-recovery durability fixes in progress</li>
-              <li>No public Maven artifacts yet</li>
+              <li>JVM jars are not on Maven Central. Android <code>org.weaverdb.android:dbhome:1.0.2</code> is published; that AAR is older than weaver_android <code>main</code></li>
             </ul>
           </div>
           <div class="card">
@@ -147,8 +150,8 @@
             <ul>
               <li>Finish crash-recovery durability fixes</li>
               <li>Single Gradle entry point for build and tests</li>
-              <li>Publish to Maven Central</li>
-              <li>Verify 16 KB page-size alignment of the Android AAR</li>
+              <li>Publish JVM artifacts to Maven Central</li>
+              <li>Publish the current Android AAR; Central <code>1.0.2</code> is 4 KB aligned</li>
               <li>Docs, quickstarts and published benchmarks</li>
             </ul>
           </div>
@@ -159,7 +162,7 @@
     <section class="section" id="start">
       <div class="wrap">
         <h2>Getting started</h2>
-        <p class="sub">The same initialization and connection code works on Java 17, 21 and 25 and on Android. No public Maven artifacts yet, so build from source.</p>
+        <p class="sub">The same initialization and connection code works on Java 17, 21 and 25. JVM jars are not on Maven Central, so build from source. Use <code>./gradlew assemble</code> to produce the jars.</p>
         <div class="steps-grid">
           <div class="step">
             <h3><span class="num">1</span> Build</h3>
@@ -169,23 +172,25 @@ cd weaverdb
 mkdir build_test
 cmake -S . -B build_test
 cmake --build build_test
-./gradlew build</code></pre>
-            <p>Needs CMake 4.2.1+, a C99 compiler, bison, flex, and JDK 17+ (JDK 25 for FFM). Linux or macOS.</p>
+./gradlew assemble</code></pre>
+            <p>Needs CMake 4.2.1+, a C99 compiler, bison, flex, and JDK 17, 21 and 25 to assemble every module (JDK 25 for FFM). Linux or macOS aarch64 for the JVM classifier jars.</p>
           </div>
           <div class="step">
             <h3><span class="num">2</span> Create a data directory</h3>
             <pre class="code small"><code>build_test/weaver/bin/initdb \
   -D "$PWD/testdb"</code></pre>
-            <p>Native libraries are in <code>build_test/weaver/lib</code>; put that directory on <code>java.library.path</code>.</p>
+            <p>Native libraries are packed into <code>weaver-1.1.0-natives-linux-x86_64.jar</code> (or the matching classifier). You can still point <code>java.library.path</code> at <code>build_test/weaver/lib</code>.</p>
           </div>
           <div class="step">
             <h3><span class="num">3</span> Add the jars</h3>
-            <pre class="code small"><code>connect17/build/libs/weaver-1.0.2.jar
+            <pre class="code small"><code>connect17/build/libs/weaver-1.1.0.jar
+connect17/build/libs/weaver-1.1.0-
+  natives-linux-x86_64.jar
 <span class="c"># optional, Java 21:</span>
-connect21/build/libs/weaver21-*.jar
+connect21/build/libs/weaver21-1.1.0.jar
 <span class="c"># optional, Java 25:</span>
-connect25/build/libs/weaver25-*.jar</code></pre>
-            <p>Put these on the classpath. <code>WeaverInitializer</code> picks the right native binding automatically.</p>
+connect25/build/libs/weaver25-1.1.0.jar</code></pre>
+            <p>Put these on the classpath. <code>WeaverInitializer</code> picks the right native binding automatically. On Java 25 with FFM, add <code>--enable-native-access=ALL-UNNAMED</code>.</p>
           </div>
         </div>
         <div class="step step-code">
@@ -206,45 +211,23 @@ WeaverInitializer.initialize(prop);
         DBReference.connect(<span class="s">"template1"</span>)) {
     conn.execute(<span class="s">"create table example "</span>
         + <span class="s">"(id int4, name varchar)"</span>);
+    conn.execute(<span class="s">"insert into example "</span>
+        + <span class="s">"values (1, 'Tom')"</span>);
 
-    <span class="k">try</span> (Statement ins = conn.statement(
-            <span class="s">"insert into example (id, name) "</span>
-          + <span class="s">"values ($id, $name)"</span>)) {
-        Input&lt;Integer&gt; id =
-            ins.linkInput(<span class="s">"id"</span>,
-                Integer.<span class="k">class</span>);
-        Input&lt;String&gt; name =
-            ins.linkInput(<span class="s">"name"</span>,
-                String.<span class="k">class</span>);
-        id.set(1);
-        name.set(<span class="s">"Tom"</span>);
-        ins.execute();
-    }
-
-    <span class="k">try</span> (Statement sel = conn.statement(
-            <span class="s">"select id, name from example "</span>
-          + <span class="s">"where id = $id"</span>)) {
-        Output&lt;Integer&gt; id =
-            sel.linkOutput(1,
-                Integer.<span class="k">class</span>);
-        Output&lt;String&gt; name =
-            sel.linkOutput(2,
-                String.<span class="k">class</span>);
-        Input&lt;Integer&gt; selector =
-            sel.linkInput(<span class="s">"id"</span>,
-                Integer.<span class="k">class</span>);
-        selector.set(1);
-        sel.execute();
-        <span class="k">while</span> (sel.fetch()) {
+    <span class="k">try</span> (var rows = FetchSet.builder(conn)
+            .parse(<span class="s">"select id, name "</span>
+                + <span class="s">"from example"</span>)
+            .execute()) {
+        rows.forEach(r -&gt;
             System.out.println(
-                id.get() + <span class="s">": "</span> + name.get());
-        }
+                r.get(0).get() + <span class="s">": "</span>
+                    + r.get(1).get()));
     }
 }
 
 WeaverInitializer.forceShutdown();</code></pre>
         </div>
-        <p class="android-note"><strong>Android:</strong> the AAR is built from the companion repository <a href="https://github.com/weaverdb/weaver_android">weaver_android</a> (no Maven coordinates yet). Android uses the same <code>WeaverInitializer.initialize(prop)</code> call and the same anonymous <code>DBReference.connect(database)</code> as the JVM.</p>
+        <p class="android-note"><strong>Android:</strong> the AAR is built from <a href="https://github.com/weaverdb/weaver_android">weaver_android</a>. Current main requires minSdk 34 and uses <code>DBHome</code> plus the same <code>DBReference</code> API. Maven Central currently has the older <code>org.weaverdb.android:dbhome:1.0.2</code> AAR (minSdk 27, 4 KB ELF alignment). weaver_android main says the current AAR is not on Central yet. Its submodule is WeaverDB 1.0.2, not current WeaverDB 1.1.0.</p>
 
       </div>
     </section>
@@ -252,8 +235,8 @@ WeaverInitializer.forceShutdown();</code></pre>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span>WeaverDB by Myron Scott &middot; BSD-style license, with PostgreSQL / UC Berkeley notices</span>
-      <span><a href="https://github.com/weaverdb/weaverdb">github.com/weaverdb/weaverdb</a> &middot; <a href="https://www.postgresql.org">PostgreSQL</a> &middot; <a href="https://github.com/pgvector/pgvector">pgvector</a></span>
+      <span>WeaverDB by Myron Scott &middot; BSD 3-Clause license, with PostgreSQL / UC Berkeley notices</span>
+      <span><a href="https://weaverdb.org/">weaverdb.org</a> &middot; <a href="https://github.com/weaverdb/weaverdb">github.com/weaverdb/weaverdb</a> &middot; <a href="https://www.postgresql.org">PostgreSQL</a> &middot; <a href="https://github.com/pgvector/pgvector">pgvector</a></span>
     </div>
   </footer>
 </body>
