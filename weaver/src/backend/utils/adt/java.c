@@ -590,14 +590,24 @@ ParseInvokerResultToDatum(const char *buf, int bufLen, Oid returnType, bool *isN
 void SetJavaObjectLoader(const char* l) {
     JNIEnv* jenv;
 
-    GetJavaEnv(&jenv);
-    
     if ( l != NULL ) loader = strdup(l);
+    if (jvm == NULL) {
+        return;
+    }
+
+    GetJavaEnv(&jenv);
+
     if (loader_class != NULL) {
         (*jenv)->DeleteGlobalRef(jenv, loader_class);
     }
 
-    loader_class = (*jenv)->NewGlobalRef(jenv, (*jenv)->FindClass(jenv, loader));
+    jclass local_loader = (*jenv)->FindClass(jenv, loader);
+    if (local_loader == NULL) {
+        loader_class = NULL;
+        return;
+    }
+    loader_class = (*jenv)->NewGlobalRef(jenv, local_loader);
+    (*jenv)->DeleteLocalRef(jenv, local_loader);
     loader_out = (*jenv)->GetStaticMethodID(jenv, loader_class, "java_out", "([B)Ljava/lang/Object;");
     loader_in = (*jenv)->GetStaticMethodID(jenv, loader_class, "java_in", "(Ljava/lang/Object;)[B");
     loader_text_in = (*jenv)->GetStaticMethodID(jenv, loader_class, "java_text_in", "(Ljava/lang/String;)[B");
@@ -610,7 +620,11 @@ int
 GetJavaEnv(JNIEnv** env)
 {
         jint result;
-        
+
+        if (jvm == NULL) {
+            elog(ERROR, "JNI JavaVM is not initialized");
+        }
+
         result = (*jvm)->GetEnv(jvm, (void**)env, WEAVER_JNI_VERSION);
         if (result == JNI_EDETACHED) {
             result = (*jvm)->AttachCurrentThread(jvm, (void**)env, NULL);

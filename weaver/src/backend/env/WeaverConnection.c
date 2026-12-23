@@ -136,6 +136,7 @@ WCreateConnection(const char *tName, const char *pass, const char *conn) {
     Env*     env;
 
     if (!isinitialized()) return NULL;
+    if (conn == NULL) return NULL;
 
     env = CreateEnv(NULL);
     if ( env == NULL ) {
@@ -211,9 +212,15 @@ WCreateConnection(const char *tName, const char *pass, const char *conn) {
                 Datum dpass = SysCacheGetAttr(SHADOWNAME, ht, Anum_weaver_shadow_passwd, &isNull);
                 if (!isNull) {
                     char cpass[64];
-                    memset(cpass,0x00,64);
-                    strncpy(cpass, (char *) DatumGetPointer(dpass + 4), (*(int *) dpass) - 4);
-                    winner = (strcmp(pass, cpass) == 0);
+                    int stored_len = VARSIZE(dpass) - VARHDRSZ;
+                    if (stored_len < 0)
+                        stored_len = 0;
+                    if (stored_len >= (int) sizeof(cpass))
+                        stored_len = (int) sizeof(cpass) - 1;
+                    memset(cpass, 0x00, sizeof(cpass));
+                    if (stored_len > 0)
+                        memcpy(cpass, VARDATA(dpass), (size_t) stored_len);
+                    winner = (pass != NULL && strcmp(pass, cpass) == 0);
                     if (!winner) {
                         strncpy(connection->env->errortext, "user password does not match", 255);
                         sqlError = 1702;
@@ -237,6 +244,10 @@ WCreateConnection(const char *tName, const char *pass, const char *conn) {
     }
 
     connection->stage = TRAN_INVALID;
+    pthread_mutex_init(&connection->child_lock, NULL);
+    connection->parent = NULL;
+    connection->child_count = 0;
+    connection->thread_owner = pthread_self();
 
     if (sqlError == 0) {
         connection->validFlag = 1;
@@ -245,9 +256,6 @@ WCreateConnection(const char *tName, const char *pass, const char *conn) {
 
         SetPgUserName(connection->name);
         SetUserId();
-        pthread_mutex_init(&connection->child_lock, NULL);
-        connection->parent = NULL;
-        connection->thread_owner = pthread_self();
     } else {
         connection->validFlag = 0;
         strncpy(connection->env->state, "DISCONNECTED", 39);
@@ -265,6 +273,10 @@ WCreateSubConnection(OpaqueWConn parent) {
     int sqlError = 0;
     WConn connection = NULL;
     Env*              env;
+
+    if (parent == NULL) {
+        return NULL;
+    }
 
     if (parent->parent != NULL) {
         sqlError = 99;
@@ -298,6 +310,8 @@ WCreateSubConnection(OpaqueWConn parent) {
     connection->transaction_owner = 0;
     connection->plan = NULL;
     connection->inselect = NULL;
+    connection->child_count = 0;
+    connection->child_trans = 0;
     connection->memory = AllocSetContextCreate(GetEnvMemoryContext(),
 						    "Connection",
 						    ALLOCSET_DEFAULT_MINSIZE,
@@ -314,6 +328,7 @@ WCreateSubConnection(OpaqueWConn parent) {
 
     InitThread(NORMAL_THREAD);
     if ( !CallableInitInvalidationState() ) {
+        pthread_mutex_destroy(&connection->child_lock);
         DestroyThread();
         SetEnv(NULL);
         DestroyEnv(env);
@@ -328,7 +343,7 @@ WCreateSubConnection(OpaqueWConn parent) {
 
     pthread_mutex_lock(&parent->child_lock);
     connection->parent = parent;
-    connection->child_count++;
+    parent->child_count++;
     pthread_mutex_unlock(&parent->child_lock);
 
     SetEnv(NULL);
@@ -375,6 +390,8 @@ WDestroyConnection(OpaqueWConn conn) {
         if (WDisposeConnection(conn) != 0)
             return 0;
     }
+
+    pthread_mutex_destroy(&conn->child_lock);
 
     if (conn->env != NULL) {
         DestroyEnv(conn->env);
@@ -437,6 +454,7 @@ WPrepareStatement(OpaqueWConn conn, const char *smt) {
     if ( connection->stage == TRAN_ABORTONLY ) {
         err = 456;
         SetError(connection, err, "CONTEXT", "context not valid, an error has already occurred");
+        return NULL;
     }
 
     if (CheckThreadContext(conn)) {

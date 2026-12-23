@@ -88,7 +88,7 @@ extern bool             DelegatedIndexBuild;
 extern bool             FastIndexBuild;
 
 static int					exclusive_lock = -1;
-static char					lock_name[255];
+static char					lock_name[MAXPGPATH];
 
 static HTAB*        properties;
 
@@ -119,9 +119,16 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
 #ifdef USEGC
         GC_INIT();
 #endif
+        if (vars == NULL)
+            vars = "";
         tofree = cursor = strdup(vars);
 
         pthread_mutex_lock(&init_lock);
+        if (initialized) {
+            pthread_mutex_unlock(&init_lock);
+            free(tofree);
+            return true;
+        }
         startup_error[0] = '\0';
 
 	char*  output = getenv("WEAVER_LOGFILE");
@@ -310,10 +317,9 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
                 set_startup_error("%s Run initdb to create a database for this version of WeaverDB.", reason);
                 elog(NOTICE, "%s", startup_error);
                 free(reason);
-                pthread_mutex_unlock(&init_lock);
                 release_lockfile();
-                free(tofree);
-                return FALSE;
+                SetEnv(NULL);
+                return fail_startup(tofree, owned_datadir);
         }
 
 	GetRawDatabaseInfo(dbname,&GetEnv()->DatabaseId, datpath);
@@ -328,16 +334,13 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
                 set_startup_error("Database system not found. Data directory '%s' does not exist. Run initdb to create a database.",
                         DataDir != NULL ? DataDir : "(not set)");
                 elog(NOTICE, "%s", startup_error);
-                pthread_mutex_unlock(&init_lock);
                 release_lockfile();
-                free(tofree);
-                return FALSE;
+                SetEnv(NULL);
+                return fail_startup(tofree, owned_datadir);
         }
 
-	strncpy(datpath,DataDir,strlen(DataDir));
-	strncpy(datpath+strlen(DataDir),(char*)"/base/",6);
-
-	strncpy(datpath+strlen(DataDir)+6,dbname,strlen(dbname));
+	snprintf(datpath, sizeof(datpath), "%s%cbase%c%s",
+				 DataDir, SEP_CHAR, SEP_CHAR, dbname);
 
 	snprintf(control, MAXPGPATH, "%s%cweaver_control",
 				 DataDir, SEP_CHAR);
@@ -428,21 +431,29 @@ if ( master ) {
 	char		un[255];
         uid_t		uid;
         struct passwd*		uinfo;
+        const char*		uname = NULL;
         memset(un,0,sizeof(un));
 #ifndef NOCUSERID
 	cuserid(un);
 #else
         if ( strlen(un) == 0 ) {
             uid = getuid();
-            uinfo = getpwuid(uid);
-            strncpy(un,uinfo->pw_name,sizeof(un));
-            uid = getuid();
             if ( uid > 0 ) {
                 uinfo = getpwuid(uid);
-                strncpy(un,uinfo->pw_name,sizeof(un));     
-            } else {
-                strncpy(un,getenv("LOGNAME"),sizeof(un));
+                if ( uinfo != NULL && uinfo->pw_name != NULL && uinfo->pw_name[0] != '\0' )
+                    uname = uinfo->pw_name;
             }
+            if ( uname == NULL ) {
+                const char *logname = getenv("LOGNAME");
+                if ( logname != NULL && logname[0] != '\0' )
+                    uname = logname;
+            }
+            if ( uname == NULL ) {
+                uinfo = getpwuid(uid);
+                if ( uinfo != NULL && uinfo->pw_name != NULL && uinfo->pw_name[0] != '\0' )
+                    uname = uinfo->pw_name;
+            }
+            snprintf(un, sizeof(un), "%s", uname != NULL ? uname : "weaver");
         }
 #endif
 
@@ -544,20 +555,29 @@ GetProcessorCount() {
     if ( prop != NULL ) {
         procs = atoi(prop);
     } else {
+        long online = sysconf(_SC_NPROCESSORS_ONLN);
+        if (online > 0) {
+            procs = (int) online;
+        }
 #ifdef SUNOS
-        psetid_t  pset;
-        procs = sysconf(_SC_NPROCESSORS_ONLN);
-        if (pset_bind(PS_QUERY, P_PID, getpid(), &pset) == 0) {
-         if (pset != PS_NONE) {
-           uint_t pset_cpus;
-           if (pset_info(pset, NULL, &pset_cpus, NULL) == 0) {
-                procs = pset_cpus;
-           }
-         }
-       }
+        {
+            psetid_t  pset;
+            if (pset_bind(PS_QUERY, P_PID, getpid(), &pset) == 0) {
+                if (pset != PS_NONE) {
+                    uint_t pset_cpus;
+                    if (pset_info(pset, NULL, &pset_cpus, NULL) == 0 && pset_cpus > 0) {
+                        procs = pset_cpus;
+                    }
+                }
+            }
+        }
 #endif
     }
-    
+
+    if (procs < 1) {
+        procs = 1;
+    }
+
     return procs;
 }
 
@@ -754,7 +774,22 @@ checklockfile(void)
 
 			{
 				pid_t		owner = (pid_t) atoi(check);
-				pid_t		group = getpgid(owner);
+				pid_t		group;
+
+				/*
+				 * An empty or truncated LOCK file parses as 0, and
+				 * getpgid(0) returns this process's own group. Treat
+				 * non-positive PIDs as stale rather than self-blocking.
+				 */
+				if (owner <= 0)
+				{
+					close(exclusive_lock);
+					unlink(lock_name);
+					exclusive_lock = -1;
+					continue;
+				}
+
+				group = getpgid(owner);
 
 				if (group < 0 && errno == ESRCH)
 				{
