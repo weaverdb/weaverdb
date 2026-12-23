@@ -39,7 +39,7 @@ typedef struct WeaverConnectionManager {
     OpaqueWConn theConn;
     long transactionId;
     int refCount;
-    StmtMgr statements[MAX_STATEMENTS];
+    StmtMgr statements;
     pthread_mutex_t control;
 } WeaverConnectionManager;
 
@@ -56,6 +56,8 @@ typedef struct WeaverStmtManager {
 
     short input_slots;
     short output_slots;
+
+    StmtMgr next;
 } WeaverStmtManager;
 
 static Output GetLink(ConnMgr, StmtMgr mgr, int index, short type);
@@ -80,6 +82,7 @@ initConnMgr(OpaqueWConn conn) {
     memset(mgr, 0x00, sizeof (WeaverConnectionManager));
     pthread_mutex_init(&mgr->control, NULL);
     mgr->refCount = 0;
+    mgr->statements = NULL;
     mgr->theConn = conn;
     mgr->transactionId = 0L;
     return mgr;
@@ -106,24 +109,24 @@ CreateWeaverStmtManager(ConnMgr connection) {
 
     pthread_mutex_lock(&connection->control);
     if (WIsValidConnection(connection->theConn)) {
-        if (connection->refCount < MAX_STATEMENTS) {
-            mgr = (StmtMgr) WAllocConnectionMemory(connection->theConn, sizeof (WeaverStmtManager));
-            if (mgr != NULL) {
-                connection->statements[connection->refCount++] = mgr;
+        mgr = (StmtMgr) WAllocConnectionMemory(connection->theConn, sizeof (WeaverStmtManager));
+        if (mgr != NULL) {
+            mgr->next = connection->statements;
+            connection->statements = mgr;
+            connection->refCount++;
 
-                mgr->statement = NULL;
+            mgr->statement = NULL;
 
-                mgr->errorlevel = 0;
-                mgr->commandId = 0;
+            mgr->errorlevel = 0;
+            mgr->commandId = 0;
 
-                memset(&mgr->errordelegate, 0x00, sizeof (Error));
+            memset(&mgr->errordelegate, 0x00, sizeof (Error));
 
-                mgr->input_slots = 0;
-                mgr->output_slots = 0;
+            mgr->input_slots = 0;
+            mgr->output_slots = 0;
 
-                mgr->inputLog = NULL;
-                mgr->outputLog = NULL;
-            }
+            mgr->inputLog = NULL;
+            mgr->outputLog = NULL;
         }
     }
     pthread_mutex_unlock(&connection->control);
@@ -164,7 +167,7 @@ void DestroyWeaverConnection(ConnMgr mgr) {
 }
 
 void DestroyWeaverStmtManager(ConnMgr conn, StmtMgr mgr) {
-    int x;
+    StmtMgr *cursor;
     if (mgr == NULL) return;
 
     if ( !IsValid(conn) ) {
@@ -173,13 +176,14 @@ void DestroyWeaverStmtManager(ConnMgr conn, StmtMgr mgr) {
 
     pthread_mutex_lock(&conn->control);
 
-    for (x = 0; x < conn->refCount; x++) {
-        if (mgr == conn->statements[x]) {
+    cursor = &conn->statements;
+    while (*cursor != NULL) {
+        if (*cursor == mgr) {
+            *cursor = mgr->next;
             conn->refCount -= 1;
-            conn->statements[x] = conn->statements[conn->refCount];
-            conn->statements[conn->refCount] = NULL;
             break;
         }
+        cursor = &(*cursor)->next;
     }
 
     if (mgr->inputLog != NULL) WFreeMemory(conn->theConn, mgr->inputLog);

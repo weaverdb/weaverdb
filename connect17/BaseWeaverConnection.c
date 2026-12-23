@@ -13,7 +13,6 @@
 #include <jni.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "connectionutil.h"
 
@@ -275,13 +274,12 @@ static void setOutputLink(JNIEnv* env, ConnMgr conn, jobject talkerObject, StmtM
     checkError(env, conn, talkerObject, base);
 }
 
-#define COMM_STACK_CAPACITY 32
+#define COMM_STACK_CAPACITY 64
 
 JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_executeStatement
   (JNIEnv *env, jobject talkerObject, jlong linkid, jobjectArray inputs)
 {
     int x;
-    jlong result = 0;
     ConnMgr conn = getConnMgr(env, talkerObject);
     StmtMgr ref = GETSTMT(linkid);
     if (conn == NULL || ref == NULL) {
@@ -289,61 +287,43 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_executeState
     }
 
     jsize inSize = inputs != NULL ? (*env)->GetArrayLength(env, inputs) : 0;
-    CommArgs stackData[COMM_STACK_CAPACITY];
-    CommArgs *callData = stackData;
-    jsize populated = 0;
     if (inSize > COMM_STACK_CAPACITY) {
-        callData = (CommArgs *) calloc((size_t) inSize, sizeof(CommArgs));
-        if (callData == NULL) {
-            (*env)->ThrowNew(env, Cache->exception, "out of memory allocating input bindings");
-            return 0;
-        }
+        (*env)->ThrowNew(env, Cache->exception, "too many input bindings");
+        return 0;
     }
 
+    CommArgs callData[COMM_STACK_CAPACITY];
     for (x = 0; x < inSize; x++) {
         jobject instep = (*env)->GetObjectArrayElement(env, inputs, x);
         if ((*env)->ExceptionCheck(env)) {
-            goto cleanup;
+            return 0;
         }
         callData[x].env = env;
         callData[x].target = instep;
-        populated = x + 1;
         jint typeId = (*env)->CallIntMethod(env, instep, Cache->itypeid);
         if ((*env)->ExceptionCheck(env)) {
-            goto cleanup;
+            return 0;
         }
         callData[x].linkType = translateType(typeId);
         setInputLink(env, conn, talkerObject, ref, &callData[x]);
         if ((*env)->ExceptionCheck(env)) {
-            goto cleanup;
+            return 0;
         }
     }
 // exec
     if ( Exec(conn, ref) ) {
 // report errors
         checkError(env, conn, talkerObject, ref);
-        result = 0;
+        return 0;
     } else {
-        result = Count(ref);
+        return Count(ref);
     }
-
-cleanup:
-    for (x = 0; x < populated; x++) {
-        if (callData[x].target != NULL) {
-            (*env)->DeleteLocalRef(env, callData[x].target);
-        }
-    }
-    if (callData != stackData) {
-        free(callData);
-    }
-    return result;
 }
 
 JNIEXPORT jboolean JNICALL Java_org_weaverdb_base_BaseWeaverConnection_fetchResults
   (JNIEnv *env, jobject talkerObject,jlong linkid, jobjectArray outputs)
 {
     int x;
-    jboolean result = JNI_FALSE;
     ConnMgr conn = getConnMgr(env, talkerObject);
     StmtMgr ref = GETSTMT(linkid);
     if (conn == NULL || ref == NULL) {
@@ -351,33 +331,27 @@ JNIEXPORT jboolean JNICALL Java_org_weaverdb_base_BaseWeaverConnection_fetchResu
     }
 
     jsize inSize = outputs != NULL ? (*env)->GetArrayLength(env, outputs) : 0;
-    CommArgs stackData[COMM_STACK_CAPACITY];
-    CommArgs *callData = stackData;
-    jsize populated = 0;
     if (inSize > COMM_STACK_CAPACITY) {
-        callData = (CommArgs *) calloc((size_t) inSize, sizeof(CommArgs));
-        if (callData == NULL) {
-            (*env)->ThrowNew(env, Cache->exception, "out of memory allocating output bindings");
-            return JNI_FALSE;
-        }
+        (*env)->ThrowNew(env, Cache->exception, "too many output bindings");
+        return JNI_FALSE;
     }
 
+    CommArgs callData[COMM_STACK_CAPACITY];
     for (x = 0; x < inSize; x++) {
         jobject instep = (*env)->GetObjectArrayElement(env, outputs, x);
         if ((*env)->ExceptionCheck(env)) {
-            goto cleanup;
+            return JNI_FALSE;
         }
         callData[x].env = env;
         callData[x].target = instep;
-        populated = x + 1;
         jint typeId = (*env)->CallIntMethod(env, instep, Cache->otypeid);
         if ((*env)->ExceptionCheck(env)) {
-            goto cleanup;
+            return JNI_FALSE;
         }
         callData[x].linkType = translateType(typeId);
         setOutputLink(env, conn, talkerObject, ref, &callData[x]);
         if ((*env)->ExceptionCheck(env)) {
-            goto cleanup;
+            return JNI_FALSE;
         }
     }
 //	fetch
@@ -385,21 +359,10 @@ JNIEXPORT jboolean JNICALL Java_org_weaverdb_base_BaseWeaverConnection_fetchResu
     if ( Fetch(conn, ref) ) {
 // report errors
         checkError(env, conn, talkerObject, ref);
-        result = JNI_FALSE;
+        return JNI_FALSE;
     } else {
-        result = JNI_TRUE;
+        return JNI_TRUE;
     }
-
-cleanup:
-    for (x = 0; x < populated; x++) {
-        if (callData[x].target != NULL) {
-            (*env)->DeleteLocalRef(env, callData[x].target);
-        }
-    }
-    if (callData != stackData) {
-        free(callData);
-    }
-    return result;
 }
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_cancelTransaction
@@ -561,7 +524,7 @@ static jlong reportErrorToJava(JNIEnv* env,jobject talkerObject,jlong code, cons
         if ( !errtxt ) errtxt = "no error text";
         if ( !statetxt ) statetxt = "NOSTATE";
 
-        snprintf(combo, sizeof(combo), "%s: %s -- err: %d", statetxt, errtxt, (int)code);
+        snprintf(combo,255,"%s: %s -- err: %d",statetxt,errtxt,(int)code);
         if ((*env)->IsSameObject(env, existing, NULL)) {
             (*env)->ThrowNew(env, Cache->exception, combo);
         } else {
