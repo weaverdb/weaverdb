@@ -30,6 +30,7 @@
  */
 
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 #include <sys/time.h>
 #include <signal.h>
@@ -1631,7 +1632,7 @@ void ShutdownDBWriter(void) {
     }
     /* now destroy all the write groups  */
     {
-        WriteGroup     target = GetNextTarget(NULL);
+        WriteGroup     target = log_group;
         
         while (target != NULL) {
             target = DestroyWriteGroup(target);
@@ -1718,7 +1719,11 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
             ) ||
             ( forcommit && cart->numberOfTrans == maxtrans )
           ) {
+        bool wasCurrent = (cart == log_group);
         UnlockWriteGroup(cart);
+        if (wasCurrent) {
+            sched_yield();
+        }
         cart = GetNextTarget(cart);
     }
 
@@ -1728,11 +1733,10 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
 int UnlockWriteGroup(WriteGroup  cart) {
     int             err;
     
+    cart->owner = 0;
+    cart->locked = false;
     if ((err = pthread_mutex_unlock(&cart->checkpoint))) {
         elog(FATAL, "[DBWriter]error unlocking cart");
-    } else {
-        cart->owner = 0;
-        cart->locked = false;
     }
     return err;
 }
