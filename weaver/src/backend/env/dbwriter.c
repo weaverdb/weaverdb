@@ -120,6 +120,7 @@ struct writegroups {
     
     bool                                loggable;
     bool                                log_started;
+    bool                                waiting_cio;
     
     bool				isTransFriendly;
     bool				locked;
@@ -175,6 +176,7 @@ static void DBFree(void* ptr, void* cxt);
 static void PathCacheCompleteWalker(PathCache *relationPtr, int dummy);
 
 static WriteGroup CreateWriteGroup(int maxtrans, int buffers);
+static bool WaitForCriticalIO(WriteGroup cart);
 static bool CheckWriteGroupState(WriteGroup grp, bool timed);
 static void AdvanceWriteGroupQueue(WriteGroup cart);
 static int LogWriteGroup(WriteGroup cart);
@@ -580,7 +582,7 @@ void* DBWriter(void *jones) {
             fflush(stderr);
         }
         
-        while (CheckWriteGroupState(cart, (sync_buffers > 0)) || cart->cioHolds > 0) {
+        while (CheckWriteGroupState(cart, (sync_buffers > 0))) {
             if ( cart->currstate == FLUSHING ) {
                 FlushWriteGroup(cart);
             }
@@ -665,6 +667,35 @@ WriteGroup CleanupWriteGroup(WriteGroup cart) {
     return cart->next;
 }
 
+/*
+ * Wait for active CriticalIO holds on this write group to drop to zero,
+ * releasing cart->checkpoint in a timed wait on cart->gate so backends inside
+ * BeginCriticalIO() can register writes, trigger FlushAllDirtyBuffers(), and
+ * release their holds. Preserves the caller's state (READY or PRIMED) unless a
+ * concurrent FlushAllDirtyBuffers() transitions the group to FLUSHING.
+ *
+ * Returns true if the caller must loop again to service FLUSHING, or false
+ * once the write group is ready to advance (cioHolds == 0 or stopped).
+ */
+static bool WaitForCriticalIO(WriteGroup cart) {
+    struct timespec waittime;
+    WriterState prev = cart->currstate;
+    int timeout = (wait_timeout > 0) ? wait_timeout : 10;
+
+    while (cart->cioHolds > 0 && !(stopped)) {
+        cart->currstate = WAITING;
+        cart->waiting_cio = true;
+        ptimeout(&waittime, timeout);
+        pthread_cond_timedwait(&cart->gate, &cart->checkpoint, &waittime);
+        cart->waiting_cio = false;
+        if (cart->currstate == FLUSHING) {
+            return true;
+        }
+        cart->currstate = prev;
+    }
+    return false;
+}
+
 bool CheckWriteGroupState(WriteGroup cart, bool timed) {
     int             timerr;
                 
@@ -690,8 +721,11 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
                 ptimeout(&waittime,sync_timeout);
                 timerr = pthread_cond_timedwait(&cart->gate, &cart->checkpoint, &waittime);
                 if (timerr == ETIMEDOUT) {
+                    if ( cart->currstate == FLUSHING ) {
+                        return true;
+                    }
                     cart->currstate = PRIMED;
-                    return false;
+                    return WaitForCriticalIO(cart);
                 }
             } else {
                 /*  waiting for a write signal */
@@ -699,9 +733,9 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
                     perror("DBWRITER:");
                     elog(FATAL, "[DBWriter]could not wait for write signal\n");
                 }
-                if ( sync_timeout == 0 ) {
+                if ( cart->currstate != FLUSHING && sync_timeout == 0 ) {
                     cart->currstate = PRIMED;
-                    return false;
+                    return WaitForCriticalIO(cart);
                 }
             }
             Assert(cart->currstate != WAITING);
@@ -724,15 +758,15 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
                         }
                         if ( wait_timeout > sync_timeout ) cart->currstate = PRIMED;
                         else cart->currstate = READY;
-                        return false;
+                        return WaitForCriticalIO(cart);
                     } else {
                         Assert(cart->currstate != WAITING);
                         return true;
                     }
             }
-            return false;
+            return WaitForCriticalIO(cart);
         case PRIMED:
-            return false;
+            return WaitForCriticalIO(cart);
         case FLUSHING:
             return true;
         default:
@@ -851,6 +885,7 @@ void ResetWriteGroup(WriteGroup cart) {
     cart->isTransFriendly = true;
     cart->loggable = logging;
     cart->log_started = false;
+    cart->waiting_cio = false;
     cart->snapshot = NULL;
 }
 
@@ -988,6 +1023,11 @@ long CriticalIORelease() {
     long generation = cart->generation - 1;
     if (cart->loggable) {
         cart->cioHolds -= 1;
+        if (cart->cioHolds == 0 && cart->waiting_cio) {
+            if (pthread_cond_signal(&cart->gate) != 0) {
+                elog(WARN, "[DBWriter]problem waking db writer");
+            }
+        }
     } else {
         generation = 0;
     }
