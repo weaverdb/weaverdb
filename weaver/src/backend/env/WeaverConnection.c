@@ -82,6 +82,7 @@ static __thread int cancelCleanup;
 static __thread int cancelAbortStarted;
 
 static SectionId   connection_section_id = SECTIONID("CONN");
+static pthread_mutex_t conn_children_lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define GETERROR(conn) conn->CDA.rc
 
@@ -246,6 +247,9 @@ WCreateConnection(const char *tName, const char *pass, const char *conn) {
     connection->stage = TRAN_INVALID;
     pthread_mutex_init(&connection->child_lock, NULL);
     connection->parent = NULL;
+    connection->children = NULL;
+    connection->next_child = NULL;
+    connection->is_subconnection = false;
     connection->child_count = 0;
     connection->thread_owner = pthread_self();
 
@@ -278,7 +282,7 @@ WCreateSubConnection(OpaqueWConn parent) {
         return NULL;
     }
 
-    if (parent->parent != NULL) {
+    if (parent->is_subconnection) {
         sqlError = 99;
         strncpy(parent->env->errortext, "a sub-connection cannot spawn children", 255);
         strncpy(parent->env->state, "DISCONNECTED", 39);
@@ -310,6 +314,10 @@ WCreateSubConnection(OpaqueWConn parent) {
     connection->transaction_owner = 0;
     connection->plan = NULL;
     connection->inselect = NULL;
+    connection->parent = NULL;
+    connection->children = NULL;
+    connection->next_child = NULL;
+    connection->is_subconnection = true;
     connection->child_count = 0;
     connection->child_trans = 0;
     connection->memory = AllocSetContextCreate(GetEnvMemoryContext(),
@@ -341,10 +349,12 @@ WCreateSubConnection(OpaqueWConn parent) {
     connection->env->Mode = NormalProcessing;
     connection->stage = TRAN_INVALID;
 
-    pthread_mutex_lock(&parent->child_lock);
+    pthread_mutex_lock(&conn_children_lock);
     connection->parent = parent;
+    connection->next_child = parent->children;
+    parent->children = connection;
     parent->child_count++;
-    pthread_mutex_unlock(&parent->child_lock);
+    pthread_mutex_unlock(&conn_children_lock);
 
     SetEnv(NULL);
 
@@ -354,24 +364,43 @@ WCreateSubConnection(OpaqueWConn parent) {
 long
 WDestroyConnection(OpaqueWConn conn) {
     if ( conn == NULL ) return 0;
-    
-    WConn parent = conn->parent;
 
-    if (parent) {
-        pthread_mutex_lock(&parent->child_lock);
-        parent->child_count--;
-        pthread_mutex_unlock(&parent->child_lock);
-    } else {
-        pthread_mutex_lock(&conn->child_lock);
-        while (conn->child_count > 0) {
+    if (!conn->is_subconnection) {
+        for (;;) {
             pthread_t waitfor = 0;
             void* result;
-            pthread_mutex_unlock(&conn->child_lock);
+            pthread_mutex_lock(&conn_children_lock);
+            if (conn->child_count <= 0) {
+                pthread_mutex_unlock(&conn_children_lock);
+                break;
+            }
+            pthread_mutex_unlock(&conn_children_lock);
             waitfor = FindChildThread(conn->env);
-            if (waitfor != 0) pthread_join(waitfor, &result);
-            pthread_mutex_lock(&conn->child_lock);
+            if (waitfor != 0) {
+                pthread_join(waitfor, &result);
+                continue;
+            }
+            /*
+             * No joinable worker children remain; detach any open independent
+             * sub-connections so closing the parent does not spin forever and
+             * later helper close cannot UAF this parent.
+             */
+            pthread_mutex_lock(&conn_children_lock);
+            while (conn->children != NULL) {
+                WConn child = conn->children;
+                conn->children = child->next_child;
+                child->next_child = NULL;
+                child->parent = NULL;
+                if (child->env != NULL) {
+                    pthread_mutex_lock(child->env->env_guard);
+                    child->env->parent = NULL;
+                    pthread_mutex_unlock(child->env->env_guard);
+                }
+            }
+            conn->child_count = 0;
+            pthread_mutex_unlock(&conn_children_lock);
+            break;
         }
-        pthread_mutex_unlock(&conn->child_lock);
     }
     
     while ( conn->plan ) {
@@ -389,6 +418,26 @@ WDestroyConnection(OpaqueWConn conn) {
         WCancelAndJoin(conn);
         if (WDisposeConnection(conn) != 0)
             return 0;
+    }
+
+    if (conn->is_subconnection) {
+        pthread_mutex_lock(&conn_children_lock);
+        if (conn->parent != NULL) {
+            WConn parent = conn->parent;
+            WConn *link = &parent->children;
+            while (*link != NULL) {
+                if (*link == conn) {
+                    *link = conn->next_child;
+                    break;
+                }
+                link = &(*link)->next_child;
+            }
+            conn->next_child = NULL;
+            conn->parent = NULL;
+            if (parent->child_count > 0)
+                parent->child_count--;
+        }
+        pthread_mutex_unlock(&conn_children_lock);
     }
 
     pthread_mutex_destroy(&conn->child_lock);
@@ -416,16 +465,23 @@ WBegin(OpaqueWConn conn, long trans) {
     READY(connection, err, true);
 
     /*  only do this if we are a top level connection  */
-    if (connection->parent == NULL) {
+    if (!connection->is_subconnection) {
         WResetQuery(connection,false);
         BeginTransactionBlock();
     } else {
-        if (connection->parent->stage == TRAN_INVALID) {
+        pthread_mutex_lock(&conn_children_lock);
+        WConn parent = connection->parent;
+        if (parent == NULL) {
+            pthread_mutex_unlock(&conn_children_lock);
+            elog(ERROR, "parent connection has been closed");
+        } else if (parent->stage == TRAN_INVALID) {
+            pthread_mutex_unlock(&conn_children_lock);
             elog(ERROR, "parent transaction is not in a transaction");
         } else {
-            pthread_mutex_lock(&connection->parent->child_lock);
-            connection->parent->child_trans++;
-            pthread_mutex_unlock(&connection->parent->child_lock);
+            pthread_mutex_lock(&parent->child_lock);
+            parent->child_trans++;
+            pthread_mutex_unlock(&parent->child_lock);
+            pthread_mutex_unlock(&conn_children_lock);
             CloneParentTransaction();
         }
     }
@@ -1045,7 +1101,7 @@ WCommit(OpaqueWConn conn) {
     }
 
     WResetQuery(connection,false);
-    if (connection->parent == NULL) {
+    if (!connection->is_subconnection) {
         connection->stage = TRAN_COMMIT;
         CommitTransactionBlock();
     } else {
@@ -1076,7 +1132,7 @@ WRollback(OpaqueWConn conn) {
     connection->stage = TRAN_ABORT;
     if (CurrentXactInProgress()) {
         WResetQuery(connection,false);
-        if (connection->parent == NULL) {
+        if (!connection->is_subconnection) {
             AbortTransactionBlock();
         } else {
             CloseSubTransaction();
@@ -1199,7 +1255,7 @@ WDisposeConnection(OpaqueWConn conn) {
     
     if (setjmp(connection->env->errorContext) == 0) {
         if (connection->validFlag == 1 && CurrentXactInProgress()) {
-            if (connection->parent != NULL) {
+            if (connection->is_subconnection) {
                 CloseSubTransaction();
             } else {
                 AbortTransaction();

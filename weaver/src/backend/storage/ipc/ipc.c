@@ -508,7 +508,7 @@ CreateAndInitSLockMemory(IPCKey key)
 	masterlock->waitcount = 0;	
 	masterlock->transcount = 0;	
 	masterlock->writelock = false;
-	masterlock->blocked = false;
+	masterlock->blocked = 0;
 
 	return;
 }

@@ -100,7 +100,7 @@ deconstruct_array(ArrayType *array,
 		nitems = ARR_DIMS(array)[0];
 	}
 
-	out = (Datum *) palloc0(sizeof(Datum) * nitems);
+	out = (nitems > 0) ? (Datum *) palloc0(sizeof(Datum) * nitems) : NULL;
 
 	/* Walk data - project stores raw element bytes after dims+lb */
 	p = (char *) ARR_DATA_PTR(array);
@@ -122,8 +122,9 @@ deconstruct_array(ArrayType *array,
 		}
 		else if (elmtype == FLOAT8OID)
 		{
-			float8 v = *(float8 *) p;
-			memcpy(&out[i], &v, sizeof(float8));
+			float8 v;
+			memcpy(&v, p, sizeof(float8));
+			out[i] = Float8GetDatum(v);
 			p += sizeof(float8);
 		}
 		else
@@ -188,9 +189,8 @@ construct_array(Datum *elems, int nelems,
 		}
 		else if (elmtype == FLOAT8OID)
 		{
-			float8 v;
-			memcpy(&v, &elems[i], sizeof(float8));
-			*(float8 *) p = v;
+			float8 v = DatumGetFloat8(elems[i]);
+			memcpy(p, &v, sizeof(float8));
 			p += sizeof(float8);
 		}
 		else
@@ -258,7 +258,7 @@ get_typlenbyvalalign(Oid elemtype, int16 *typlen, bool *typbyval, char *typalign
 	}
 }
 
-/* Datum <-> float converters (prototypes in compat.h). Store bits in Datum low bytes. */
+/* Datum <-> float converters (prototypes in compat.h). float4 is by-value, float8 is pass-by-ref. */
 float4
 DatumGetFloat4(Datum X)
 {
@@ -286,9 +286,9 @@ DatumGetFloat8(Datum X)
 Datum
 Float8GetDatum(float8 X)
 {
-	Datum d = 0;
-	memcpy(&d, &X, sizeof(float8));
-	return d;
+	float8 *r = (float8 *) palloc(sizeof(float8));
+	*r = X;
+	return (Datum) (long) r;
 }
 
 /* ----------------------------------------------------------------
@@ -520,7 +520,7 @@ float8array_in(char *string, Oid element_type, int32 typmod)
 	}
 
 	result = construct_array(datums, n, FLOAT8OID, sizeof(float8),
-							 true, TYPALIGN_DOUBLE);
+							 FLOAT8PASSBYVAL, TYPALIGN_DOUBLE);
 	pfree(datums);
 	return (char *) result;
 }

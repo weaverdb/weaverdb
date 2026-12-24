@@ -219,10 +219,13 @@ StartupPoolsweep(char *dbname, Oid dbid) {
     
     inst = (Sweeps *) MemoryContextAlloc(sweep_cxt, sizeof(Sweeps));
     inst->dbid = dbid;
-    strncpy(inst->dbname, dbname, 255);
+    strncpy(inst->dbname, dbname, sizeof(inst->dbname) - 1);
+    inst->dbname[sizeof(inst->dbname) - 1] = '\0';
     inst->next = NULL;
     inst->requests = NULL;
     inst->activesweep = true;
+    inst->idle_count = 0;
+    inst->env = NULL;
     inst->context = AllocSetContextCreate(sweep_cxt,
         name,
         512,
@@ -295,16 +298,21 @@ Poolsweep(void *args) {
     SetProcessingMode(NormalProcessing);
     
     while (activated && !IsShutdownProcessingMode()) {
-        JobList        *item = NULL;
+        JobList * volatile item = NULL;
         
         if (setjmp(env->errorContext)) {
-            pthread_mutex_lock(&list_guard);
-            if (item->activejob && tool->requests == item) {
-                tool->requests = item->next;
+            if (item != NULL) {
+                pthread_mutex_lock(&list_guard);
+                if (item->activejob && tool->requests == item) {
+                    tool->requests = item->next;
+                }
+                pthread_mutex_unlock(&list_guard);
+                if ((item->jobtype == DEFRAG_JOB || item->jobtype == COMPACT_JOB) && item->arg != NULL) {
+                    pfree(item->arg);
+                }
+                pfree(item);
+                item = NULL;
             }
-            pthread_mutex_unlock(&list_guard);
-            if ( item != NULL ) pfree(item);
-            item = NULL;
             if (CurrentXactInProgress()) {
                 AbortTransaction();
             }
@@ -319,7 +327,7 @@ Poolsweep(void *args) {
             
             MemoryContextSwitchTo(MemoryContextGetEnv()->QueryContext);
             
-            if (tool->requests == NULL) {
+            if (tool->requests == NULL || paused) {
                 struct timespec tv;
                 int             result = 0;
                 tv.tv_sec = time(NULL) + 60;
@@ -333,8 +341,8 @@ Poolsweep(void *args) {
                  * invalidate = false; }
                  */
                 result = pthread_cond_timedwait(&tool->gate, &list_guard, &tv);
-                if (result == ETIMEDOUT) {
-                    if ( tool->idle_count++== 5 ) {
+                if (result == ETIMEDOUT && !paused && tool->requests == NULL) {
+                    if ( tool->idle_count++ == 5 ) {
                         tool->activesweep = false;
                         activated = false;
                     } else {
@@ -346,15 +354,9 @@ Poolsweep(void *args) {
                 pthread_mutex_unlock(&list_guard);
             } else {
                 item = tool->requests;
-                if (item != NULL) {
-                    Assert(!item->activejob);
-                    item->activejob = true;
-                }
+                Assert(!item->activejob);
+                item->activejob = true;
                 pthread_mutex_unlock(&list_guard);
-
-                if (paused || item == NULL) {
-                    continue;
-                }
 
                 SetTransactionCommitType(TRANSACTION_CAREFUL_COMMIT);
 
@@ -379,6 +381,7 @@ Poolsweep(void *args) {
                     poolsweep_log(item->relid, "starting defrag job");
                     lazy_fragmentation_scan_rel(item->relid, false,(args->useblobs) ? BLOB_MOVE : NORMAL, args->max);
                     pfree(args);
+                    item->arg = NULL;
                 } else if (item->jobtype == ANALYZE_JOB) {
                     poolsweep_log(item->relid, "starting analyze job");
                     analyze_rel(item->relid);
@@ -404,6 +407,7 @@ Poolsweep(void *args) {
                     poolsweep_log(item->relid, "starting compact job");
                     lazy_fragmentation_scan_rel(item->relid, true,(args->useblobs) ? BLOB_MOVE : NORMAL, args->max);
                     pfree(args);
+                    item->arg = NULL;
                  } else if ( item->jobtype == ALLOCATE_JOB ) {
                     Relation rel = RelationIdGetRelation(item->relid, DEFAULTDBOID);
                     poolsweep_log(item->relid, "starting space allocation job");
@@ -822,7 +826,13 @@ DropVacuumRequests(Oid relid, Oid dbid) {
 
 void
 PausePoolsweep() {
+    if (!inited) {
+        paused = true;
+        return;
+    }
+    pthread_mutex_lock(&list_guard);
     paused = true;
+    pthread_mutex_unlock(&list_guard);
 }
 
 bool
@@ -832,7 +842,17 @@ IsPoolsweepPaused() {
 
 void
 ResumePoolsweep() {
+    Sweeps *job;
+    if (!inited) {
+        paused = false;
+        return;
+    }
+    pthread_mutex_lock(&list_guard);
     paused = false;
+    for (job = sweeplist; job != NULL; job = job->next) {
+        pthread_cond_broadcast(&job->gate);
+    }
+    pthread_mutex_unlock(&list_guard);
 }
 
 void PrintPoolsweepMemory( ) 

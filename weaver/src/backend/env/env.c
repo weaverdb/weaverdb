@@ -87,9 +87,6 @@ static int DestroyHash(HTAB* hash);
 #endif
 static long sectionid_hash(void* key, int size);
 static int memory_fail(void);
-#ifdef _GNU_SOURCE
-static void glibc_memory_fail(enum mcheck_status err);
-#endif
 static void  env_log(Env* env, char* pattern, ...);
 
 #ifdef ENV_TLS
@@ -103,8 +100,6 @@ Env* InitSystem(bool  isPrivate) {
         MyProcPid = getpid();
 #ifdef SUNOS
         umem_nofail_callback(memory_fail);
-#elif defined _GNU_SOURCE
-        mcheck(glibc_memory_fail);
 #endif
         
 	pthread_mutex_init(&envlock,NULL);
@@ -289,10 +284,11 @@ pthread_t FindChildThread(Env* env) {
     int counter =0;
     pthread_mutex_lock(&envlock);
     for (counter=0;counter<GetMaxBackends();counter++) {
-        if ( envmap[counter] == env ) {
-            if (EnvOwnerJoinable(env))
-                child = env->owner;
-            break;
+        if ( envmap[counter] != NULL && envmap[counter]->parent == env ) {
+            if (EnvOwnerJoinable(envmap[counter])) {
+                child = envmap[counter]->owner;
+                break;
+            }
         }
     }
     pthread_mutex_unlock(&envlock);
@@ -519,9 +515,9 @@ int MasterWriteLock()
 	for a read or transaction lock so that when both
 	equal zero we get a signal MKS 11.28.2001  */
 		masterlock->waitcount++;
-		masterlock->blocked = true;
+		masterlock->blocked++;
 		pthread_cond_wait(&masterlock->gate,&masterlock->guard);
-		masterlock->blocked = false;
+		masterlock->blocked--;
 		masterlock->waitcount--;
 
 	}
@@ -550,7 +546,7 @@ int MasterReadLock()
 		masterlock->readcount--;
 		env->masterlock &= ~READLOCK_MASK;
 	}
-	while ( masterlock->writelock || masterlock->blocked ) {
+	while ( masterlock->writelock || masterlock->blocked > 0 ) {
 		masterlock->waitcount++;
 		pthread_cond_wait(&masterlock->gate,&masterlock->guard);
 		masterlock->waitcount--;
@@ -603,7 +599,7 @@ int TransactionLock()
 	if there is a write lock and the thread is not the 
 	holder, wait MKS 11.28.2001  
 */		
-		while ( (masterlock->blocked || 
+		while ( (masterlock->blocked > 0 || 
 			masterlock->writelock) && 
 			!(env->masterlock & WRITELOCK_MASK) 
 		) {
@@ -1029,13 +1025,6 @@ PrintEnvMemory( void ) {
     SetEnv(home);
 }
 
-#ifdef _GNU_SOURCE
-void 
-glibc_memory_fail(enum mcheck_status err) {
-    printf("memory allocation failed");
-    abort();
-}
-#endif
 int 
 memory_fail(void) {
     printf("memory allocation failed");
@@ -1090,10 +1079,14 @@ base_mem_realloc(void * pointer, size_t size) {
 #else
     size_t*  moved = malloc(size + sizeof(size_t));
 #endif
+    if ( moved == NULL ) {
+        memory_fail();
+    }
     *moved = size;
 
     if ( mark != NULL ) {
-        memmove((moved + 1), mark, *(mark - 1));
+        size_t copy_len = *(mark - 1) < size ? *(mark - 1) : size;
+        memmove((moved + 1), mark, copy_len);
         base_mem_free(pointer);
     }
 
