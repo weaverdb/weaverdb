@@ -333,7 +333,7 @@ case_primed_preserves_state_and_signals(const char *datadir)
 
 /*
  * Case 4: FlushAllDirtyBuffers(true) called while another/same backend still
- * holds CriticalIOHold() and DBWriter is waiting in WaitForCriticalIO().
+ * holds CriticalIOHold() and DBWriter is waiting for cioHolds in CheckWriteGroupState().
  * Verifies DBWriter services FLUSHING cleanly without AB-BA deadlock.
  */
 static int
