@@ -54,6 +54,7 @@
 
 #include "weaverdb.h"
 
+#include "access/xact.h"
 #include "env/env.h"
 #include "env/dbwriter.h"
 #include "env/poolsweep.h"
@@ -109,6 +110,11 @@ typedef struct bufenv {
     bool                        DidWrite;
     int                         critical_io_depth;
     long                        pinned_generation;	/* gen at CriticalIO unit start */
+    bool                        has_depth0_write;
+    TransactionId               depth0_xid;
+    CommandId                   depth0_cid;
+    BufferTag                   depth0_tag;
+    char                        depth0_relname[NAMEDATALEN];
 } BufferEnv;
 
 
@@ -383,9 +389,11 @@ bool BufferPrivateCheck(Relation relation, Buffer buffer,buffer_check check) {
  */
 
 /*
- * A buffer write belongs to exactly one CriticalIO unit. Depth 0 is a write
- * with no unit; depth above 1 is a nested BeginCriticalIO. Both are coding
- * errors. The stack is recorded so the caller can be found.
+ * Multi-page buffer writes must run inside a single CriticalIO unit (depth 1).
+ * Depth above 1 is a nested BeginCriticalIO and always warns. At depth 0, an
+ * isolated single-page write is allowed quietly; warn if the backend holds
+ * multiple buffer write locks or writes a second distinct page within the same
+ * (xid, cid) without an intervening CriticalIO section.
  */
 void
 NoteCriticalIODepth(Relation rel, BufferDesc *bufHdr)
@@ -402,14 +410,86 @@ NoteCriticalIODepth(Relation rel, BufferDesc *bufHdr)
 	if (depth == 1 || noting)
 		return;
 
-	noting = 1;
 	relname = (rel != NULL) ? RelationGetRelationName(rel) : NULL;
-	if (relname == NULL)
+	if (relname == NULL || relname[0] == '\0')
 		relname = bufHdr->blind.relname;
-	elog(WARN, "CriticalIO depth %d writing %s blk %lu",
-		 depth,
-		 relname != NULL ? relname : "?",
-		 (unsigned long) bufHdr->tag.blockNum);
+
+	if (depth == 0)
+	{
+		BufferEnv  *env = GetBufferCxt();
+		int			wlocks = 0;
+		bool		same_cmd = false;
+		bool		same_buf = false;
+		TransactionId xid = InvalidTransactionId;
+		CommandId	cid = FirstCommandId;
+		BufferTag	prev_tag;
+		char		prev_relname[NAMEDATALEN];
+
+		for (i = 0; i < MaxBuffers; i++)
+		{
+			if (env->BufferLocks[i] & BL_W_LOCK)
+				wlocks++;
+		}
+
+		if (!IsTransactionSystemDisabled())
+		{
+			xid = GetCurrentTransactionId();
+			cid = GetCurrentCommandId();
+			same_cmd = env->has_depth0_write &&
+				TransactionIdEquals(env->depth0_xid, xid) &&
+				env->depth0_cid == cid;
+			same_buf = same_cmd &&
+				env->depth0_tag.relId.dbId == bufHdr->tag.relId.dbId &&
+				env->depth0_tag.relId.relId == bufHdr->tag.relId.relId &&
+				env->depth0_tag.blockNum == bufHdr->tag.blockNum;
+		}
+
+		prev_tag = env->depth0_tag;
+		memcpy(prev_relname, env->depth0_relname, NAMEDATALEN);
+
+		if (!IsTransactionSystemDisabled())
+		{
+			env->has_depth0_write = true;
+			env->depth0_xid = xid;
+			env->depth0_cid = cid;
+			env->depth0_tag = bufHdr->tag;
+			if (relname != NULL)
+			{
+				strncpy(env->depth0_relname, relname, NAMEDATALEN - 1);
+				env->depth0_relname[NAMEDATALEN - 1] = '\0';
+			}
+			else
+				env->depth0_relname[0] = '\0';
+		}
+
+		if (wlocks <= 1 && (!same_cmd || same_buf))
+			return;
+
+		noting = 1;
+		if (wlocks > 1)
+		{
+			elog(WARN, "CriticalIO depth 0 multi-page write (%d write locks) writing %s blk %lu",
+				 wlocks,
+				 relname != NULL ? relname : "?",
+				 (unsigned long) bufHdr->tag.blockNum);
+		}
+		else
+		{
+			elog(WARN, "CriticalIO depth 0 multi-page write writing %s blk %lu (after %s blk %lu)",
+				 relname != NULL ? relname : "?",
+				 (unsigned long) bufHdr->tag.blockNum,
+				 prev_relname[0] != '\0' ? prev_relname : "?",
+				 (unsigned long) prev_tag.blockNum);
+		}
+	}
+	else
+	{
+		noting = 1;
+		elog(WARN, "CriticalIO depth %d writing %s blk %lu",
+			 depth,
+			 relname != NULL ? relname : "?",
+			 (unsigned long) bufHdr->tag.blockNum);
+	}
 
 	nframes = backtrace(frames, 48);
 	syms = backtrace_symbols(frames, nframes);
@@ -661,6 +741,7 @@ ResetBufferPool(bool isCommit) {
     
     /* Drop any CriticalIO held across an elog(ERROR) longjmp. */
     AbortCriticalIO();
+    env->has_depth0_write = false;
 
     /*	printf("reseting buffer pool\n");   */
     for (i = 0; i < MaxBuffers; i++) {
@@ -1504,6 +1585,11 @@ GetBufferCxt() {
         env->DidWrite    = false;
         env->critical_io_depth = 0;
         env->pinned_generation = 0;
+        env->has_depth0_write = false;
+        env->depth0_xid = InvalidTransactionId;
+        env->depth0_cid = FirstCommandId;
+        CLEAR_BUFFERTAG(&env->depth0_tag);
+        env->depth0_relname[0] = '\0';
         
         MemoryContextSwitchTo(oldcxt);
         
@@ -1517,6 +1603,7 @@ void
 BeginCriticalIO(void) {
     BufferEnv *env = GetBufferCxt();
 
+    env->has_depth0_write = false;
     if (env->critical_io_depth++ == 0) {
         env->pinned_generation = CriticalIOHold();
     }
