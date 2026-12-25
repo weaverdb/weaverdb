@@ -109,7 +109,7 @@ typedef struct bufenv {
     int                         total_pins;
     bool                        DidWrite;
     int                         critical_io_depth;
-    long                        pinned_generation;	/* gen at CriticalIO unit start */
+    long                        pinned_generation;	/* gen at CriticalIO unit start, -1 if unheld */
     bool                        has_depth0_write;
     TransactionId               depth0_xid;
     CommandId                   depth0_cid;
@@ -540,11 +540,12 @@ WriteBuffer(Relation rel, Buffer buffer) {
      */
     DirtyBufferIO(bufHdr);
     /*
-     * Write-group generations start at 1. CriticalIOHold records
-     * generation-1, so a live pin is only > 0. Idle and the first cart
-     * both pin 0 and do not defer.
+     * Defer writes for any active loggable CriticalIO section, including
+     * the first write group (generation 1, where pinned_generation is 0;
+     * CriticalIOHold returns -1 when no hold is taken), so a mid-cart
+     * FlushWriteGroup cannot flush a partial CriticalIO unit.
      */
-    bool defer = bufenv->pinned_generation > 0;
+    bool defer = bufenv->critical_io_depth > 0 && bufenv->pinned_generation >= 0;
     RegisterBufferWrite(bufHdr, defer, bufenv->PrivateRefCount[bufHdr->buf_id] == 1);
     if (defer) {
         bufenv->CriticalMark[bufHdr->buf_id] += 1;
@@ -666,7 +667,7 @@ WriteNoReleaseBufferGen(Relation rel, Buffer buffer) {
      * the write; Register locks the buffer on its own.
      */
     DirtyBufferIO(bufHdr);
-    bool defer = env->pinned_generation > 0;
+    bool defer = env->critical_io_depth > 0 && env->pinned_generation >= 0;
     generation = RegisterBufferWrite(bufHdr, defer, false);
     if (defer) {
         env->CriticalMark[bufHdr->buf_id] += 1;
@@ -1584,7 +1585,7 @@ GetBufferCxt() {
         
         env->DidWrite    = false;
         env->critical_io_depth = 0;
-        env->pinned_generation = 0;
+        env->pinned_generation = -1;
         env->has_depth0_write = false;
         env->depth0_xid = InvalidTransactionId;
         env->depth0_cid = FirstCommandId;
@@ -1616,12 +1617,14 @@ EndCriticalIO(void) {
     Assert(env->critical_io_depth > 0);
 
     if (--env->critical_io_depth == 0) {
-        UnmarkDeferredWrites(env->CriticalMark);
-        long generation = CriticalIORelease();
-        Assert(env->pinned_generation == generation);
-        memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
+        if (env->pinned_generation >= 0) {
+            UnmarkDeferredWrites(env->CriticalMark);
+            memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
+            long generation = CriticalIORelease();
+            Assert(env->pinned_generation == generation);
+        }
 
-        env->pinned_generation = 0;
+        env->pinned_generation = -1;
     }
 }
 
@@ -1630,13 +1633,15 @@ AbortCriticalIO(void) {
     BufferEnv *env = GetBufferCxt();
 
     if (env->critical_io_depth > 0) {
-        UnmarkDeferredWrites(env->CriticalMark);
-        long generation = CriticalIORelease();
-        Assert(env->pinned_generation == generation);
-        memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
+        if (env->pinned_generation >= 0) {
+            UnmarkDeferredWrites(env->CriticalMark);
+            memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
+            long generation = CriticalIORelease();
+            Assert(env->pinned_generation == generation);
+        }
 
         env->critical_io_depth = 0;
-        env->pinned_generation = 0;
+        env->pinned_generation = -1;
     }
 }
 
