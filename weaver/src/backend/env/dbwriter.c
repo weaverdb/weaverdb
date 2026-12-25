@@ -996,7 +996,7 @@ long CriticalIOHold() {
     if (cart->loggable) {
         cart->cioHolds += 1;
     } else {
-        generation = 0;
+        generation = -1;
     }
     UnlockWriteGroup(cart);
     return generation;
@@ -1006,15 +1006,12 @@ long CriticalIORelease() {
     WriteGroup     cart = GetCurrentWriteGroup(false);
     /*  this is the generation currently being written so -1 */
     long generation = cart->generation - 1;
-    if (cart->loggable) {
-        cart->cioHolds -= 1;
-        if (cart->cioHolds == 0 && cart->waiting_cio) {
-            if (pthread_cond_signal(&cart->gate) != 0) {
-                elog(WARN, "[DBWriter]problem waking db writer");
-            }
+    Assert(cart->cioHolds > 0);
+    cart->cioHolds -= 1;
+    if (cart->cioHolds == 0 && cart->waiting_cio) {
+        if (pthread_cond_signal(&cart->gate) != 0) {
+            elog(WARN, "[DBWriter]problem waking db writer");
         }
-    } else {
-        generation = 0;
     }
     UnlockWriteGroup(cart);
     return generation;
