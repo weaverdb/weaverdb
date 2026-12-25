@@ -151,9 +151,12 @@ CreateDolConnection(Env* parent)
         connection->env = CreateEnv(parent);
 
 	if (connection->env == NULL) {
-		strncpy(connection->env->errortext, "unsuccessful connection -- too many connections", 255);
-		strncpy(connection->env->state, "DISCONNECTED", 39);
-		return connection;
+		strncpy(parent->errortext, "unsuccessful connection -- too many connections", 255);
+		parent->errortext[255] = '\0';
+		strncpy(parent->state, "DISCONNECTED", 39);
+		parent->state[39] = '\0';
+		pfree(connection);
+		return NULL;
 	}
 
         connection->state = DOL_INITIALIZING;
@@ -199,7 +202,7 @@ InitDolConnection(void* connection) {
 
         pthread_mutex_lock(&conn->guard);
         while ( conn->state != DOL_SHUTDOWN ) {
-            MemoryContext  dol_cxt;
+            MemoryContext volatile dol_cxt = NULL;
             long sqlerr = 0;
             Assert(GetEnv() == conn->env);
             
@@ -218,7 +221,10 @@ InitDolConnection(void* connection) {
 
                 if ( sqlerr != 0 ) {
                     MemoryContextSwitchTo(MemoryContextGetTopContext());
-                    MemoryContextDelete(dol_cxt);
+                    if ( dol_cxt != NULL ) {
+                        MemoryContextDelete(dol_cxt);
+                        dol_cxt = NULL;
+                    }
                     conn->start = NULL;
                     conn->args = NULL;
 
@@ -252,6 +258,7 @@ InitDolConnection(void* connection) {
 
                     MemoryContextSwitchTo(MemoryContextGetTopContext());
                     MemoryContextDelete(dol_cxt);
+                    dol_cxt = NULL;
 
                     conn->start = NULL;
                     conn->args = NULL;
@@ -405,7 +412,7 @@ CheckDolHelperErrors() {
                 if ( info->helpers[spin]->state == DOL_WAITING ) {
 
                 } else {
-                    if ( info->helpers[spin]->env->InError ) {
+                    if ( info->helpers[spin]->env != NULL && info->helpers[spin]->env->InError ) {
                         err = info->helpers[spin]->env->errorcode;
                     }
                 }
@@ -428,10 +435,12 @@ GetDolHelperErrorMessage(char* state,char* msg) {
                 if ( info->helpers[spin]->state == DOL_WAITING ) {
 
                 } else {
-                    if ( info->helpers[spin]->env->InError ) {
+                    if ( info->helpers[spin]->env != NULL && info->helpers[spin]->env->InError ) {
                         err = info->helpers[spin]->env->errorcode;
                         strncpy(msg,info->helpers[spin]->env->errortext,255);
-                        strncpy(state,info->helpers[spin]->env->state,40);
+                        msg[255] = '\0';
+                        strncpy(state,info->helpers[spin]->env->state,39);
+                        state[39] = '\0';
                     }
                 }
                 pthread_mutex_unlock(&info->helpers[spin]->guard);

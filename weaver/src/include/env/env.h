@@ -76,7 +76,7 @@ typedef struct modifiedrwlock {
 	int			transcount;
 	bool			writelock;
         pthread_t               owner;
-	bool			blocked;
+	int			blocked;
 	pthread_mutex_t		guard;
 	pthread_cond_t		gate;
 } masterlock_t;

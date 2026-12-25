@@ -40,7 +40,7 @@
 #endif
 
 #ifndef FLOAT8PASSBYVAL
-#define FLOAT8PASSBYVAL true
+#define FLOAT8PASSBYVAL false
 #endif
 
 #ifndef TYPALIGN_INT

@@ -49,13 +49,15 @@ StreamOutValue(InputOutput* dest, Datum val, Oid type) {
 
         int   length = 0;
         Datum pointer = open_read_pipeline_blob(val,false);
-        while (read_pipeline_segment_blob(pointer,buffer,&length,buf_sz) ) {
+        while (result >= 0 && read_pipeline_segment_blob(pointer,buffer,&length,buf_sz) ) {
             Assert(length > 0);
             int sent = 0;
             while (sent < length) {
-                result = dest->transfer(dest->userargs,type,buffer,length);
-                if (result < 0) {
-                    return result;
+                result = dest->transfer(dest->userargs,type,(char *)buffer + sent,length - sent);
+                if (result <= 0) {
+                    if (result == 0)
+                        result = -1;
+                    break;
                 } else {
                     sent += result;
                 }
@@ -75,13 +77,16 @@ ConvertValueToText(InputOutput* output,Oid type,int4 typmod, Datum val) {
         Oid             foutoid,
                         typelem;
         char           *texto;
+        int             result;
 
         if (!getTypeOutAndElem(type, &foutoid, &typelem)) {
             coded_elog(ERROR,108,"type conversion error");
         }
         texto = (char *) (fmgr(foutoid, val, typelem,typmod));
 
-        return output->transfer(output->userargs, VARCHAROID,texto,strlen(texto));
+        result = output->transfer(output->userargs, VARCHAROID,texto,strlen(texto));
+        pfree(texto);
+        return result;
 }
 
 static int
@@ -118,8 +123,16 @@ DirectIntCopyValue(InputOutput* output, Datum value) {
 
 static int
 DirectFloatCopyValue(InputOutput* output, Datum value) {
-    float32 val = DatumGetFloat32(value);
+    float val;
+    memcpy(&val, &value, sizeof(float));
     return output->transfer(output->userargs, FLOAT4OID, &val, 4);
+}
+
+static double
+DatumBitsToDouble(Datum value) {
+    double val;
+    memcpy(&val, &value, sizeof(double));
+    return val;
 }
 
 static int
@@ -244,7 +257,7 @@ TransferToRegistered(InputOutput* output, Form_weaver_attribute desc, Datum valu
                 result = desc->attbyval ? DirectFloatCopyValue(output,value) : IndirectFloatCopyValue(output,value);
                 break;
             case FLOAT8OID:
-                result = desc->attbyval ? DirectDoubleCopyValue(output,value) : IndirectDoubleCopyValue(output,value);
+                result = desc->attbyval ? DirectDoubleCopyValue(output,DatumBitsToDouble(value)) : IndirectDoubleCopyValue(output,value);
                 break;
             case TIMESTAMPOID:
                 result = desc->attbyval ? DirectDateCopyValue(output,value) : IndirectDateCopyValue(output,value);
@@ -334,10 +347,14 @@ TransferToRegistered(InputOutput* output, Form_weaver_attribute desc, Datum valu
                 break;
             case FLOAT8OID:
                 if (desc->atttypid == FLOAT4OID) {
-                    float32 pass = DatumGetFloat32(value);
-                    result = IndirectDoubleCopyValue(output,(double)*(float*)pass);
+                    float fval;
+                    if (desc->attbyval)
+                        memcpy(&fval, &value, sizeof(float));
+                    else
+                        fval = *(float *) DatumGetFloat32(value);
+                    result = DirectDoubleCopyValue(output, (double) fval);
                 } else if (desc->atttypid == FLOAT8OID) {
-                    result = desc->attbyval ? DirectDoubleCopyValue(output,(double)value) : IndirectDoubleCopyValue(output,value);
+                    result = desc->attbyval ? DirectDoubleCopyValue(output, DatumBitsToDouble(value)) : IndirectDoubleCopyValue(output, value);
                 }
                 else return false;
                 break;

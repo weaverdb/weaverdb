@@ -80,7 +80,10 @@ typedef struct Connection {
     Env*                            env;
     MemoryContext                   memory;
     
-    struct Connection*              parent;             
+    struct Connection*              parent;
+    struct Connection*              children;
+    struct Connection*              next_child;
+    bool                            is_subconnection;
     int                             child_count;
     int                             child_trans;
     
