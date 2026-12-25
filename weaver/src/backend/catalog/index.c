@@ -1552,8 +1552,8 @@ setRelhasindexInplace(Oid relid, bool hasindex, bool immediate)
 		if (!IsBootstrapProcessingMode())
 			ImmediateInvalidateSharedHeapTuple(weaver_class, tuple);
 		rd_rel = (Form_weaver_class) GETSTRUCT(tuple);
-		rd_rel->relhasindex = hasindex;
 		BeginCriticalIO();
+		rd_rel->relhasindex = hasindex;
 		WriteNoReleaseBuffer(weaver_class_scan->rs_rd,weaver_class_scan->rs_cbuf);
 		EndCriticalIO();
 	}
@@ -1566,9 +1566,8 @@ setRelhasindexInplace(Oid relid, bool hasindex, bool immediate)
 		heap_fetch(weaver_class, SnapshotNow, &htup, &buffer);
 		ImmediateInvalidateSharedHeapTuple(weaver_class, tuple);
 		rd_rel = (Form_weaver_class) GETSTRUCT(&htup);
-		rd_rel->relhasindex = hasindex;
-		/* The tuple is already in hand. This section only dirties it. */
 		BeginCriticalIO();
+		rd_rel->relhasindex = hasindex;
 		WriteBuffer(weaver_class, buffer);
 		EndCriticalIO();
 	}
@@ -1720,9 +1719,17 @@ UpdateStats(Oid relid, long reltuples)
 		if (!IsBootstrapProcessingMode())
 			ImmediateInvalidateSharedHeapTuple(weaver_class, tuple);
 		rd_rel = (Form_weaver_class) GETSTRUCT(tuple);
-		rd_rel->relpages = relpages;
-		rd_rel->reltuples = reltuples;
-		WriteNoReleaseBuffer(weaver_class_scan->rs_rd, weaver_class_scan->rs_cbuf);
+		{
+			bool		own_section = (GetCriticalIODepth() == 0);
+
+			if (own_section)
+				BeginCriticalIO();
+			rd_rel->relpages = relpages;
+			rd_rel->reltuples = reltuples;
+			WriteNoReleaseBuffer(weaver_class_scan->rs_rd, weaver_class_scan->rs_cbuf);
+			if (own_section)
+				EndCriticalIO();
+		}
 	}
 	else
 	{

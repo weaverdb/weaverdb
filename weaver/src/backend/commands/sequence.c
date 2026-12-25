@@ -150,26 +150,34 @@ DefineSequence(CreateSeqStmt *seq)
 	tupDesc = RelationGetDescr(rel);
 
 	Assert(RelationGetNumberOfBlocks(rel) == 0);
-	buf = ReadBuffer(rel, P_NEW);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	if (!BufferIsValid(buf))
-		elog(ERROR, "DefineSequence: ReadBuffer failed");
+		if (own_section)
+			BeginCriticalIO();
+		buf = ReadBuffer(rel, P_NEW);
 
-	page = (PageHeader) BufferGetPage(buf);
+		if (!BufferIsValid(buf))
+			elog(ERROR, "DefineSequence: ReadBuffer failed");
 
-	PageInit((Page) page, BufferGetPageSize(buf), sizeof(sequence_magic));
-	sm = (sequence_magic *) PageGetSpecialPointer(page);
-	sm->magic = SEQ_MAGIC;
+		page = (PageHeader) BufferGetPage(buf);
 
-	/* Now - form & insert sequence tuple */
-	tuple = heap_formtuple(tupDesc, value, null);
-	/* don't do this 
+		PageInit((Page) page, BufferGetPageSize(buf), sizeof(sequence_magic));
+		sm = (sequence_magic *) PageGetSpecialPointer(page);
+		sm->magic = SEQ_MAGIC;
+
+		/* Now - form & insert sequence tuple */
+		tuple = heap_formtuple(tupDesc, value, null);
+		/* don't do this 
         heap_insert(rel, tuple);
         do this b/c sequences only have one page */
-        RelationPutHeapTuple(rel,buf,tuple);
-        
-	if (WriteBuffer(rel,buf) == STATUS_ERROR)
-		elog(ERROR, "DefineSequence: WriteBuffer failed");
+		RelationPutHeapTuple(rel, buf, tuple);
+
+		if (WriteBuffer(rel, buf) == STATUS_ERROR)
+			elog(ERROR, "DefineSequence: WriteBuffer failed");
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	heap_close(rel, AccessExclusiveLock);
 }
@@ -260,13 +268,21 @@ nextval(struct varlena * seqin)
 	elm->cached = next;			/* last cached number */
 
 	/* save info in sequence relation */
-	seq->last_value = next;		/* last fetched number */
-	seq->is_called = 't';
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	LockBuffer((elm->rel), buf, BUFFER_LOCK_UNLOCK);
+		if (own_section)
+			BeginCriticalIO();
+		seq->last_value = next;		/* last fetched number */
+		seq->is_called = 't';
 
-	if (WriteBuffer(elm->rel, buf) == STATUS_ERROR)
-		elog(ERROR, "%s.nextval: WriteBuffer failed", elm->name);
+		LockBuffer((elm->rel), buf, BUFFER_LOCK_UNLOCK);
+
+		if (WriteBuffer(elm->rel, buf) == STATUS_ERROR)
+			elog(ERROR, "%s.nextval: WriteBuffer failed", elm->name);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	return result;
 
@@ -329,13 +345,21 @@ setval(struct varlena * seqin, int4 next)
 	elm->cached = next;			/* last cached number */
 
 	/* save info in sequence relation */
-	seq->last_value = next;		/* last fetched number */
-	seq->is_called = 't';
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	LockBuffer((elm->rel), buf, BUFFER_LOCK_UNLOCK);
+		if (own_section)
+			BeginCriticalIO();
+		seq->last_value = next;		/* last fetched number */
+		seq->is_called = 't';
 
-	if (WriteBuffer(elm->rel, buf) == STATUS_ERROR)
-		elog(ERROR, "%s.settval: WriteBuffer failed", seqname);
+		LockBuffer((elm->rel), buf, BUFFER_LOCK_UNLOCK);
+
+		if (WriteBuffer(elm->rel, buf) == STATUS_ERROR)
+			elog(ERROR, "%s.settval: WriteBuffer failed", seqname);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	return next;
 }

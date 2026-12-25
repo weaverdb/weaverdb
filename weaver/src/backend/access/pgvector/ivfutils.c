@@ -252,20 +252,15 @@ IvfflatInitRegisterPage(Relation index, Buffer *buf, Page *page)
 
 /*
  * Commit buffer
+ *
+ * Callers must already hold the CriticalIO section opened before the page
+ * was edited (issue #34).
  */
 void
 IvfflatCommitBuffer(Relation index, Buffer buff)
 {
 	LockBuffer(index, buff, BUFFER_LOCK_UNLOCK);
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		WriteBuffer(index, buff);
-		if (own_section)
-			EndCriticalIO();
-	}
+	WriteBuffer(index, buff);
 }
 
 /*
@@ -288,15 +283,7 @@ IvfflatAppendPage(Relation index, Buffer *buf, Page *page, ForkNumber forkNum)
 
 	/* Commit previous page */
 	LockBuffer(index, *buf, BUFFER_LOCK_UNLOCK);
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		WriteBuffer(index, *buf);
-		if (own_section)
-			EndCriticalIO();
-	}
+	WriteBuffer(index, *buf);
 
 	*page = BufferGetPage(newbuf);
 	*buf = newbuf;
@@ -342,6 +329,7 @@ IvfflatUpdateList(Relation index, ListInfo listInfo,
 	Page		page;
 	IvfflatList list;
 	bool		changed = false;
+	bool		own_section = false;
 	ItemId		itemid;
 	OffsetNumber maxoff;
 
@@ -383,6 +371,14 @@ IvfflatUpdateList(Relation index, ListInfo listInfo,
 		/* This is needed to prevent insert from overwriting vacuum */
 		if (!BlockNumberIsValid(originalInsertPage) || insertPage >= originalInsertPage)
 		{
+			if (!changed)
+			{
+				if (GetCriticalIODepth() == 0)
+				{
+					BeginCriticalIO();
+					own_section = true;
+				}
+			}
 			list->insertPage = insertPage;
 			changed = true;
 		}
@@ -390,13 +386,25 @@ IvfflatUpdateList(Relation index, ListInfo listInfo,
 
 	if (BlockNumberIsValid(startPage) && startPage != list->startPage)
 	{
+		if (!changed)
+		{
+			if (GetCriticalIODepth() == 0)
+			{
+				BeginCriticalIO();
+				own_section = true;
+			}
+		}
 		list->startPage = startPage;
 		changed = true;
 	}
 
 	/* Only commit if changed */
 	if (changed)
+	{
 		IvfflatCommitBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 	else
 	{
 		LockBuffer(index, buf, BUFFER_LOCK_UNLOCK);

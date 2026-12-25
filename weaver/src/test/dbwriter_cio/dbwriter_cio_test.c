@@ -44,6 +44,11 @@ extern void *CreateEnv(void *parent);
 extern void SetEnv(void *env);
 extern void DestroyEnv(void *env);
 
+/* Internal buffer-pool probe helpers from shadow_probe.c. */
+extern int probe_list_buffers(const char *relname, int *buf_ids, int max_ids);
+extern long probe_copy_buffer_images(int buf_id, void *data_out, void *shadow_out);
+extern int probe_verify_advance_shadow_crc(int buf_id, long gen);
+
 static long long
 now_ms(void)
 {
@@ -447,6 +452,247 @@ case_primed_synctimeout_zero(const char *datadir)
 	return 0;
 }
 
+#define MAX_PROBE_BUFS 64
+
+static int
+bump_write_group(OpaqueWConn conn, int *seq)
+{
+	char		sql[128];
+	int			i;
+
+	if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0)
+		return 1;
+	for (i = 0; i < 2; i++) {
+		snprintf(sql, sizeof(sql), "insert into cio_bump values (%d)", (*seq)++);
+		if (exec_sql(conn, sql) != 0)
+			return 1;
+	}
+	return 0;
+}
+
+static int
+verify_shadow_capture(OpaqueWConn conn, int *bump_seq,
+					  const char *relname, const char *sql,
+					  bool in_tx, const char *label)
+{
+	static unsigned char pre_data[MAX_PROBE_BUFS][BLCKSZ];
+	static unsigned char post_data[BLCKSZ];
+	static unsigned char post_shadow[BLCKSZ];
+	int			buf_ids[MAX_PROBE_BUFS];
+	long		gen_before[MAX_PROBE_BUFS];
+	int			nbufs;
+	int			i;
+	int			mutated = 0;
+	long		pinned_gen;
+	long		rel_gen;
+
+	if (bump_write_group(conn, bump_seq) != 0)
+		return 1;
+
+	if (exec_sql(conn, "set XactCommitType to 'TRANSIENT'") != 0)
+		return 1;
+
+	nbufs = probe_list_buffers(relname, buf_ids, MAX_PROBE_BUFS);
+	if (nbufs <= 0) {
+		fprintf(stderr, "pre_section_shadow_capture(%s): no resident buffers for %s\n",
+				label, relname);
+		return 1;
+	}
+
+	if (in_tx && exec_sql(conn, "begin") != 0)
+		return 1;
+
+	/*
+	 * Pin the current write group so DBWriter cannot advance past pinned_gen
+	 * while we execute the mutation and inspect bufHdr->shadow.
+	 */
+	pinned_gen = CriticalIOHold();
+	if (pinned_gen <= 0) {
+		CriticalIORelease();
+		fprintf(stderr, "pre_section_shadow_capture(%s): expected pinned_gen > 0, got %ld\n",
+				label, pinned_gen);
+		return 1;
+	}
+
+	for (i = 0; i < nbufs; i++) {
+		gen_before[i] = probe_copy_buffer_images(buf_ids[i], pre_data[i], NULL);
+		if (gen_before[i] >= pinned_gen) {
+			CriticalIORelease();
+			fprintf(stderr,
+					"pre_section_shadow_capture(%s): buf %d already at gen %ld >= pinned_gen %ld\n",
+					label, buf_ids[i], gen_before[i], pinned_gen);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, sql) != 0) {
+		CriticalIORelease();
+		return 1;
+	}
+
+	for (i = 0; i < nbufs; i++) {
+		long		gen_after = probe_copy_buffer_images(buf_ids[i], post_data, post_shadow);
+
+		if (memcmp(post_data, pre_data[i], BLCKSZ) == 0)
+			continue;
+
+		mutated++;
+		if (gen_after != pinned_gen) {
+			CriticalIORelease();
+			fprintf(stderr,
+					"pre_section_shadow_capture(%s): buf %d expected gen=%ld after mutation, got %ld (gen_before=%ld)\n",
+					label, buf_ids[i], pinned_gen, gen_after, gen_before[i]);
+			return 1;
+		}
+		if (memcmp(post_shadow, pre_data[i], BLCKSZ) != 0) {
+			int			off;
+
+			for (off = 0; off < BLCKSZ; off++) {
+				if (post_shadow[off] != pre_data[i][off])
+					break;
+			}
+			CriticalIORelease();
+			fprintf(stderr,
+					"pre_section_shadow_capture(%s): buf %d shadow mismatch at offset %d (pre=0x%02x shadow=0x%02x post=0x%02x)\n",
+					label, buf_ids[i], off, pre_data[i][off], post_shadow[off], post_data[off]);
+			return 1;
+		}
+		if (!probe_verify_advance_shadow_crc(buf_ids[i], pinned_gen)) {
+			CriticalIORelease();
+			fprintf(stderr,
+					"pre_section_shadow_capture(%s): buf %d AdvanceBufferIO produced invalid checksum on shadowed page\n",
+					label, buf_ids[i]);
+			return 1;
+		}
+	}
+
+	if (mutated == 0) {
+		CriticalIORelease();
+		fprintf(stderr, "pre_section_shadow_capture(%s): no buffer of %s mutated\n",
+				label, relname);
+		return 1;
+	}
+
+	rel_gen = CriticalIORelease();
+	if (rel_gen != pinned_gen) {
+		fprintf(stderr, "pre_section_shadow_capture(%s): release gen mismatch %ld != %ld\n",
+				label, rel_gen, pinned_gen);
+		return 1;
+	}
+
+	if (in_tx && exec_sql(conn, "commit") != 0)
+		return 1;
+
+	return 0;
+}
+
+/*
+ * Case 6: Pre-section buffer mutations must shadow the unmodified pre-image
+ * before mutating bufHdr->data (issue #34).
+ */
+static int
+case_pre_section_shadow_capture(const char *datadir)
+{
+	char		vars[4096];
+	OpaqueWConn conn;
+	int			bump_seq = 1;
+	int			rc = 0;
+
+	if (snprintf(vars, sizeof(vars),
+				 "datadir=%s;allow_anonymous=true;disable_crc=FALSE;"
+				 "stdlog=FALSE;waittime=3000;synctimeout=5000;transcareful=false;",
+				 datadir) >= (int) sizeof(vars)) {
+		fprintf(stderr, "datadir too long\n");
+		return 1;
+	}
+	if (!initweaverbackend(vars)) {
+		fprintf(stderr, "initweaverbackend failed for %s\n", datadir);
+		return 1;
+	}
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn)) {
+		fprintf(stderr, "pre_section_shadow_capture: cannot connect\n");
+		return 1;
+	}
+
+	if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0 ||
+		exec_sql(conn, "create table cio_bump (id int4)") != 0 ||
+		exec_sql(conn, "create table cio_shadow_t (id int4, val varchar(32))") != 0 ||
+		exec_sql(conn, "create index cio_shadow_idx on cio_shadow_t (id)") != 0 ||
+		exec_sql(conn, "create sequence cio_shadow_seq") != 0 ||
+		exec_sql(conn, "insert into cio_shadow_t values (1, 'a')") != 0 ||
+		exec_sql(conn, "insert into cio_shadow_t values (2, 'b')") != 0 ||
+		exec_sql(conn, "insert into cio_shadow_t values (3, 'c')") != 0 ||
+		exec_sql(conn, "select count(*) from cio_shadow_t") != 0 ||
+		exec_sql(conn, "select nextval('cio_shadow_seq')") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* 1. heap_mark4update */
+	if (verify_shadow_capture(conn, &bump_seq, "cio_shadow_t",
+							  "select id from cio_shadow_t where id = 1 for update",
+							  true, "heap_mark4update") != 0)
+		rc = 1;
+
+	/* 2. heap_update */
+	if (rc == 0 &&
+		verify_shadow_capture(conn, &bump_seq, "cio_shadow_t",
+							  "update cio_shadow_t set val = 'updated' where id = 2",
+							  true, "heap_update") != 0)
+		rc = 1;
+
+	/* 3. heap_delete */
+	if (rc == 0 &&
+		verify_shadow_capture(conn, &bump_seq, "cio_shadow_t",
+							  "delete from cio_shadow_t where id = 3",
+							  true, "heap_delete") != 0)
+		rc = 1;
+
+	/* 4. Lazy vacuum heap cleanup on a table with settled hint bits */
+	if (rc == 0) {
+		if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0 ||
+			exec_sql(conn, "create table cio_vac_t (id int4, val varchar(32))") != 0 ||
+			exec_sql(conn, "create index cio_vac_idx on cio_vac_t (id)") != 0 ||
+			exec_sql(conn, "insert into cio_vac_t values (1, 'keep')") != 0 ||
+			exec_sql(conn, "insert into cio_vac_t values (2, 'drop')") != 0 ||
+			exec_sql(conn, "delete from cio_vac_t where id = 2") != 0 ||
+			bump_write_group(conn, &bump_seq) != 0 ||
+			exec_sql(conn, "select count(*) from cio_vac_t") != 0) {
+			rc = 1;
+		} else if (verify_shadow_capture(conn, &bump_seq, "cio_vac_t",
+										 "vacuum cio_vac_t",
+										 false, "lazy_vacuum_heap") != 0) {
+			rc = 1;
+		}
+	}
+
+	/* 5. Sequence nextval */
+	if (rc == 0 &&
+		verify_shadow_capture(conn, &bump_seq, "cio_shadow_seq",
+							  "select nextval('cio_shadow_seq')",
+							  true, "sequence_nextval") != 0)
+		rc = 1;
+
+	/* 6. Catalog in-place update (setRelhasindexInplace on weaver_class) */
+	if (rc == 0) {
+		if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0 ||
+			exec_sql(conn, "create table cio_idx_t (id int4)") != 0 ||
+			exec_sql(conn, "insert into cio_idx_t values (1)") != 0 ||
+			exec_sql(conn, "select count(*) from weaver_class") != 0) {
+			rc = 1;
+		} else if (verify_shadow_capture(conn, &bump_seq, "weaver_class",
+										 "create index cio_idx_t_id on cio_idx_t (id)",
+										 false, "setRelhasindexInplace") != 0) {
+			rc = 1;
+		}
+	}
+
+	WDestroyConnection(conn);
+	return rc;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -484,6 +730,8 @@ main(int argc, char **argv)
 		rc = case_flush_while_waiting_cio(datadir);
 	else if (strcmp(test_case, "primed_synctimeout_zero") == 0)
 		rc = case_primed_synctimeout_zero(datadir);
+	else if (strcmp(test_case, "pre_section_shadow_capture") == 0)
+		rc = case_pre_section_shadow_capture(datadir);
 	else {
 		fprintf(stderr, "unknown test case: %s\n", test_case);
 		return 2;

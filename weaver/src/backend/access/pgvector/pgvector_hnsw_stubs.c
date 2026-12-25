@@ -54,22 +54,15 @@ HnswInit(void)
 
 #include "storage/bufmgr.h"
 
+/*
+ * The page is filled and the lock is dropped. Callers (insert, build,
+ * vacuum) must already hold the CriticalIO section opened before the page
+ * was edited, so the pre-image is shadowed for the current write group
+ * (issue #34).
+ */
 void
 HnswWriteBuffer(Relation index, Buffer buf)
 {
 	LockBuffer(index, buf, BUFFER_LOCK_UNLOCK);
-	/*
-	 * The page is filled and the lock is dropped. An insert that already
-	 * holds the executor section joins that group. Build and vacuum have
-	 * no outer section, so this write is the whole group for the page.
-	 */
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		WriteBuffer(index, buf);
-		if (own_section)
-			EndCriticalIO();
-	}
+	WriteBuffer(index, buf);
 }

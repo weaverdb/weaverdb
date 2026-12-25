@@ -132,92 +132,94 @@ InsertTuple(Relation index, Datum *values, bool *isnull, ItemPointer heap_tid)
 	itemsz = MAXALIGN(IndexTupleSize(itup));
 	Assert(itemsz <= BLCKSZ - MAXALIGN(SizeOfPageHeaderData) - MAXALIGN(sizeof(IvfflatPageOpaqueData)) - sizeof(ItemIdData));
 
-	/* No list insert page yet: allocate one. */
-	if (!BlockNumberIsValid(insertPage))
 	{
-		LockRelationForExtension(index, ExclusiveLock);
-		buf = IvfflatNewBuffer(index, MAIN_FORKNUM);
-		UnlockRelationForExtension(index, ExclusiveLock);
-		page = BufferGetPage(buf);
-		IvfflatInitPage(buf, page);
-		insertPage = BufferGetBlockNumber(buf);
-	}
-	else
-	{
-	/* Find a page to insert the item */
-	for (;;)
-	{
-		buf = ReadBuffer(index, insertPage);
-		LockBuffer(index, buf, BUFFER_LOCK_EXCLUSIVE);
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-		page = BufferGetPage(buf);
-		if (PageIsNew(page) || PageChecksumIsInit(page) ||
-			IvfflatPageGetOpaque(page)->page_id != IVFFLAT_PAGE_ID)
-			IvfflatInitPage(buf, page);
+		if (own_section)
+			BeginCriticalIO();
 
-		if (PageGetFreeSpace(page) >= itemsz)
-			break;
-
-		insertPage = PgvectorSafeNextBlkno(index, BufferGetBlockNumber(buf),
-										  IvfflatPageGetOpaque(page)->nextblkno);
-
-		if (BlockNumberIsValid(insertPage))
+		/* No list insert page yet: allocate one. */
+		if (!BlockNumberIsValid(insertPage))
 		{
-			/* Move to next page */
-                        LockBuffer(index, buf, BUFFER_NOLOCK);
-			ReleaseBuffer(index, buf);
+			LockRelationForExtension(index, ExclusiveLock);
+			buf = IvfflatNewBuffer(index, MAIN_FORKNUM);
+			UnlockRelationForExtension(index, ExclusiveLock);
+			page = BufferGetPage(buf);
+			IvfflatInitPage(buf, page);
+			insertPage = BufferGetBlockNumber(buf);
 		}
 		else
 		{
-			Buffer		newbuf;
-			Page		newpage;
+		/* Find a page to insert the item */
+		for (;;)
+		{
+			buf = ReadBuffer(index, insertPage);
+			LockBuffer(index, buf, BUFFER_LOCK_EXCLUSIVE);
 
-			/* Add a new page */
-			LockRelationForExtension(index, ExclusiveLock);
-			newbuf = IvfflatNewBuffer(index, MAIN_FORKNUM);
-			UnlockRelationForExtension(index, ExclusiveLock);
-
-			/* Init new page */
-			newpage = BufferGetPage(newbuf);
-			IvfflatInitPage(newbuf, newpage);
-
-			/* Update insert page */
-			insertPage = BufferGetBlockNumber(newbuf);
-
-			/* Update previous buffer */
-			IvfflatPageGetOpaque(page)->nextblkno = insertPage;
-
-			/* Commit */
-
-			/* Unlock previous buffer */
-                        LockBuffer(index, buf, BUFFER_NOLOCK);
-			{
-				bool		own_section = (GetCriticalIODepth() == 0);
-
-				if (own_section)
-					BeginCriticalIO();
-				WriteBuffer(index, buf);
-				if (own_section)
-					EndCriticalIO();
-			}
-
-			/* Prepare new buffer */
-			buf = newbuf;
 			page = BufferGetPage(buf);
-			break;
+			if (PageIsNew(page) || PageChecksumIsInit(page) ||
+				IvfflatPageGetOpaque(page)->page_id != IVFFLAT_PAGE_ID)
+				IvfflatInitPage(buf, page);
+
+			if (PageGetFreeSpace(page) >= itemsz)
+				break;
+
+			insertPage = PgvectorSafeNextBlkno(index, BufferGetBlockNumber(buf),
+											  IvfflatPageGetOpaque(page)->nextblkno);
+
+			if (BlockNumberIsValid(insertPage))
+			{
+				/* Move to next page */
+				LockBuffer(index, buf, BUFFER_NOLOCK);
+				ReleaseBuffer(index, buf);
+			}
+			else
+			{
+				Buffer		newbuf;
+				Page		newpage;
+
+				/* Add a new page */
+				LockRelationForExtension(index, ExclusiveLock);
+				newbuf = IvfflatNewBuffer(index, MAIN_FORKNUM);
+				UnlockRelationForExtension(index, ExclusiveLock);
+
+				/* Init new page */
+				newpage = BufferGetPage(newbuf);
+				IvfflatInitPage(newbuf, newpage);
+
+				/* Update insert page */
+				insertPage = BufferGetBlockNumber(newbuf);
+
+				/* Update previous buffer */
+				IvfflatPageGetOpaque(page)->nextblkno = insertPage;
+
+				/* Commit */
+
+				/* Unlock previous buffer */
+				LockBuffer(index, buf, BUFFER_NOLOCK);
+				WriteBuffer(index, buf);
+
+				/* Prepare new buffer */
+				buf = newbuf;
+				page = BufferGetPage(buf);
+				break;
+			}
 		}
+		}
+
+		/* Add to next offset */
+		if (PageAddItem(page, (Item) itup, itemsz, InvalidOffsetNumber, LP_USED) == InvalidOffsetNumber)
+			elog(ERROR, "failed to add index item to \"%s\"", RelationGetRelationName(index));
+
+		IvfflatCommitBuffer(index, buf);
+
+		/* Update the insert page */
+		if (insertPage != originalInsertPage)
+			IvfflatUpdateList(index, listInfo, insertPage, originalInsertPage, InvalidBlockNumber, MAIN_FORKNUM);
+
+		if (own_section)
+			EndCriticalIO();
 	}
-	}
-
-	/* Add to next offset */
-	if (PageAddItem(page, (Item) itup, itemsz, InvalidOffsetNumber, LP_USED) == InvalidOffsetNumber)
-		elog(ERROR, "failed to add index item to \"%s\"", RelationGetRelationName(index));
-
-	IvfflatCommitBuffer(index, buf);
-
-	/* Update the insert page */
-	if (insertPage != originalInsertPage)
-		IvfflatUpdateList(index, listInfo, insertPage, originalInsertPage, InvalidBlockNumber, MAIN_FORKNUM);
 }
 
 /*

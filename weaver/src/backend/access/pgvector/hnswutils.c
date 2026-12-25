@@ -490,11 +490,19 @@ HnswUpdateMetaPage(Relation index, int updateEntry, HnswElement entryPoint, Bloc
 	buf = ReadBufferExtended(index, forkNum, HNSW_METAPAGE_BLKNO, RBM_NORMAL, NULL);
 	LockBuffer(index, buf, BUFFER_LOCK_EXCLUSIVE);
 
-	page = BufferGetPage(buf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	HnswUpdateMetaPageInfo(page, updateEntry, entryPoint, insertPage);
+		if (own_section)
+			BeginCriticalIO();
+		page = BufferGetPage(buf);
 
-	HnswWriteBuffer(index, buf);
+		HnswUpdateMetaPageInfo(page, updateEntry, entryPoint, insertPage);
+
+		HnswWriteBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 }
 
 /*

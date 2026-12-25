@@ -156,8 +156,14 @@ ivfflat_bulkdeleteindex(IndexVacuumInfo *info, IndexBulkDeleteResult *stats,
 					 * UnlockReleaseBuffer alone would drop in-memory deletes
 					 * on eviction.
 					 */
+					bool		own_section = (GetCriticalIODepth() == 0);
+
+					if (own_section)
+						BeginCriticalIO();
 					PageIndexMultiDelete(page, deletable, ndeletable);
 					IvfflatCommitBuffer(index, buf);
+					if (own_section)
+						EndCriticalIO();
 				}
 				else
 					UnlockReleaseBuffer(buf);
@@ -391,9 +397,15 @@ ivfflat_recoverpage(Relation index, BlockNumber blkno)
 
 	if (ndeletable > 0)
 	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
 		PageIndexMultiDelete(page, deletable, ndeletable);
 		empty = PageIsNew(page) || PageIsEmpty(page);
 		IvfflatCommitBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
 	}
 	else
 	{
