@@ -39,7 +39,7 @@ typedef struct WeaverConnectionManager {
     OpaqueWConn theConn;
     long transactionId;
     int refCount;
-    StmtMgr statements[MAX_STATEMENTS];
+    StmtMgr statements;
     pthread_mutex_t control;
 } WeaverConnectionManager;
 
@@ -56,6 +56,8 @@ typedef struct WeaverStmtManager {
 
     short input_slots;
     short output_slots;
+
+    StmtMgr next;
 } WeaverStmtManager;
 
 static Output GetLink(ConnMgr, StmtMgr mgr, int index, short type);
@@ -80,6 +82,7 @@ initConnMgr(OpaqueWConn conn) {
     memset(mgr, 0x00, sizeof (WeaverConnectionManager));
     pthread_mutex_init(&mgr->control, NULL);
     mgr->refCount = 0;
+    mgr->statements = NULL;
     mgr->theConn = conn;
     mgr->transactionId = 0L;
     return mgr;
@@ -106,24 +109,24 @@ CreateWeaverStmtManager(ConnMgr connection) {
 
     pthread_mutex_lock(&connection->control);
     if (WIsValidConnection(connection->theConn)) {
-        if (connection->refCount < MAX_STATEMENTS) {
-            mgr = (StmtMgr) WAllocConnectionMemory(connection->theConn, sizeof (WeaverStmtManager));
-            if (mgr != NULL) {
-                connection->statements[connection->refCount++] = mgr;
+        mgr = (StmtMgr) WAllocConnectionMemory(connection->theConn, sizeof (WeaverStmtManager));
+        if (mgr != NULL) {
+            mgr->next = connection->statements;
+            connection->statements = mgr;
+            connection->refCount++;
 
-                mgr->statement = NULL;
+            mgr->statement = NULL;
 
-                mgr->errorlevel = 0;
-                mgr->commandId = 0;
+            mgr->errorlevel = 0;
+            mgr->commandId = 0;
 
-                memset(&mgr->errordelegate, 0x00, sizeof (Error));
+            memset(&mgr->errordelegate, 0x00, sizeof (Error));
 
-                mgr->input_slots = 0;
-                mgr->output_slots = 0;
+            mgr->input_slots = 0;
+            mgr->output_slots = 0;
 
-                mgr->inputLog = NULL;
-                mgr->outputLog = NULL;
-            }
+            mgr->inputLog = NULL;
+            mgr->outputLog = NULL;
         }
     }
     pthread_mutex_unlock(&connection->control);
@@ -156,13 +159,15 @@ void DestroyWeaverConnection(ConnMgr mgr) {
      * The owning thread may not be the destroying thread, so cancel
      * and join before tearing the env down.
      */
+    mgr->theConn = NULL;
     WCancelAndJoin(connection);
+    pthread_mutex_unlock(&mgr->control);
     pthread_mutex_destroy(&mgr->control);
     WDestroyConnection(connection);
 }
 
 void DestroyWeaverStmtManager(ConnMgr conn, StmtMgr mgr) {
-    int x;
+    StmtMgr *cursor;
     if (mgr == NULL) return;
 
     if ( !IsValid(conn) ) {
@@ -171,14 +176,14 @@ void DestroyWeaverStmtManager(ConnMgr conn, StmtMgr mgr) {
 
     pthread_mutex_lock(&conn->control);
 
-    for (x=0;x<conn->refCount;x++) {
-        if (mgr == conn->statements[x]) {
-            conn->statements[x] = conn->statements[x+1];
-            conn->statements[x+1] = mgr;
+    cursor = &conn->statements;
+    while (*cursor != NULL) {
+        if (*cursor == mgr) {
+            *cursor = mgr->next;
+            conn->refCount -= 1;
+            break;
         }
-    }
-    if (conn->statements[conn->refCount] == mgr) {
-        conn->refCount -= 1;
+        cursor = &(*cursor)->next;
     }
 
     if (mgr->inputLog != NULL) WFreeMemory(conn->theConn, mgr->inputLog);
@@ -225,12 +230,14 @@ short Begin(ConnMgr conn) {
 }
 
 short Fetch(ConnMgr conn, StmtMgr mgr) {
+    if (!IsValid(conn) || mgr == NULL || mgr->statement == NULL) return 1;
     long val = WFetch(mgr->statement);
     if (val == 4) return 1;
     return CheckForErrors(conn, mgr);
 }
 
 long Count(StmtMgr mgr) {
+    if (mgr == NULL || mgr->statement == NULL) return 0;
     return WExecCount(mgr->statement);
 }
 
@@ -268,6 +275,8 @@ short EndProcedure(ConnMgr conn) {
 short Exec(ConnMgr conn, StmtMgr mgr) {
     short err = 0;
 
+    if (!IsValid(conn) || mgr == NULL || mgr->statement == NULL) return -1;
+
     WExec(mgr->statement);
     err = CheckForErrors(conn, mgr);
     if (!err) {
@@ -283,6 +292,7 @@ long GetTransactionId(ConnMgr conn) {
 }
 
 long GetCommandId(StmtMgr mgr) {
+    if (mgr == NULL) return -1L;
     return mgr->commandId;
 }
 
@@ -337,7 +347,7 @@ Input AddBind(ConnMgr conn, StmtMgr mgr, Input bind) {
 Input GetBind(ConnMgr conn, StmtMgr mgr, const char * vari, short type) {
     Input bind = NULL;
     Bound base = NULL;
-    if (!IsValid(conn)) return NULL;
+    if (!IsValid(conn) || mgr == NULL || vari == NULL) return NULL;
 
     /*  remove the marker flag of the named parameter if there is one */
     switch (*vari) {
@@ -354,13 +364,17 @@ Input GetBind(ConnMgr conn, StmtMgr mgr, const char * vari, short type) {
 
     if (x == mgr->input_slots) {
         mgr->input_slots = ExpandInputBindings(conn, mgr);
+        if (x >= mgr->input_slots || mgr->inputLog == NULL) {
+            return NULL;
+        }
     }
 
     bind = &mgr->inputLog[x];
     base = InputToBound(bind);
 
     if (bind->binder[0] == '\0' || base->type != type) {
-        strncpy(bind->binder, vari, 64);
+        strncpy(bind->binder, vari, sizeof(bind->binder) - 1);
+        bind->binder[sizeof(bind->binder) - 1] = '\0';
         base->type = type;
         return AddBind(conn, mgr, bind);
     }
@@ -370,6 +384,7 @@ Input GetBind(ConnMgr conn, StmtMgr mgr, const char * vari, short type) {
 
 Input LinkInput(ConnMgr conn, StmtMgr mgr, const char* name, short type, void* data, transferfunc func) {
     Input in = GetBind(conn, mgr, name, type);
+    if (in == NULL) return NULL;
     Bound b = InputToBound(in);
     b->indirect.userspace = data;
     b->indirect.transfer = func;
@@ -378,6 +393,7 @@ Input LinkInput(ConnMgr conn, StmtMgr mgr, const char* name, short type, void* d
 
 Output LinkOutput(ConnMgr conn, StmtMgr mgr, int index, short type, void* data, transferfunc func) {
     Output out = GetLink(conn, mgr, index, type);
+    if (out == NULL) return NULL;
     Bound b = OutputToBound(out);
     b->indirect.userspace = data;
     b->indirect.transfer = func;
@@ -389,12 +405,17 @@ Output GetLink(ConnMgr conn, StmtMgr mgr, int index, short type) {
     Output link = NULL;
     Bound base = NULL;
 
+    if (!IsValid(conn) || mgr == NULL) return NULL;
+
     for (x = 0; x < mgr->output_slots; x++) {
         if ((index == mgr->outputLog[x].index) || (mgr->outputLog[x].index == 0)) break;
     }
 
     if (x == mgr->output_slots) {
         ExpandOutputBindings(conn, mgr);
+        if (x >= mgr->output_slots || mgr->outputLog == NULL) {
+            return NULL;
+        }
     }
 
     link = &mgr->outputLog[x];
@@ -423,6 +444,9 @@ short ExpandInputBindings(ConnMgr conn, StmtMgr mgr) {
 
     inputDef* inputs = mgr->statement != NULL ? WAllocStatementMemory(mgr->statement, sizeof (inputDef) * count)
         : WAllocConnectionMemory(conn->theConn, sizeof (inputDef) * count);
+    if (inputs == NULL) {
+        return mgr->input_slots;
+    }
     memset(inputs, 0, sizeof (inputDef) * count);
 
     if (mgr->inputLog != NULL) {
@@ -445,6 +469,9 @@ short ExpandOutputBindings(ConnMgr conn, StmtMgr mgr) {
 
     outputDef* outputs = mgr->statement != NULL ? WAllocStatementMemory(mgr->statement, sizeof (outputDef) * count)
         : WAllocConnectionMemory(conn->theConn, sizeof (outputDef) * count);
+    if (outputs == NULL) {
+        return -1;
+    }
     memset(outputs, 0, sizeof (outputDef) * count);
 
     if (mgr->outputLog != NULL) {

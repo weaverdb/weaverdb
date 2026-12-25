@@ -268,8 +268,8 @@ public final class NativeLoader {
         if (jni) {
             tried.add("classifier " + classifier + " resource /" + jniResource);
         }
-        if (openResource(engineResource) == null
-                || (jni && openResource(jniResource) == null)) {
+        if (!hasResource(engineResource)
+                || (jni && !hasResource(jniResource))) {
             tried.add("missing classifier jar " + classifier);
             return false;
         }
@@ -443,6 +443,14 @@ public final class NativeLoader {
             return dir.toAbsolutePath().normalize();
         }
         return null;
+    }
+
+    private static boolean hasResource(String resource) {
+        try (InputStream in = openResource(resource)) {
+            return in != null;
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     static InputStream openResource(String resource) {

@@ -56,24 +56,33 @@ class DirectOutputReceiver<T extends WritableByteChannel> extends DirectOutput<W
     
     private int transfer(MemorySegment user, int type, MemorySegment var, int varSize) {
         WritableByteChannel w = super.get();
-        
-        try {
-            if (var == MemorySegment.NULL) {
-                w.close();
-                return -1;
-            } else {
-                ByteBuffer bb = var.asByteBuffer();
-                int size = 0;
-                while (size < varSize) {
-                    size += w.write(bb);
-                }
-                return size;
-            }
-        } catch (IOException io) {
-            
+
+        if (type == DirectWeaverConnection.META) {
+            return varSize < 0 ? 0 : varSize;
         }
-        
-        return 0;
+        if (varSize < 0 || var == null || var.address() == 0) {
+            try {
+                if (w != null && w.isOpen()) {
+                    w.close();
+                }
+            } catch (IOException io) {
+            }
+            return -1;
+        }
+        try {
+            ByteBuffer bb = var.reinterpret(varSize).asByteBuffer();
+            int size = 0;
+            while (size < varSize) {
+                int wrote = w.write(bb);
+                if (wrote < 0) {
+                    return -1;
+                }
+                size += wrote;
+            }
+            return size;
+        } catch (IOException io) {
+            return -1;
+        }
     }
 
     @Override

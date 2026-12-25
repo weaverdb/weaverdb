@@ -27,7 +27,8 @@ import org.weaverdb.NativeLoader;
  */
 public final class JniWeaverInitializer {
 
-    private static boolean loaded;
+    private static final Object STATE_LOCK = new Object();
+    private static volatile boolean loaded;
 
     private JniWeaverInitializer() {
     }
@@ -37,29 +38,31 @@ public final class JniWeaverInitializer {
     private static synchronized native void close();
 
     public static void initialize(Properties props) throws UnsatisfiedLinkError {
-        if (loaded) {
-            return;
-        }
+        synchronized (STATE_LOCK) {
+            if (loaded) {
+                return;
+            }
 
-        StringBuilder vars = new StringBuilder();
-        java.util.Enumeration<?> it = props.keys();
-        while (it.hasMoreElements()) {
-            String key = it.nextElement().toString();
-            vars.append(key).append("=").append(props.getProperty(key)).append(";");
-        }
+            StringBuilder vars = new StringBuilder();
+            java.util.Enumeration<?> it = props.keys();
+            while (it.hasMoreElements()) {
+                String key = it.nextElement().toString();
+                vars.append(key).append("=").append(props.getProperty(key)).append(";");
+            }
 
-        String library = props.getProperty("library");
-        if (library == null) {
-            library = "weaver_jni";
-        }
-        try {
-            init(vars.toString());
-        } catch (UnsatisfiedLinkError us) {
-            NativeLoader.loadJni(props, library);
-            init(vars.toString());
-        }
+            String library = props.getProperty("library");
+            if (library == null) {
+                library = "weaver_jni";
+            }
+            try {
+                init(vars.toString());
+            } catch (UnsatisfiedLinkError us) {
+                NativeLoader.loadJni(props, library);
+                init(vars.toString());
+            }
 
-        loaded = true;
+            loaded = true;
+        }
     }
 
     public static void shutdown(Duration timeout) throws TimeoutException {
@@ -73,11 +76,16 @@ public final class JniWeaverInitializer {
             while (BaseWeaverConnection.hasLiveConnections() && start.plus(timeout).isAfter(Instant.now())) {
                 TimeUnit.SECONDS.sleep(1);
             }
-            if (BaseWeaverConnection.hasLiveConnections()) {
-                throw new TimeoutException("close timeout exceeded.  Live connections still active");
-            } else {
-                close();
-                loaded = false;
+            synchronized (STATE_LOCK) {
+                if (!loaded) {
+                    return;
+                }
+                if (BaseWeaverConnection.hasLiveConnections()) {
+                    throw new TimeoutException("close timeout exceeded.  Live connections still active");
+                } else {
+                    close();
+                    loaded = false;
+                }
             }
         } catch (InterruptedException ie) {
             wasInterrupted = true;
@@ -89,11 +97,13 @@ public final class JniWeaverInitializer {
     }
 
     public static void forceShutdown() {
-        if (!loaded) {
-            return;
+        synchronized (STATE_LOCK) {
+            if (!loaded) {
+                return;
+            }
+            close();
+            loaded = false;
         }
-        close();
-        loaded = false;
     }
 
     public static boolean isBackendLoaded() {

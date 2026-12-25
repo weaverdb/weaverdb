@@ -34,16 +34,19 @@ import org.weaverdb.WeaverRuntimeFactory;
  */
 public class WeaverRuntime25 implements WeaverRuntimeFactory {
 
-    private static boolean loaded;
+    private static final Object STATE_LOCK = new Object();
+    private static volatile boolean loaded;
+    private static volatile boolean linked;
 
     private static MethodHandle initWeaverBackend;
     private static MethodHandle startupError;
     private static MethodHandle wrapupWeaverBackend;
     private static MethodHandle registerJavaInvoker;
 
-    // Strong reference to the JavaFunctionInvoker so the upcall stub (registered
-    // via Arena.global()) remains reachable for the lifetime of the process.
+    // Strong reference to the JavaFunctionInvoker and its single global upcall stub
+    // so restarts reuse the stub instead of leaking a new Arena.global() stub each time.
     private static volatile JavaFunctionInvoker javaFunctionInvoker;
+    private static volatile MemorySegment javaFunctionInvokerStub;
 
     private static final Object LINK_LOCK = new Object();
 
@@ -52,11 +55,11 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
     }
 
     private static void ensureLinked(Properties props) {
-        if (initWeaverBackend != null) {
+        if (linked) {
             return;
         }
         synchronized (LINK_LOCK) {
-            if (initWeaverBackend != null) {
+            if (linked) {
                 return;
             }
             NativeLoader.loadEngine(props);
@@ -78,6 +81,8 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
             registerJavaInvoker = linker.downcallHandle(
                     lookup.find("WRegisterJavaFunctionInvoker").orElseThrow(),
                     FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+
+            linked = true;
         }
     }
 
@@ -90,13 +95,17 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
             }
 
             try {
-                javaFunctionInvoker = new JavaFunctionInvoker();
-                MemorySegment stub = javaFunctionInvoker.createUpcallStub();
-                registerJavaInvoker.invokeExact(stub);
+                if (javaFunctionInvoker == null) {
+                    JavaFunctionInvoker invoker = new JavaFunctionInvoker();
+                    javaFunctionInvokerStub = invoker.createUpcallStub();
+                    javaFunctionInvoker = invoker;
+                }
+                registerJavaInvoker.invokeExact(javaFunctionInvokerStub);
             } catch (Throwable t) {
                 System.err.println("Warning: Failed to register Java function invoker via FFM. "
                         + "LANGUAGE 'java' functions may fall back to legacy JNI or be unavailable: " + t);
                 javaFunctionInvoker = null;
+                javaFunctionInvokerStub = null;
             }
         } catch (IllegalStateException e) {
             throw e;
@@ -155,19 +164,21 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
 
     @Override
     public void initialize(Properties props) throws UnsatisfiedLinkError {
-        if (loaded) {
-            return;
-        }
+        synchronized (STATE_LOCK) {
+            if (loaded) {
+                return;
+            }
 
-        StringBuilder vars = new StringBuilder();
-        java.util.Enumeration<?> it = props.keys();
-        while (it.hasMoreElements()) {
-            String key = it.nextElement().toString();
-            vars.append(key).append("=").append(props.getProperty(key)).append(";");
-        }
+            StringBuilder vars = new StringBuilder();
+            java.util.Enumeration<?> it = props.keys();
+            while (it.hasMoreElements()) {
+                String key = it.nextElement().toString();
+                vars.append(key).append("=").append(props.getProperty(key)).append(";");
+            }
 
-        init(vars.toString(), props);
-        loaded = true;
+            init(vars.toString(), props);
+            loaded = true;
+        }
     }
 
     @Override
@@ -182,11 +193,16 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
             while (DirectWeaverConnection.hasLiveConnections() && start.plus(timeout).isAfter(Instant.now())) {
                 TimeUnit.SECONDS.sleep(1);
             }
-            if (DirectWeaverConnection.hasLiveConnections()) {
-                throw new TimeoutException("close timeout exceeded.  Live connections still active");
-            } else {
-                close();
-                loaded = false;
+            synchronized (STATE_LOCK) {
+                if (!loaded) {
+                    return;
+                }
+                if (DirectWeaverConnection.hasLiveConnections()) {
+                    throw new TimeoutException("close timeout exceeded.  Live connections still active");
+                } else {
+                    close();
+                    loaded = false;
+                }
             }
         } catch (InterruptedException ie) {
             wasInterrupted = true;
@@ -199,11 +215,13 @@ public class WeaverRuntime25 implements WeaverRuntimeFactory {
 
     @Override
     public void forceShutdown() {
-        if (!loaded) {
-            return;
+        synchronized (STATE_LOCK) {
+            if (!loaded) {
+                return;
+            }
+            close();
+            loaded = false;
         }
-        close();
-        loaded = false;
     }
 
     @Override

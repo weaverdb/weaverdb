@@ -244,10 +244,7 @@ class BaseWeaverConnection implements DBReference {
 
     @Override
     public void abort() {
-        try {
-            if (!isOpen.get()) {
-                throw new ExecutionException("connection closed");
-            }
+        try (ConnectionGuard.Use ignored = use()) {
             abortTransaction();
         } catch ( ExecutionException exp ) {
             throw new RuntimeException(exp);
@@ -342,6 +339,7 @@ class BaseWeaverConnection implements DBReference {
     }
     
     static boolean hasLiveConnections() {
+        closeDiscardedConnections();
         return !liveConnections.isEmpty();
     }
     
@@ -368,6 +366,12 @@ class BaseWeaverConnection implements DBReference {
     private native void streamExec(String statement) throws ExecutionException;
 
     private final int pipeOut(byte[] data) throws IOException {
+        if (data == null) {
+            if (os != null) {
+                os.flush();
+            }
+            return 0;
+        }
         if (os != null) {
             os.write(data);
             os.flush();
@@ -376,11 +380,10 @@ class BaseWeaverConnection implements DBReference {
     }
 
     private final int pipeIn(byte[] data) throws IOException {
-        if (is != null) {
-            return is.read(data, 0, data.length);
-        } else {
-            return data.length;
+        if (data == null || is == null) {
+            return 0;
         }
+        return is.read(data, 0, data.length);
     }
     
     OutputStream os;
@@ -433,8 +436,18 @@ class BaseWeaverConnection implements DBReference {
         private BoundOutput[] outputLinks;
         private BoundInput[] inputLinks;
             
+        private void checkOpen() throws ExecutionException {
+            if (!isOpen.get()) {
+                throw new ExecutionException("connection closed");
+            }
+            if (closed) {
+                throw new ExecutionException("statement closed");
+            }
+        }
+
         @Override
         public <T> Output<T> linkOutput(int index, Class<T> type)  throws ExecutionException {
+            checkOpen();
             BoundOutput<T> bo = new BoundOutput<>(index, type);
             Optional.ofNullable(outputs.put(index, bo)).ifPresent(BoundOutput::deactivate);
             outputLinks = null;
@@ -443,6 +456,7 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T> Input<T> linkInput(String name, Class<T> type)  throws ExecutionException {
+            checkOpen();
             BoundInput<T> bi = new BoundInput<>(name, type);
             Optional.ofNullable(inputs.put(name, bi)).ifPresent(BoundInput::deactivate);
             inputLinks = null;
@@ -451,6 +465,7 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T> Input<T> linkInputChannel(String name, Input.Channel<T> transform) throws ExecutionException {
+            checkOpen();
             BoundInputChannel<T> channel = new BoundInputChannel<>(transformer, name, transform);
             Optional.ofNullable(inputs.put(name, channel)).ifPresent(BoundInput::deactivate);
             inputLinks = null;
@@ -464,6 +479,7 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T> Output<T> linkOutputChannel(int index, Output.Channel<T> transform) throws ExecutionException {
+            checkOpen();
             BoundOutputChannel<T> channel = new BoundOutputChannel<>(transformer, index, transform);
             Optional.ofNullable(outputs.put(index, channel)).ifPresent(BoundOutput::deactivate);
             outputLinks = null;
@@ -477,6 +493,7 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public <T extends WritableByteChannel> Output<T> linkOutputChannel(int index, Supplier<T> cstor) throws ExecutionException {
+            checkOpen();
             BoundOutputReceiver<T> receiver = new BoundOutputReceiver<>(index, cstor);
             Optional.ofNullable(outputs.put(index, receiver)).ifPresent(BoundOutput::deactivate);
             outputLinks = null;
@@ -489,11 +506,11 @@ class BaseWeaverConnection implements DBReference {
                 if (!isOpen.get()) {
                     throw new ExecutionException("connection closed");
                 }
-                if (!executed) {
-                    execute();
-                }
                 if (closed) {
                     return false;
+                }
+                if (!executed) {
+                    execute();
                 }
 
                 for (BoundOutput out : outputs.values()) {
@@ -525,9 +542,7 @@ class BaseWeaverConnection implements DBReference {
         @Override
         public long execute() throws ExecutionException {
             try (ConnectionGuard.Use ignored = enter()) {
-                if (!isOpen.get()) {
-                    throw new ExecutionException("connection closed");
-                }
+                checkOpen();
                 long processed = 0;
 
                 try {
@@ -542,13 +557,13 @@ class BaseWeaverConnection implements DBReference {
         
         @Override
         public boolean isValid() {
-            return link != 0 && isOpen.get();
+            return !closed && link != 0 && isOpen.get();
         }
         
         @Override
         public long command() {
             try (ConnectionGuard.Use ignored = enter()) {
-                if (!isOpen.get()) {
+                if (closed || !isOpen.get()) {
                     return -1L;
                 }
                 return BaseWeaverConnection.this.getCommandId(link);

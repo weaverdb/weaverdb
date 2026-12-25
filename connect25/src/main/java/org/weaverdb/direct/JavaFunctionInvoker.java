@@ -48,6 +48,10 @@ public final class JavaFunctionInvoker {
     // Cache: key = "className.methodName:descriptor"
     private final ConcurrentHashMap<String, MethodHandle> methodCache = new ConcurrentHashMap<>();
 
+    // Staged oversized result per thread so C can retry with a larger buffer
+    // without re-executing side-effecting Java methods.
+    private final ThreadLocal<byte[]> pendingResult = new ThreadLocal<>();
+
     private final MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 
     private MethodHandle resolveHandle(String classStr, String methodStr, String descStr, int isStaticFlag) {
@@ -93,28 +97,47 @@ public final class JavaFunctionInvoker {
      *       int resultOutLen
      *   )
      *
-     * See JavaCallProtocol.java for the exact binary layout.
+     * Return codes:
+     *   0  = complete result written into resultOut
+     *   1  = resultOut too small; TAG_NEED_MORE with required byte size written
+     *        and full result staged on this thread for a drain call (argData == NULL, argDataLen == 0)
+     *  -1  = Java exception; TAG_ERROR written into resultOut
      *
-     * Protocol v1 covers int4/int8/float8/bool/varchar/java/null plus TAG_ERROR.
-     * C builds the arg block from SQL Datums and turns the result (or error
-     * message) back into a Datum without a JNI jvalue round-trip.
+     * See JavaCallProtocol.java for the exact binary layout.
      */
     private int invoke(
             MemorySegment className,      // const char* (null-terminated UTF-8)
             MemorySegment methodName,     // const char* (null-terminated UTF-8)
             MemorySegment methodDesc,     // const char* (null-terminated UTF-8)
             int isStaticFlag,
-            MemorySegment argData,        // const char* raw arg block
+            MemorySegment argData,        // const char* raw arg block (NULL/len=0 to drain staged result)
             int argDataLen,
             MemorySegment resultOut,      // char* writable result buffer
             int resultOutLen
     ) {
         try {
-            if (argDataLen > 0) {
-                argData = argData.reinterpret(argDataLen);
-            }
             if (resultOutLen > 0) {
                 resultOut = resultOut.reinterpret(resultOutLen);
+            }
+
+            if (argData == null || argData.address() == 0L || argDataLen == 0) {
+                byte[] staged = pendingResult.get();
+                if (staged == null) {
+                    throw new IllegalStateException("No staged Java function result available");
+                }
+                if (staged.length <= resultOutLen) {
+                    JavaCallProtocol.writeBytes(resultOut, 0, staged);
+                    pendingResult.remove();
+                    return 0;
+                }
+                JavaCallProtocol.writeNeedMore(resultOut, staged.length);
+                return 1;
+            }
+
+            pendingResult.remove();
+
+            if (argDataLen > 0) {
+                argData = argData.reinterpret(argDataLen);
             }
             String classStr = className.reinterpret(4096).getString(0).replace('/', '.');
             methodName = methodName.reinterpret(4096);
@@ -131,18 +154,15 @@ public final class JavaFunctionInvoker {
             int numArgsFromProtocol = JavaCallProtocol.readInt4(argData, 0);
             Object[] allArgs = parseArguments(argData, argDataLen, numArgsFromProtocol);
 
-            Object result;
             if (isStaticFlag != 1 && allArgs.length == 0) {
                 throw new IllegalStateException("Instance method called with no receiver argument");
             }
-            result = mh.invokeWithArguments(allArgs);
+            Object result = mh.invokeWithArguments(allArgs);
 
-            // Write result back using the same protocol (single value)
-            writeResult(resultOut, result);
-
-            return 0; // success
+            return writeResultOrStage(resultOut, resultOutLen, result);
 
         } catch (Throwable t) {
+            pendingResult.remove();
             String msg = t.getClass().getSimpleName() + ": " + t.getMessage();
             if (t.getCause() != null) {
                 msg += " (caused by " + t.getCause().getClass().getSimpleName() + ")";
@@ -169,30 +189,40 @@ public final class JavaFunctionInvoker {
         if (len < 4) return new Object[0];
 
         int numArgs = JavaCallProtocol.readInt4(argData, 0);
+        if (numArgs <= 0) return new Object[0];
         int toParse = (maxToParse > 0) ? Math.min(numArgs, maxToParse) : numArgs;
         Object[] args = new Object[toParse];
         long offset = 4;
 
         for (int i = 0; i < args.length; i++) {
-            if (offset + 8 > len) break;
+            if (offset + 8 > len) {
+                throw new IllegalArgumentException("Truncated Java call argument header at arg " + i);
+            }
 
             int tag = JavaCallProtocol.readInt4(argData, offset); offset += 4;
             int valueLen = JavaCallProtocol.readInt4(argData, offset); offset += 4;
+            if (valueLen < 0 || offset + valueLen > len) {
+                throw new IllegalArgumentException("Invalid Java call argument length " + valueLen + " at arg " + i);
+            }
 
             switch (tag) {
                 case JavaCallProtocol.TAG_INT4:
+                    if (offset + 4 > len) throw new IllegalArgumentException("Truncated INT4 argument");
                     args[i] = JavaCallProtocol.readInt4(argData, offset);
                     offset += 4;
                     break;
                 case JavaCallProtocol.TAG_INT8:
+                    if (offset + 8 > len) throw new IllegalArgumentException("Truncated INT8 argument");
                     args[i] = JavaCallProtocol.readInt8(argData, offset);
                     offset += 8;
                     break;
                 case JavaCallProtocol.TAG_FLOAT8:
+                    if (offset + 8 > len) throw new IllegalArgumentException("Truncated FLOAT8 argument");
                     args[i] = JavaCallProtocol.readFloat8(argData, offset);
                     offset += 8;
                     break;
                 case JavaCallProtocol.TAG_BOOL:
+                    if (offset + 1 > len) throw new IllegalArgumentException("Truncated BOOL argument");
                     args[i] = JavaCallProtocol.readBool(argData, offset);
                     offset += 1;
                     break;
@@ -216,54 +246,91 @@ public final class JavaFunctionInvoker {
         return args;
     }
 
-    private void writeResult(MemorySegment resultOut, Object result) {
+    private int writeResultOrStage(MemorySegment resultOut, int resultOutLen, Object result) {
         if (result == null) {
-            JavaCallProtocol.writeInt4(resultOut, 0, 1); // num values = 1
-            // write null tag
-            long off = 4;
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_NULL); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, 0);
-            return;
+            return emitFixedOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_NULL, 0, null);
         }
-
-        JavaCallProtocol.writeInt4(resultOut, 0, 1);
-
-        long off = 4;
         if (result instanceof Integer) {
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_INT4); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, 4); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, (Integer) result);
-        } else if (result instanceof Long) {
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_INT8); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, 8); off += 4;
-            JavaCallProtocol.writeInt8(resultOut, off, (Long) result);
-        } else if (result instanceof Double) {
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_FLOAT8); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, 8); off += 4;
-            JavaCallProtocol.writeFloat8(resultOut, off, (Double) result);
-        } else if (result instanceof Boolean) {
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_BOOL); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, 1); off += 4;
-            JavaCallProtocol.writeBool(resultOut, off, (Boolean) result);
-        } else if (result instanceof String) {
-            byte[] utf8 = ((String) result).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_VARCHAR); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, utf8.length); off += 4;
-            JavaCallProtocol.writeBytes(resultOut, off, utf8);
-        } else if (result instanceof Float) {
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_FLOAT8); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, 8); off += 4;
-            JavaCallProtocol.writeFloat8(resultOut, off, ((Float) result).doubleValue());
-        } else {
-            // Complex object -> serialize using existing mechanism
-            byte[] serialized = WeaverObjectLoader.java_in(result);
-            if (serialized == null) {
-                throw new IllegalArgumentException("Cannot serialize " + result.getClass().getName()
-                        + " as a Java SQL value (not Serializable?)");
-            }
-            JavaCallProtocol.writeInt4(resultOut, off, JavaCallProtocol.TAG_JAVA_OBJECT); off += 4;
-            JavaCallProtocol.writeInt4(resultOut, off, serialized.length); off += 4;
-            JavaCallProtocol.writeBytes(resultOut, off, serialized);
+            return emitFixedOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_INT4, 4, result);
+        }
+        if (result instanceof Long) {
+            return emitFixedOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_INT8, 8, result);
+        }
+        if (result instanceof Double || result instanceof Float) {
+            return emitFixedOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_FLOAT8, 8, result);
+        }
+        if (result instanceof Boolean) {
+            return emitFixedOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_BOOL, 1, result);
+        }
+        if (result instanceof String s) {
+            byte[] utf8 = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return emitBytesOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_VARCHAR, utf8);
+        }
+        byte[] serialized = WeaverObjectLoader.java_in(result);
+        if (serialized == null) {
+            throw new IllegalArgumentException("Cannot serialize " + result.getClass().getName()
+                    + " as a Java SQL value (not Serializable?)");
+        }
+        return emitBytesOrStage(resultOut, resultOutLen, JavaCallProtocol.TAG_JAVA_OBJECT, serialized);
+    }
+
+    private int emitFixedOrStage(MemorySegment resultOut, int resultOutLen, int tag, int payloadLen, Object value) {
+        int needed = 12 + payloadLen;
+        if (needed <= resultOutLen) {
+            writeFixed(resultOut, tag, payloadLen, value);
+            return 0;
+        }
+        byte[] staged = new byte[needed];
+        writeFixed(MemorySegment.ofArray(staged), tag, payloadLen, value);
+        pendingResult.set(staged);
+        JavaCallProtocol.writeNeedMore(resultOut, needed);
+        return 1;
+    }
+
+    private static void writeFixed(MemorySegment dest, int tag, int payloadLen, Object value) {
+        JavaCallProtocol.writeInt4(dest, 0, 1);
+        JavaCallProtocol.writeInt4(dest, 4, tag);
+        JavaCallProtocol.writeInt4(dest, 8, payloadLen);
+        switch (tag) {
+            case JavaCallProtocol.TAG_NULL:
+                break;
+            case JavaCallProtocol.TAG_INT4:
+                JavaCallProtocol.writeInt4(dest, 12, (Integer) value);
+                break;
+            case JavaCallProtocol.TAG_INT8:
+                JavaCallProtocol.writeInt8(dest, 12, (Long) value);
+                break;
+            case JavaCallProtocol.TAG_FLOAT8:
+                double d = (value instanceof Float f) ? f.doubleValue() : (Double) value;
+                JavaCallProtocol.writeFloat8(dest, 12, d);
+                break;
+            case JavaCallProtocol.TAG_BOOL:
+                JavaCallProtocol.writeBool(dest, 12, (Boolean) value);
+                break;
+            default:
+                throw new IllegalStateException("Unexpected fixed tag " + tag);
+        }
+    }
+
+    private int emitBytesOrStage(MemorySegment resultOut, int resultOutLen, int tag, byte[] payload) {
+        int needed = 12 + payload.length;
+        if (needed <= resultOutLen) {
+            writeBytesBlock(resultOut, tag, payload);
+            return 0;
+        }
+        byte[] staged = new byte[needed];
+        writeBytesBlock(MemorySegment.ofArray(staged), tag, payload);
+        pendingResult.set(staged);
+        JavaCallProtocol.writeNeedMore(resultOut, needed);
+        return 1;
+    }
+
+    private static void writeBytesBlock(MemorySegment dest, int tag, byte[] payload) {
+        JavaCallProtocol.writeInt4(dest, 0, 1);
+        JavaCallProtocol.writeInt4(dest, 4, tag);
+        JavaCallProtocol.writeInt4(dest, 8, payload.length);
+        if (payload.length > 0) {
+            JavaCallProtocol.writeBytes(dest, 12, payload);
         }
     }
 

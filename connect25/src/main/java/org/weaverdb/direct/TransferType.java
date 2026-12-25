@@ -63,15 +63,18 @@ enum TransferType {
         Object read(int type, MemorySegment val, int varLen) throws ExecutionException {
             switch (type) {
                 case DirectWeaverConnection.BYTE:
-                    return val.get(ValueLayout.JAVA_CHAR, 0);
+                    return val.get(ValueLayout.JAVA_BYTE, 0);
                 default:
                     throw new ExecutionException("unable to convert");
             }
         }
         @Override
         int write(Object value, int type, MemorySegment val, int varLen) throws ExecutionException {
-            val.set(ValueLayout.JAVA_CHAR, 0, (Character)value);
-            return Character.BYTES;
+            if (varLen < Byte.BYTES) {
+                throw new ExecutionException("byte value exceeds transfer buffer");
+            }
+            val.set(ValueLayout.JAVA_BYTE, 0, ((Number) value).byteValue());
+            return Byte.BYTES;
         }
     },
     SHORT {
@@ -307,8 +310,12 @@ enum TransferType {
 
         @Override
         int write(Object value, int type, MemorySegment val, int varLen) throws ExecutionException {
-            val.setString(0, (String)value);
-            return ((String)value).length();
+            byte[] bytes = ((String) value).getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > varLen) {
+                throw new ExecutionException("stream value exceeds transfer buffer");
+            }
+            MemorySegment.copy(bytes, 0, val, ValueLayout.JAVA_BYTE, 0, bytes.length);
+            return bytes.length;
         }
     },
     BINARY {
@@ -366,15 +373,14 @@ enum TransferType {
                     return val.get(ValueLayout.JAVA_DOUBLE, 0); 
                 case DirectWeaverConnection.STRING:
                 case DirectWeaverConnection.TEXT:
-                    return new String(val.toArray(ValueLayout.JAVA_BYTE));
+                    return new String(val.toArray(ValueLayout.JAVA_BYTE), StandardCharsets.UTF_8);
                 case DirectWeaverConnection.BYTEA:
                 case DirectWeaverConnection.BLOB:
                     byte[] buf = new byte[size];
-                    val.asByteBuffer().get(buf);
+                    MemorySegment.copy(val, ValueLayout.JAVA_BYTE, 0, buf, 0, size);
                     return buf;
                 case DirectWeaverConnection.TIMESTAMP:
-                    long date = val.get(ValueLayout.JAVA_LONG, 0);
-                    return new Date(date);
+                    return new Date(timestampToEpochMilli(val.get(ValueLayout.JAVA_DOUBLE, 0)));
                 default:
                     throw new ExecutionException("unable to convert");
             }
@@ -382,8 +388,12 @@ enum TransferType {
 
         @Override
         int write(Object value, int type, MemorySegment val, int varLen) throws ExecutionException {
-            val.setString(0, (String)value);
-            return ((String)value).length();
+            byte[] bytes = ((String) value).getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > varLen) {
+                throw new ExecutionException("object value exceeds transfer buffer");
+            }
+            MemorySegment.copy(bytes, 0, val, ValueLayout.JAVA_BYTE, 0, bytes.length);
+            return bytes.length;
         }
     },
     JAVA {

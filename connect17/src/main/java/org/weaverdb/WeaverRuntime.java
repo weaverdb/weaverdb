@@ -100,15 +100,21 @@ public final class WeaverRuntime {
                 Object runningVersion = runningJavaVersion();
                 ServiceLoader<WeaverRuntimeFactory> loader =
                         ServiceLoader.load(WeaverRuntimeFactory.class);
+                Iterator<WeaverRuntimeFactory> it = loader.iterator();
                 WeaverRuntimeFactory winner = null;
-                for (WeaverRuntimeFactory candidate : loader) {
+                while (true) {
+                    WeaverRuntimeFactory candidate = nextCandidate(it);
+                    if (candidate == null) {
+                        break;
+                    }
                     if (!accepts(candidate, preference, false)) {
                         continue;
                     }
                     if (compareToRunning(candidate.builtFor(), runningVersion) > 0) {
                         continue;
                     }
-                    if (winner == null || winner.builtFor().compareTo(candidate.builtFor()) < 0) {
+                    if (winner == null
+                            || compareVersions(winner.builtFor(), candidate.builtFor(), runningVersion.getClass()) < 0) {
                         winner = candidate;
                     }
                 }
@@ -123,8 +129,11 @@ public final class WeaverRuntime {
         ServiceLoader<WeaverRuntimeFactory> factories =
                 ServiceLoader.load(WeaverRuntimeFactory.class);
         Iterator<WeaverRuntimeFactory> it = factories.iterator();
-        while (it.hasNext()) {
-            WeaverRuntimeFactory candidate = it.next();
+        while (true) {
+            WeaverRuntimeFactory candidate = nextCandidate(it);
+            if (candidate == null) {
+                break;
+            }
             if (accepts(candidate, preference, android)) {
                 return candidate;
             }
@@ -134,6 +143,23 @@ public final class WeaverRuntime {
                         + preference
                         + " android="
                         + android);
+    }
+
+    /**
+     * Advances a {@link ServiceLoader} iterator, skipping providers that cannot
+     * be loaded on the current JVM (for example, a Java 25 jar on Java 17/21).
+     */
+    private static WeaverRuntimeFactory nextCandidate(Iterator<WeaverRuntimeFactory> it) {
+        while (true) {
+            try {
+                if (!it.hasNext()) {
+                    return null;
+                }
+                return it.next();
+            } catch (java.util.ServiceConfigurationError | LinkageError ignored) {
+                /* skip incompatible provider and keep scanning */
+            }
+        }
     }
 
     /**
@@ -160,6 +186,14 @@ public final class WeaverRuntime {
         Object required = versionType.getMethod("parse", String.class).invoke(null, builtFor);
         return (Integer) versionType.getMethod("compareTo", versionType)
                 .invoke(required, runningVersion);
+    }
+
+    private static int compareVersions(String left, String right, Class<?> versionType)
+            throws ReflectiveOperationException {
+        Object leftVer = versionType.getMethod("parse", String.class).invoke(null, left);
+        Object rightVer = versionType.getMethod("parse", String.class).invoke(null, right);
+        return (Integer) versionType.getMethod("compareTo", versionType)
+                .invoke(leftVer, rightVer);
     }
 
     private static boolean accepts(
