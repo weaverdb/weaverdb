@@ -6,7 +6,11 @@ if (NOT DEFINED BLCKSZ)
 	set(BLCKSZ 8192)
 endif()
 
-add_executable(weaver_dbwriter_cio_test dbwriter_cio_test.c shadow_probe.c)
+add_executable(weaver_dbwriter_cio_test
+	dbwriter_cio_test.c
+	shadow_probe.c
+	btree_reap_helper.c
+)
 
 target_link_libraries(weaver_dbwriter_cio_test PRIVATE
 	weaver_engine

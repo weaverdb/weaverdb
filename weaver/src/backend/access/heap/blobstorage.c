@@ -32,6 +32,7 @@
 #include "access/hio.h"
 #include "catalog/catalog.h"
 #include "miscadmin.h"
+#include "storage/bufmgr.h"
 #include "storage/smgr.h"
 #include "utils/builtins.h"
 #include "utils/inval.h"
@@ -187,6 +188,7 @@ delete_segment(Relation rel, ItemPointer pointer)
 	Buffer          buffer = InvalidBuffer;
 	TransactionId	myXID;
 	CommandId	myCID;
+        bool            own_section;
         
         myXID = GetCurrentTransactionId();
         myCID = GetCurrentCommandId();
@@ -198,6 +200,10 @@ delete_segment(Relation rel, ItemPointer pointer)
 		blob_log(rel,"delete_segment -- bad forward pointer blk: %ld offset: %d",ItemPointerGetBlockNumber(pointer),ItemPointerGetOffsetNumber(pointer));
 		return 0;
 	}
+
+        own_section = (GetCriticalIODepth() == 0);
+        if (own_section)
+            BeginCriticalIO();
 
         LockHeapTuple(rel,buffer,&tp,TUPLE_LOCK_WRITE);
         tp.t_data->t_xmax = myXID;
@@ -211,6 +217,8 @@ delete_segment(Relation rel, ItemPointer pointer)
         LockHeapTuple(rel,buffer,&tp,TUPLE_LOCK_UNLOCK);
 
         WriteBuffer(rel, buffer);
+        if (own_section)
+            EndCriticalIO();
         return 1;
 }
 

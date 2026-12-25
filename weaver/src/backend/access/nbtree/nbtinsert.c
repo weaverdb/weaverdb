@@ -1503,11 +1503,31 @@ _bt_fixroot(Relation rel, Buffer oldrootbuf, bool release)
 	/* Read right neighbor and create new root page */
 	leftbuf = _bt_getbuf(rel, oldrootopaque->btpo_next, BT_WRITE);
 
-	leftpage = BufferGetPage(leftbuf);
-	leftopaque = (BTPageOpaque) PageGetSpecialPointer(leftpage);
-	rootbuf = _bt_newroot(rel, oldrootbuf, leftbuf);
-	rootpage = BufferGetPage(rootbuf);
-	rootblk = BufferGetBlockNumber(rootbuf);
+	/*
+	 * Frame the new-root creation (metapage, new root, oldroot, and right
+	 * neighbor parent pointers) in one tight 4-page CriticalIO unit so the
+	 * metapage and children stay consistent without holding CriticalIO
+	 * across the entire level walk below.
+	 */
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+
+		leftpage = BufferGetPage(leftbuf);
+		leftopaque = (BTPageOpaque) PageGetSpecialPointer(leftpage);
+		rootbuf = _bt_newroot(rel, oldrootbuf, leftbuf);
+		rootpage = BufferGetPage(rootbuf);
+		rootblk = BufferGetBlockNumber(rootbuf);
+
+		_bt_wrtnorelbuf(rel, rootbuf);
+		_bt_wrtnorelbuf(rel, oldrootbuf);
+		_bt_wrtnorelbuf(rel, leftbuf);
+
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	/* parent page where to insert pointers */
 	buf = rootbuf;
@@ -1545,38 +1565,49 @@ _bt_fixroot(Relation rel, Buffer oldrootbuf, bool release)
 
 		newitemoff = OffsetNumberNext(PageGetMaxOffsetNumber(page));
 
-		if (PageGetFreeSpace(page) < itemsz) {
-			Buffer		newbuf;
-			OffsetNumber firstright;
-			OffsetNumber itup_off;
-			BlockNumber itup_blkno;
-			bool		newitemonleft;
+		{
+			bool		own_section = (GetCriticalIODepth() == 0);
 
-			firstright = _bt_findsplitloc(rel, page,
-									 newitemoff, itemsz, &newitemonleft);
-			newbuf = _bt_split(rel, buf, firstright,
-							   newitemoff, itemsz, btitem, newitemonleft,
-							   &itup_off, &itup_blkno);
-			/* Keep lock on new "root" buffer ! */
-			if (buf != rootbuf)
-				_bt_relbuf(rel, buf);
-			buf = newbuf;
+			if (own_section)
+				BeginCriticalIO();
+
 			page = BufferGetPage(buf);
 			opaque = (BTPageOpaque) PageGetSpecialPointer(page);
-		} else {
-			_bt_insertuple(rel, buf, itemsz, btitem, newitemoff);
-                }
 
-		/* give up left buffer */
-		_bt_wrtbuf(rel, leftbuf);
+			if (PageGetFreeSpace(page) < itemsz) {
+				Buffer		newbuf;
+				OffsetNumber firstright;
+				OffsetNumber itup_off;
+				BlockNumber itup_blkno;
+				bool		newitemonleft;
+
+				firstright = _bt_findsplitloc(rel, page,
+										 newitemoff, itemsz, &newitemonleft);
+				newbuf = _bt_split(rel, buf, firstright,
+								   newitemoff, itemsz, btitem, newitemonleft,
+								   &itup_off, &itup_blkno);
+				/* Keep lock on new "root" buffer ! */
+				if (buf != rootbuf)
+					_bt_relbuf(rel, buf);
+				buf = newbuf;
+				page = BufferGetPage(buf);
+				opaque = (BTPageOpaque) PageGetSpecialPointer(page);
+			} else {
+				_bt_insertuple(rel, buf, itemsz, btitem, newitemoff);
+				_bt_wrtnorelbuf(rel, buf);
+			}
+
+			/* give up left buffer */
+			_bt_wrtbuf(rel, leftbuf);
+
+			if (own_section)
+				EndCriticalIO();
+		}
 		pfree(btitem);
 		leftbuf = rightbuf;
 		leftpage = rightpage;
 		leftopaque = rightopaque;
 	}
-
-	/* give up rightmost page buffer */
-	_bt_wrtbuf(rel, leftbuf);
 
 	/*
 	 * Here we hold locks on old root buffer, new root buffer we've
@@ -1585,14 +1616,27 @@ _bt_fixroot(Relation rel, Buffer oldrootbuf, bool release)
 	 * one more level. And if "release" is TRUE then we give up
 	 * oldrootbuf.
 	 */
-	if (release)
-		_bt_wrtbuf(rel, oldrootbuf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+
+		/* give up rightmost page buffer */
+		_bt_wrtbuf(rel, leftbuf);
+
+		if (release)
+			_bt_wrtbuf(rel, oldrootbuf);
+
+		if (rootbuf != buf)
+			_bt_wrtbuf(rel, buf);
+
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	if (rootbuf != buf)
-	{
-		_bt_wrtbuf(rel, buf);
 		return (_bt_fixroot(rel, rootbuf, true));
-	}
 
 	return (rootbuf);
 }
@@ -1643,9 +1687,16 @@ _bt_fixtree(Relation rel, BlockNumber blkno)
 			/* Call _bt_fixroot() if there is no upper level */
 			if (BTreeInvalidParent(opaque))
 			{
+				bool		own_section;
+
 				elog(WARN, "bt_fixtree[%s]: fixing root page", RelationGetRelationName(rel));
 				buf = _bt_fixroot(rel, buf, true);
+				own_section = (GetCriticalIODepth() == 0);
+				if (own_section)
+					BeginCriticalIO();
 				_bt_wrtbuf(rel, buf);
+				if (own_section)
+					EndCriticalIO();
 				return;
 			}
 			/* Have to go up one level */
@@ -1816,35 +1867,49 @@ _bt_fixlevel(Relation rel, Buffer buf, BlockNumber limit)
 
 				newitemoff = coff[i - 1] + 1;
 
-				if (PageGetFreeSpace(page) < itemsz)
 				{
-					OffsetNumber firstright;
-					OffsetNumber itup_off;
-					BlockNumber itup_blkno;
-					bool		newitemonleft;
+					bool		own_section = (GetCriticalIODepth() == 0);
 
-					firstright = _bt_findsplitloc(rel, page,
-									 newitemoff, itemsz, &newitemonleft);
-					newbuf = _bt_split(rel, buf, firstright,
-							   newitemoff, itemsz, btitem, newitemonleft,
-									   &itup_off, &itup_blkno);
-					/* what buffer we need in ? */
-					if (newitemonleft)
-						_bt_relbuf(rel, newbuf);
+					if (own_section)
+						BeginCriticalIO();
+
+					page = BufferGetPage(buf);
+					opaque = (BTPageOpaque) PageGetSpecialPointer(page);
+
+					if (PageGetFreeSpace(page) < itemsz)
+					{
+						OffsetNumber firstright;
+						OffsetNumber itup_off;
+						BlockNumber itup_blkno;
+						bool		newitemonleft;
+
+						firstright = _bt_findsplitloc(rel, page,
+										 newitemoff, itemsz, &newitemonleft);
+						newbuf = _bt_split(rel, buf, firstright,
+								   newitemoff, itemsz, btitem, newitemonleft,
+										   &itup_off, &itup_blkno);
+						/* what buffer we need in ? */
+						if (newitemonleft)
+							_bt_relbuf(rel, newbuf);
+						else
+						{
+							_bt_relbuf(rel, buf);
+							buf = newbuf;
+							page = BufferGetPage(buf);
+							opaque = (BTPageOpaque) PageGetSpecialPointer(page);
+						}
+						blkno = BufferGetBlockNumber(buf);
+						coff[i] = itup_off;
+					}
 					else
 					{
-						_bt_relbuf(rel, buf);
-						buf = newbuf;
-						page = BufferGetPage(buf);
-						opaque = (BTPageOpaque) PageGetSpecialPointer(page);
+						_bt_insertuple(rel, buf, itemsz, btitem, newitemoff);
+						_bt_wrtnorelbuf(rel, buf);
+						coff[i] = newitemoff;
 					}
-					blkno = BufferGetBlockNumber(buf);
-					coff[i] = itup_off;
-				}
-				else
-				{
-					_bt_insertuple(rel, buf, itemsz, btitem, newitemoff);
-					coff[i] = newitemoff;
+
+					if (own_section)
+						EndCriticalIO();
 				}
 
 				pfree(btitem);
@@ -2046,7 +2111,15 @@ _bt_fixup(Relation rel, Buffer buf)
 	 */
 	elog(WARN, "bt_fixup[%s]: fixing root page", RelationGetRelationName(rel));
 	buf = _bt_fixroot(rel, buf, true);
-	_bt_wrtbuf(rel, buf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		_bt_wrtbuf(rel, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 }
 
 static OffsetNumber
