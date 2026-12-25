@@ -40,6 +40,10 @@ _hash_doinsert(Relation rel, HashItem hitem)
 	ScanKey		itup_scankey;
 	int			natts;
 	Page		page;
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
 
 	metabuf = _hash_getbuf(rel, HASH_METAPAGE, HASH_READ);
 	metap = (HashMetaPage) BufferGetPage(metabuf);
@@ -80,6 +84,9 @@ _hash_doinsert(Relation rel, HashItem hitem)
 	/* do the insertion */
 	res = _hash_insertonpg(rel, buf, natts, itup_scankey,
 						   hitem, metabuf);
+
+	if (own_section)
+		EndCriticalIO();
 
 	/* be tidy */
 	_hash_freeskey(itup_scankey);

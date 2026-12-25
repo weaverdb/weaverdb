@@ -86,82 +86,92 @@ _hash_metapinit(Relation rel)
 			 RelationGetRelationName(rel));
 	}
 
-	metabuf = _hash_getbuf(rel, HASH_METAPAGE, HASH_WRITE);
-	pg = BufferGetPage(metabuf);
-	metap = (HashMetaPage) pg;
-	_hash_pageinit(pg, BufferGetPageSize(metabuf));
-
-	metap->hashm_magic = HASH_MAGIC;
-	metap->hashm_version = HASH_VERSION;
-	metap->hashm_nkeys = 0;
-	metap->hashm_nmaps = 0;
-	metap->hashm_ffactor = DEFAULT_FFACTOR;
-	metap->hashm_bsize = BufferGetPageSize(metabuf);
-	metap->hashm_bshift = _hash_log2(metap->hashm_bsize);
-	for (i = metap->hashm_bshift; i > 0; --i)
 	{
-		if ((1 << i) < (metap->hashm_bsize -
-						(MAXALIGN(sizeof(PageHeaderData)) +
-						 MAXALIGN(sizeof(HashPageOpaqueData)))))
-			break;
-	}
-	Assert(i);
-	metap->hashm_bmsize = 1 << i;
-	metap->hashm_procid = index_getprocid(rel, 1, HASHPROC);
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	/*
-	 * Make nelem = 2 rather than 0 so that we end up allocating space for
-	 * the next greater power of two number of buckets.
-	 */
-	lg2nelem = 1;				/* _hash_log2(MAX(nelem, 2)) */
+		if (own_section)
+			BeginCriticalIO();
 
-	MemSet((char *) metap->hashm_spares, 0, sizeof(metap->hashm_spares));
-	MemSet((char *) metap->hashm_mapp, 0, sizeof(metap->hashm_mapp));
+		metabuf = _hash_getbuf(rel, HASH_METAPAGE, HASH_WRITE);
+		pg = BufferGetPage(metabuf);
+		metap = (HashMetaPage) pg;
+		_hash_pageinit(pg, BufferGetPageSize(metabuf));
 
-	metap->hashm_spares[lg2nelem] = 2;	/* lg2nelem + 1 */
-	metap->hashm_spares[lg2nelem + 1] = 2;		/* lg2nelem + 1 */
-	metap->hashm_ovflpoint = 1; /* lg2nelem */
-	metap->hashm_lastfreed = 2;
+		metap->hashm_magic = HASH_MAGIC;
+		metap->hashm_version = HASH_VERSION;
+		metap->hashm_nkeys = 0;
+		metap->hashm_nmaps = 0;
+		metap->hashm_ffactor = DEFAULT_FFACTOR;
+		metap->hashm_bsize = BufferGetPageSize(metabuf);
+		metap->hashm_bshift = _hash_log2(metap->hashm_bsize);
+		for (i = metap->hashm_bshift; i > 0; --i)
+		{
+			if ((1 << i) < (metap->hashm_bsize -
+							(MAXALIGN(sizeof(PageHeaderData)) +
+							 MAXALIGN(sizeof(HashPageOpaqueData)))))
+				break;
+		}
+		Assert(i);
+		metap->hashm_bmsize = 1 << i;
+		metap->hashm_procid = index_getprocid(rel, 1, HASHPROC);
 
-	metap->hashm_maxbucket = metap->hashm_lowmask = 1;	/* nbuckets - 1 */
-	metap->hashm_highmask = 3;	/* (nbuckets << 1) - 1 */
+		/*
+		 * Make nelem = 2 rather than 0 so that we end up allocating space for
+		 * the next greater power of two number of buckets.
+		 */
+		lg2nelem = 1;				/* _hash_log2(MAX(nelem, 2)) */
 
-	pageopaque = (HashPageOpaque) PageGetSpecialPointer(pg);
-	pageopaque->hasho_oaddr = InvalidOvflAddress;
-	pageopaque->hasho_prevblkno = InvalidBlockNumber;
-	pageopaque->hasho_nextblkno = InvalidBlockNumber;
-	pageopaque->hasho_flag = LH_META_PAGE;
-	pageopaque->hasho_bucket = -1;
+		MemSet((char *) metap->hashm_spares, 0, sizeof(metap->hashm_spares));
+		MemSet((char *) metap->hashm_mapp, 0, sizeof(metap->hashm_mapp));
 
-	/*
-	 * First bitmap page is at: splitpoint lg2nelem page offset 1 which
-	 * turns out to be page 3. Couldn't initialize page 3  until we
-	 * created the first two buckets above.
-	 */
-	if (_hash_initbitmap(rel, metap, OADDR_OF(lg2nelem, 1), lg2nelem + 1, 0))
-		elog(ERROR, "Problem with _hash_initbitmap.");
+		metap->hashm_spares[lg2nelem] = 2;	/* lg2nelem + 1 */
+		metap->hashm_spares[lg2nelem + 1] = 2;		/* lg2nelem + 1 */
+		metap->hashm_ovflpoint = 1; /* lg2nelem */
+		metap->hashm_lastfreed = 2;
 
-	/* all done */
-	_hash_wrtnorelbuf(rel, metabuf);
+		metap->hashm_maxbucket = metap->hashm_lowmask = 1;	/* nbuckets - 1 */
+		metap->hashm_highmask = 3;	/* (nbuckets << 1) - 1 */
 
-	/*
-	 * initialize the first two buckets
-	 */
-	for (i = 0; i <= 1; i++)
-	{
-		buf = _hash_getbuf(rel, BUCKET_TO_BLKNO(i), HASH_WRITE);
-		pg = BufferGetPage(buf);
-		_hash_pageinit(pg, BufferGetPageSize(buf));
 		pageopaque = (HashPageOpaque) PageGetSpecialPointer(pg);
 		pageopaque->hasho_oaddr = InvalidOvflAddress;
 		pageopaque->hasho_prevblkno = InvalidBlockNumber;
 		pageopaque->hasho_nextblkno = InvalidBlockNumber;
-		pageopaque->hasho_flag = LH_BUCKET_PAGE;
-		pageopaque->hasho_bucket = i;
-		_hash_wrtbuf(rel, buf);
-	}
+		pageopaque->hasho_flag = LH_META_PAGE;
+		pageopaque->hasho_bucket = -1;
 
-	_hash_relbuf(rel, metabuf, HASH_WRITE);
+		/*
+		 * First bitmap page is at: splitpoint lg2nelem page offset 1 which
+		 * turns out to be page 3. Couldn't initialize page 3  until we
+		 * created the first two buckets above.
+		 */
+		if (_hash_initbitmap(rel, metap, OADDR_OF(lg2nelem, 1), lg2nelem + 1, 0))
+			elog(ERROR, "Problem with _hash_initbitmap.");
+
+		/* all done */
+		_hash_wrtnorelbuf(rel, metabuf);
+
+		/*
+		 * initialize the first two buckets
+		 */
+		for (i = 0; i <= 1; i++)
+		{
+			buf = _hash_getbuf(rel, BUCKET_TO_BLKNO(i), HASH_WRITE);
+			pg = BufferGetPage(buf);
+			_hash_pageinit(pg, BufferGetPageSize(buf));
+			pageopaque = (HashPageOpaque) PageGetSpecialPointer(pg);
+			pageopaque->hasho_oaddr = InvalidOvflAddress;
+			pageopaque->hasho_prevblkno = InvalidBlockNumber;
+			pageopaque->hasho_nextblkno = InvalidBlockNumber;
+			pageopaque->hasho_flag = LH_BUCKET_PAGE;
+			pageopaque->hasho_bucket = i;
+			_hash_wrtbuf(rel, buf);
+		}
+
+		_hash_relbuf(rel, metabuf, HASH_WRITE);
+
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	if (USELOCKING)
 		UnlockRelation(rel, AccessExclusiveLock);
@@ -263,6 +273,9 @@ _hash_relbuf(Relation rel, Buffer buf, int access)
  *		This routine releases the lock held on the buffer and our reference
  *		to it.	It is an error to call _hash_wrtbuf() without a write lock
  *		or a reference to the buffer.
+ *
+ *		CriticalIO: callers must open the section before editing the
+ *		page, not just around this call (issue #34).
  */
 void
 _hash_wrtbuf(Relation rel, Buffer buf)
@@ -270,21 +283,7 @@ _hash_wrtbuf(Relation rel, Buffer buf)
 	BlockNumber blkno;
 
 	blkno = BufferGetBlockNumber(buf);
-	/*
-	 * One finished hash page. An insert that already holds the executor
-	 * section joins that group. A build has no outer section, so this
-	 * write is the whole group for the page. The page is filled and the
-	 * hash lock is dropped after the write, and this section does not wait.
-	 */
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		WriteBuffer(rel, buf);
-		if (own_section)
-			EndCriticalIO();
-	}
+	WriteBuffer(rel, buf);
 	_hash_unsetpagelock(rel, blkno, HASH_WRITE);
 }
 
@@ -298,13 +297,7 @@ _hash_wrtbuf(Relation rel, Buffer buf)
 void
 _hash_wrtnorelbuf(Relation rel, Buffer buf)
 {
-	bool		own_section = (GetCriticalIODepth() == 0);
-
-	if (own_section)
-		BeginCriticalIO();
 	WriteNoReleaseBuffer(rel, buf);
-	if (own_section)
-		EndCriticalIO();
 }
 
 Page
@@ -412,9 +405,13 @@ _hash_pagedel(Relation rel, ItemPointer tid)
 	OffsetNumber offno;
 	HashMetaPage metap;
 	HashPageOpaque opaque;
+	bool		own_section = (GetCriticalIODepth() == 0);
 
 	blkno = ItemPointerGetBlockNumber(tid);
 	offno = ItemPointerGetOffsetNumber(tid);
+
+	if (own_section)
+		BeginCriticalIO();
 
 	buf = _hash_getbuf(rel, blkno, HASH_WRITE);
 	page = BufferGetPage(buf);
@@ -438,6 +435,9 @@ _hash_pagedel(Relation rel, ItemPointer tid)
 	_hash_checkpage((Page) metap, LH_META_PAGE);
 	++metap->hashm_nkeys;
 	_hash_wrtbuf(rel, metabuf);
+
+	if (own_section)
+		EndCriticalIO();
 }
 
 void
@@ -631,16 +631,8 @@ _hash_splitpage(Relation rel,
 				 * (including the overflow pages) are packed as tightly as
 				 * possible.
 				 */
-				{
-					bool		own_section = (GetCriticalIODepth() == 0);
-
-					if (own_section)
-						BeginCriticalIO();
-					_hash_wrtbuf(rel, obuf);
-					_hash_wrtbuf(rel, nbuf);
-					if (own_section)
-						EndCriticalIO();
-				}
+				_hash_wrtbuf(rel, obuf);
+				_hash_wrtbuf(rel, nbuf);
 				_hash_squeezebucket(rel, metap, obucket);
 				return;
 			}

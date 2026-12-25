@@ -104,6 +104,9 @@ typedef struct bufenv {
     /*  buffer_init.c   */
     long                       guard;
     long	   *		PrivateRefCount;	/* also used in freelist.c */
+    int	   *		PinnedBufs;		/* dense list of pinned buf_ids */
+    int	   *		PinnedPos;		/* index in PinnedBufs, or -1 */
+    int                         num_pinned;
     int	   *		CriticalMark;	/* buffers this CriticalIO unit has marked */
     bits8	   *		BufferLocks;		/* flag bits showing locks I have set */
     int                         total_pins;
@@ -116,6 +119,29 @@ typedef struct bufenv {
     BufferTag                   depth0_tag;
     char                        depth0_relname[NAMEDATALEN];
 } BufferEnv;
+
+static void
+TrackPinnedBuffer(BufferEnv *env, int buf_id) {
+    if (env->PinnedPos[buf_id] < 0) {
+        int pos = env->num_pinned++;
+        env->PinnedBufs[pos] = buf_id;
+        env->PinnedPos[buf_id] = pos;
+    }
+}
+
+static void
+UntrackPinnedBuffer(BufferEnv *env, int buf_id) {
+    int pos = env->PinnedPos[buf_id];
+    if (pos >= 0) {
+        int last_pos = --env->num_pinned;
+        if (pos != last_pos) {
+            int moved = env->PinnedBufs[last_pos];
+            env->PinnedBufs[pos] = moved;
+            env->PinnedPos[moved] = pos;
+        }
+        env->PinnedPos[buf_id] = -1;
+    }
+}
 
 
 void		PrintBufferDescs(void);
@@ -324,6 +350,7 @@ BufferAlloc(Relation reln, BlockNumber blockNum, bool *foundPtr) {
                 strcpy(freebuffer->blind.dbname, GetDatabaseName());
                 strcpy(freebuffer->blind.relname, RelationGetPhysicalRelationName(reln));
                 bufenv->PrivateRefCount[freebuffer->buf_id] = 1;
+                TrackPinnedBuffer(bufenv, freebuffer->buf_id);
                 bufenv->total_pins++;
                 *foundPtr = FALSE;
                 buf = freebuffer;
@@ -551,6 +578,9 @@ WriteBuffer(Relation rel, Buffer buffer) {
         bufenv->CriticalMark[bufHdr->buf_id] += 1;
     }
     bufenv->PrivateRefCount[bufHdr->buf_id]--;
+    if (bufenv->PrivateRefCount[bufHdr->buf_id] == 0) {
+        UntrackPinnedBuffer(bufenv, bufHdr->buf_id);
+    }
     bufenv->total_pins--;
     
     return TRUE;
@@ -756,7 +786,10 @@ ResetBufferPool(bool isCommit) {
             ManualUnpin(buf, true);
         }
         env->PrivateRefCount[i] = 0;
+        env->PinnedPos[i] = -1;
     }
+    env->num_pinned = 0;
+    env->total_pins = 0;
     ResetLocalBufferPool();
     
     if (!isCommit) {
@@ -1534,6 +1567,9 @@ PinBuffer(BufferCxt cxt, BufferDesc *buf) {
         valid = ManualPin(buf, true);
     }
     if ( valid ) {
+        if (cxt->PrivateRefCount[buf->buf_id] == 0) {
+            TrackPinnedBuffer(cxt, buf->buf_id);
+        }
         cxt->PrivateRefCount[buf->buf_id]++;
         cxt->total_pins++;
     }
@@ -1552,6 +1588,7 @@ UnpinBuffer(BufferCxt cxt, BufferDesc *buf) {
     cxt->PrivateRefCount[buf->buf_id]--;
     cxt->total_pins--;
     if (cxt->PrivateRefCount[buf->buf_id] == 0) {
+        UntrackPinnedBuffer(cxt, buf->buf_id);
         ManualUnpin(buf, true);
     }
 }
@@ -1579,6 +1616,12 @@ GetBufferCxt() {
 #endif
         env->PrivateRefCount = palloc(MaxBuffers*sizeof(long));
         memset(env->PrivateRefCount, 0, MaxBuffers*sizeof(long));
+        env->PinnedBufs = palloc(MaxBuffers*sizeof(int));
+        env->PinnedPos = palloc(MaxBuffers*sizeof(int));
+        for (int i = 0; i < MaxBuffers; i++) {
+            env->PinnedPos[i] = -1;
+        }
+        env->num_pinned = 0;
         env->CriticalMark = palloc(MaxBuffers*sizeof(int));
         memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
         env->total_pins = 0;
@@ -1610,6 +1653,19 @@ BeginCriticalIO(void) {
     env->has_depth0_write = false;
     if (env->critical_io_depth++ == 0) {
         env->pinned_generation = CriticalIOHold();
+        if (env->pinned_generation > 0) {
+            /*
+             * Shadow any shared buffers this backend already holds pinned
+             * so mutations through pre-fetched Page/tuple pointers cannot
+             * leak into the prior write group (issue #34).
+             */
+            for (int i = 0; i < env->num_pinned; i++) {
+                BufferDesc *bufHdr = &BufferDescriptors[env->PinnedBufs[i]];
+                if (bufHdr->kind != RELKIND_SPECIAL) {
+                    ShadowBufferIfNeeded(env->pinned_generation, bufHdr);
+                }
+            }
+        }
     }
 }
 
@@ -1678,9 +1734,8 @@ bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
 
 Block AdvanceBufferIO(long gen, BufferDesc* bufHdr, bool forflush) {
     if (bufHdr->kind != RELKIND_SPECIAL && !forflush) {
-        if (ShadowBufferIfNeeded(gen, bufHdr)) {
-            PageInsertChecksum((Page)bufHdr->shadow);
-        }
+        ShadowBufferIfNeeded(gen, bufHdr);
+        PageInsertChecksum((Page)bufHdr->shadow);
         return (Block)bufHdr->shadow;
     } else {
         if (bufHdr->kind != RELKIND_SPECIAL) {

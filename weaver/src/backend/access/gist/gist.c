@@ -34,13 +34,7 @@
 static void
 gistwritebuf(Relation rel, Buffer buf)
 {
-	bool		own_section = (GetCriticalIODepth() == 0);
-
-	if (own_section)
-		BeginCriticalIO();
 	WriteBuffer(rel, buf);
-	if (own_section)
-		EndCriticalIO();
 }
 
 /* non-export function prototypes */
@@ -137,9 +131,15 @@ gistbuild(Relation heap,
 	/* initialize the root page (if this is a new index) */
 	if (oldPred == NULL)
 	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
 		buffer = ReadBuffer(index, P_NEW);
 		GISTInitBuffer(buffer, F_LEAF);
 		gistwritebuf(index,buffer);
+		if (own_section)
+			EndCriticalIO();
 	}
 
 	/* init the tuple descriptors and get set for a heap scan */
@@ -429,6 +429,10 @@ gistdoinsert(Relation r,
 	Page		page;
 	OffsetNumber off;
 	IndexTuple	newtup;
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
 
 	/* 3rd arg is ignored for now */
 	blk = gistChooseSubtree(r, itup, 0, giststate, &stack, &buffer);
@@ -440,6 +444,8 @@ gistdoinsert(Relation r,
 		res = gistSplit(r, buffer, stack, itup, giststate);
 		gistfreestack(stack);
 		gistwritebuf(r,buffer);	/* don't forget to release buffer! */
+		if (own_section)
+			EndCriticalIO();
 		return res;
 	}
 
@@ -456,6 +462,9 @@ gistdoinsert(Relation r,
 	/* now expand the page boundary in the parent to include the new child */
 	gistAdjustKeys(r, stack, blk, tmpdentry.pred, tmpdentry.bytes, giststate);
 	gistfreestack(stack);
+
+	if (own_section)
+		EndCriticalIO();
 
 	/* be tidy */
 	if (itup != newtup)
@@ -839,16 +848,8 @@ gistSplit(Relation r,
 
 	if ((bufblock = BufferGetBlockNumber(buffer)) != GISTP_ROOT)
 		PageRestoreTempPage(left, p);
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		gistwritebuf(r, leftbuf);
-		gistwritebuf(r, rightbuf);
-		if (own_section)
-			EndCriticalIO();
-	}
+	gistwritebuf(r, leftbuf);
+	gistwritebuf(r, rightbuf);
 
 	/*
 	 * Okay, the page is split.  We have three things left to do:
@@ -1144,12 +1145,20 @@ gistdelete(Relation r, ItemPointer tid)
 	gistadjscans(r, GISTOP_DEL, blkno, offnum);
 
 	/* delete the index tuple */
-	buf = ReadBuffer(r, blkno);
-	page = BufferGetPage(buf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	PageIndexTupleDelete(page, offnum);
+		if (own_section)
+			BeginCriticalIO();
+		buf = ReadBuffer(r, blkno);
+		page = BufferGetPage(buf);
 
-	gistwritebuf(r, buf);
+		PageIndexTupleDelete(page, offnum);
+
+		gistwritebuf(r, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 }
 

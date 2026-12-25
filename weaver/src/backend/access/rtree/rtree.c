@@ -34,13 +34,7 @@
 static void
 rtwritebuf(Relation rel, Buffer buf)
 {
-	bool		own_section = (GetCriticalIODepth() == 0);
-
-	if (own_section)
-		BeginCriticalIO();
 	WriteBuffer(rel, buf);
-	if (own_section)
-		EndCriticalIO();
 }
 
 typedef struct SPLITVEC
@@ -130,10 +124,16 @@ rtbuild(Relation heap,
 	/* initialize the root page (if this is a new index) */
 	if (oldPred == NULL)
 	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
 		buffer = ReadBuffer(index, P_NEW);
                 if (!BufferIsValid(buffer) ) elog(ERROR,"bad buffer read in rtree");
 		RTInitBuffer(buffer, F_LEAF);
 		rtwritebuf(index, buffer);
+		if (own_section)
+			EndCriticalIO();
 	}
 
 	/* init the tuple descriptors and get set for a heap scan */
@@ -341,6 +341,10 @@ rtdoinsert(Relation r, IndexTuple itup, RTSTATE *rtstate)
 	InsertIndexResult res;
 	RTreePageOpaque opaque;
 	char	   *datum;
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
 
 	blk = P_ROOT;
 	buffer = InvalidBuffer;
@@ -381,6 +385,8 @@ rtdoinsert(Relation r, IndexTuple itup, RTSTATE *rtstate)
 		res = dosplit(r, buffer, stack, itup, rtstate);
 		freestack(stack);
 		rtwritebuf(r, buffer);	/* don't forget to release buffer! */
+		if (own_section)
+			EndCriticalIO();
 		return res;
 	}
 
@@ -406,6 +412,9 @@ rtdoinsert(Relation r, IndexTuple itup, RTSTATE *rtstate)
 	rttighten(r, stack, datum,
 			  (IndexTupleSize(itup) - sizeof(IndexTupleData)), rtstate);
 	freestack(stack);
+
+	if (own_section)
+		EndCriticalIO();
 
 	/* build and return an InsertIndexResult for this insertion */
 	res = (InsertIndexResult) palloc(sizeof(InsertIndexResultData));
@@ -594,16 +603,8 @@ dosplit(Relation r,
 
 	if ((bufblock = BufferGetBlockNumber(buffer)) != P_ROOT)
 		PageRestoreTempPage(left, p);
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		rtwritebuf(r, leftbuf);
-		rtwritebuf(r, rightbuf);
-		if (own_section)
-			EndCriticalIO();
-	}
+	rtwritebuf(r, leftbuf);
+	rtwritebuf(r, rightbuf);
 
 	/*
 	 * Okay, the page is split.  We have three things left to do:
@@ -988,13 +989,21 @@ rtdelete(Relation r, ItemPointer tid)
 	rtadjscans(r, RTOP_DEL, blkno, offnum);
 
 	/* delete the index tuple */
-	buf = ReadBuffer(r, blkno);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		buf = ReadBuffer(r, blkno);
                 if (!BufferIsValid(buf) ) elog(ERROR,"bad buffer read in rtree");
-	page = BufferGetPage(buf);
+		page = BufferGetPage(buf);
 
-	PageIndexTupleDelete(page, offnum);
+		PageIndexTupleDelete(page, offnum);
 
-	rtwritebuf(r, buf);
+		rtwritebuf(r, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	return (char *) NULL;
 }

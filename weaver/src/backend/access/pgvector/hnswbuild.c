@@ -77,29 +77,29 @@ CreateMetaPage(HnswBuildState * buildstate)
 	Page		page;
 	HnswMetaPage metap;
 
-	buf = HnswNewBuffer(index, forkNum);
-	page = BufferGetPage(buf);
-	HnswInitPage(buf, page);
-
-	/* Set metapage data */
-	metap = HnswPageGetMeta(page);
-	metap->magicNumber = HNSW_MAGIC_NUMBER;
-	metap->version = HNSW_VERSION;
-	metap->dimensions = buildstate->dimensions;
-	metap->m = buildstate->m;
-	metap->efConstruction = buildstate->efConstruction;
-	metap->entryBlkno = InvalidBlockNumber;
-	metap->entryOffno = InvalidOffsetNumber;
-	metap->entryLevel = -1;
-	metap->insertPage = InvalidBlockNumber;
-	((PageHeader) page)->pd_lower =
-		((char *) metap + sizeof(HnswMetaPageData)) - (char *) page;
-
 	{
 		bool		own_section = (GetCriticalIODepth() == 0);
 
 		if (own_section)
 			BeginCriticalIO();
+		buf = HnswNewBuffer(index, forkNum);
+		page = BufferGetPage(buf);
+		HnswInitPage(buf, page);
+
+		/* Set metapage data */
+		metap = HnswPageGetMeta(page);
+		metap->magicNumber = HNSW_MAGIC_NUMBER;
+		metap->version = HNSW_VERSION;
+		metap->dimensions = buildstate->dimensions;
+		metap->m = buildstate->m;
+		metap->efConstruction = buildstate->efConstruction;
+		metap->entryBlkno = InvalidBlockNumber;
+		metap->entryOffno = InvalidOffsetNumber;
+		metap->entryLevel = -1;
+		metap->insertPage = InvalidBlockNumber;
+		((PageHeader) page)->pd_lower =
+			((char *) metap + sizeof(HnswMetaPageData)) - (char *) page;
+
 		WriteBuffer(index, buf);
 		if (own_section)
 			EndCriticalIO();
@@ -110,7 +110,7 @@ CreateMetaPage(HnswBuildState * buildstate)
  * Add a new page
  */
 static void
-HnswBuildAppendPage(Relation index, Buffer *buf, Page *page, ForkNumber forkNum)
+HnswBuildAppendPage(Relation index, Buffer *buf, Page *page, ForkNumber forkNum, bool *own_section)
 {
 	/* Add a new page */
 	Buffer		newbuf = HnswNewBuffer(index, forkNum);
@@ -120,6 +120,11 @@ HnswBuildAppendPage(Relation index, Buffer *buf, Page *page, ForkNumber forkNum)
 
 	/* Commit */
 	HnswWriteBuffer(index, *buf);
+	if (*own_section)
+	{
+		EndCriticalIO();
+		*own_section = false;
+	}
 
 	/* Can take a while, so ensure we can interrupt */
 	/* Needs to be called when no buffer locks are held */
@@ -128,6 +133,11 @@ HnswBuildAppendPage(Relation index, Buffer *buf, Page *page, ForkNumber forkNum)
 	LockBuffer(index, newbuf, BUFFER_LOCK_EXCLUSIVE);
 
 	/* Prepare new page */
+	if (GetCriticalIODepth() == 0)
+	{
+		BeginCriticalIO();
+		*own_section = true;
+	}
 	*buf = newbuf;
 	*page = BufferGetPage(*buf);
 	HnswInitPage(*buf, *page);
@@ -150,6 +160,7 @@ CreateGraphPages(HnswBuildState * buildstate)
 	Page		page;
 	HnswElementPtr iter = buildstate->graph->head;
 	char	   *base = buildstate->hnswarea;
+	bool		own_section = false;
 
 	/* Calculate sizes */
 	maxSize = HNSW_MAX_SIZE;
@@ -159,6 +170,11 @@ CreateGraphPages(HnswBuildState * buildstate)
 	ntup = palloc0(HNSW_TUPLE_ALLOC_SIZE);
 
 	/* Prepare first page */
+	if (GetCriticalIODepth() == 0)
+	{
+		BeginCriticalIO();
+		own_section = true;
+	}
 	buf = HnswNewBuffer(index, forkNum);
 	page = BufferGetPage(buf);
 	HnswInitPage(buf, page);
@@ -199,7 +215,7 @@ CreateGraphPages(HnswBuildState * buildstate)
 
 		/* Keep element and neighbors on the same page if possible */
 		if (PageGetFreeSpace(page) < etupSize || (combinedSize <= maxSize && PageGetFreeSpace(page) < combinedSize))
-			HnswBuildAppendPage(index, &buf, &page, forkNum);
+			HnswBuildAppendPage(index, &buf, &page, forkNum, &own_section);
 
 		/* Calculate offsets */
 		element->blkno = BufferGetBlockNumber(buf);
@@ -223,7 +239,7 @@ CreateGraphPages(HnswBuildState * buildstate)
 
 		/* Add new page if needed */
 		if (PageGetFreeSpace(page) < ntupSize)
-			HnswBuildAppendPage(index, &buf, &page, forkNum);
+			HnswBuildAppendPage(index, &buf, &page, forkNum, &own_section);
 
 		/* Add placeholder for neighbors */
 		if (PageAddItem(page, (Item) ntup, ntupSize, InvalidOffsetNumber, LP_USED) != element->neighborOffno)
@@ -234,6 +250,8 @@ CreateGraphPages(HnswBuildState * buildstate)
 
 	/* Commit */
 	HnswWriteBuffer(index, buf);
+	if (own_section)
+		EndCriticalIO();
 
 	entryPoint = HnswPtrAccess(base, buildstate->graph->entryPoint);
 	HnswUpdateMetaPage(index, HNSW_UPDATE_ENTRY_ALWAYS, entryPoint, insertPage, forkNum, true);
@@ -264,6 +282,7 @@ WriteNeighborTuples(HnswBuildState * buildstate)
 		Buffer		buf;
 		Page		page;
 		Size		ntupSize = HNSW_NEIGHBOR_TUPLE_SIZE(element->level, m);
+		bool		own_section;
 
 		/* Update iterator */
 		iter = element->next;
@@ -277,6 +296,9 @@ WriteNeighborTuples(HnswBuildState * buildstate)
 
 		buf = ReadBufferExtended(index, forkNum, element->neighborPage, RBM_NORMAL, NULL);
 		LockBuffer(index, buf, BUFFER_LOCK_EXCLUSIVE);
+		own_section = (GetCriticalIODepth() == 0);
+		if (own_section)
+			BeginCriticalIO();
 		page = BufferGetPage(buf);
 
 		HnswSetNeighborTuple(base, ntup, element, m);
@@ -286,6 +308,8 @@ WriteNeighborTuples(HnswBuildState * buildstate)
 
 		/* Commit */
 		HnswWriteBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
 	}
 
 	pfree(ntup);

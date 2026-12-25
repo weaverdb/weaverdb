@@ -81,6 +81,7 @@ RemoveHeapTids(HnswVacuumState * vacuumstate)
 		OffsetNumber offno;
 		OffsetNumber maxoffno;
 		bool		updated = false;
+		bool		own_section = false;
 
 		vacuum_delay_point();
 
@@ -121,6 +122,14 @@ RemoveHeapTids(HnswVacuumState * vacuumstate)
 
 					if (vacuumstate->callback((void *) &etup->heaptids[i], vacuumstate->callback_state))
 					{
+						if (!updated && !itemUpdated)
+						{
+							if (GetCriticalIODepth() == 0)
+							{
+								BeginCriticalIO();
+								own_section = true;
+							}
+						}
 						itemUpdated = true;
 						stats->tuples_removed++;
 					}
@@ -171,7 +180,11 @@ RemoveHeapTids(HnswVacuumState * vacuumstate)
 		 * in-memory updates on eviction; HnswWriteBuffer schedules the write.
 		 */
 		if (updated)
+		{
 			HnswWriteBuffer(index, buf);
+			if (own_section)
+				EndCriticalIO();
+		}
 		else
 			UnlockReleaseBuffer(buf);
 	}
@@ -283,17 +296,25 @@ RepairGraphElement(HnswVacuumState * vacuumstate, HnswElement element, HnswEleme
 	buf = ReadBufferExtended(index, MAIN_FORKNUM, element->neighborPage, RBM_NORMAL, bas);
 	LockBuffer(index, buf, BUFFER_LOCK_EXCLUSIVE);
 
-	page = BufferGetPage(buf);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	/* Overwrite tuple */
-	if (!PageIndexTupleOverwrite(page, element->neighborOffno, (Item) ntup, ntupSize))
-		elog(ERROR, "failed to add index item to \"%s\"", RelationGetRelationName(index));
+		if (own_section)
+			BeginCriticalIO();
+		page = BufferGetPage(buf);
 
-	/* Commit neighbor page via WriteBuffer */
-	HnswWriteBuffer(index, buf);
+		/* Overwrite tuple */
+		if (!PageIndexTupleOverwrite(page, element->neighborOffno, (Item) ntup, ntupSize))
+			elog(ERROR, "failed to add index item to \"%s\"", RelationGetRelationName(index));
 
-	/* Update neighbors */
-	HnswUpdateNeighborsOnDisk(index, support, element, m, true, false);
+		/* Commit neighbor page via WriteBuffer */
+		HnswWriteBuffer(index, buf);
+
+		/* Update neighbors */
+		HnswUpdateNeighborsOnDisk(index, support, element, m, true, false);
+		if (own_section)
+			EndCriticalIO();
+	}
 }
 
 /*
@@ -539,6 +560,7 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 		OffsetNumber offno;
 		OffsetNumber maxoffno;
 		bool		pageUpdated = false;
+		bool		own_section = false;
 
 		vacuum_delay_point();
 
@@ -623,6 +645,15 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 
 			ntup = (HnswNeighborTuple) PageGetItem(npage, PageGetItemId(npage, neighborOffno));
 
+			if (!pageUpdated)
+			{
+				if (GetCriticalIODepth() == 0)
+				{
+					BeginCriticalIO();
+					own_section = true;
+				}
+			}
+
 			/* Overwrite element */
 			/* Use memset instead of MemSet to keep clang-tidy happy */
 			etup->deleted = 1;
@@ -667,7 +698,11 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 		 * drop updates on eviction; HnswWriteBuffer schedules the write.
 		 */
 		if (pageUpdated)
+		{
 			HnswWriteBuffer(index, buf);
+			if (own_section)
+				EndCriticalIO();
+		}
 		else
 			UnlockReleaseBuffer(buf);
 	}
@@ -1036,85 +1071,109 @@ hnsw_recoverpage(Relation index, BlockNumber blkno)
 	page = BufferGetPage(buf);
 	maxoff = PgvectorClampMaxOff(PageGetMaxOffsetNumber(page));
 
-	for (i = 0; i < ncheck; i++)
 	{
-		ItemId		itemid;
-		Pointer		item;
+		bool		own_section = false;
 
-		if (!checks[i].stale)
-			continue;
-		offno = checks[i].offno;
-		if (offno > maxoff)
-			continue;
-		itemid = PageGetItemId(page, offno);
-		if (!ItemIdIsUsed(itemid))
-			continue;
-		item = PageGetItem(page, itemid);
-		if (checks[i].kind == 0)
+		for (i = 0; i < ncheck; i++)
 		{
-			HnswElementTuple etup = (HnswElementTuple) item;
+			ItemId		itemid;
+			Pointer		item;
 
-			if (!HnswIsElementTuple(etup) || checks[i].idx >= HNSW_HEAPTIDS)
+			if (!checks[i].stale)
 				continue;
-			if (!ItemPointerEquals(&etup->heaptids[checks[i].idx], &checks[i].tid))
+			offno = checks[i].offno;
+			if (offno > maxoff)
 				continue;
-			ItemPointerSetInvalid(&etup->heaptids[checks[i].idx]);
-			elog(WARN,
-				 "hnsw: Removing orphan heaptid block: %lu offset: %u slot: %d",
-				 (unsigned long) blkno, offno, checks[i].idx);
-			changed = true;
-		}
-		else if (HnswIsNeighborTuple((HnswNeighborTuple) item))
-		{
-			HnswNeighborTuple ntup = (HnswNeighborTuple) item;
-			int			count = HnswNeighborStoredCount(itemid, ntup);
-
-			if (checks[i].idx >= count)
-				continue;
-			if (!ItemPointerEquals(&ntup->indextids[checks[i].idx], &checks[i].tid))
-				continue;
-			ItemPointerSetInvalid(&ntup->indextids[checks[i].idx]);
-			elog(WARN,
-				 "hnsw: Removing orphan neighbor edge block: %lu offset: %u edge: %d",
-				 (unsigned long) blkno, offno, checks[i].idx);
-			changed = true;
-		}
-	}
-
-	if (changed)
-	{
-		for (offno = FirstOffsetNumber; offno <= maxoff; offno = OffsetNumberNext(offno))
-		{
-			ItemId		itemid = PageGetItemId(page, offno);
-			HnswElementTuple etup;
-			int			idx = 0;
-
+			itemid = PageGetItemId(page, offno);
 			if (!ItemIdIsUsed(itemid))
 				continue;
-			etup = (HnswElementTuple) PageGetItem(page, itemid);
-			if (!HnswIsElementTuple(etup))
-				continue;
-			for (i = 0; i < HNSW_HEAPTIDS; i++)
+			item = PageGetItem(page, itemid);
+			if (checks[i].kind == 0)
 			{
-				if (ItemPointerIsValid(&etup->heaptids[i]))
-					etup->heaptids[idx++] = etup->heaptids[i];
+				HnswElementTuple etup = (HnswElementTuple) item;
+
+				if (!HnswIsElementTuple(etup) || checks[i].idx >= HNSW_HEAPTIDS)
+					continue;
+				if (!ItemPointerEquals(&etup->heaptids[checks[i].idx], &checks[i].tid))
+					continue;
+				if (!changed)
+				{
+					if (GetCriticalIODepth() == 0)
+					{
+						BeginCriticalIO();
+						own_section = true;
+					}
+				}
+				ItemPointerSetInvalid(&etup->heaptids[checks[i].idx]);
+				elog(WARN,
+					 "hnsw: Removing orphan heaptid block: %lu offset: %u slot: %d",
+					 (unsigned long) blkno, offno, checks[i].idx);
+				changed = true;
 			}
-			for (i = idx; i < HNSW_HEAPTIDS; i++)
-				ItemPointerSetInvalid(&etup->heaptids[i]);
-			if (!ItemPointerIsValid(&etup->heaptids[0]))
-				etup->deleted = 1;
+			else if (HnswIsNeighborTuple((HnswNeighborTuple) item))
+			{
+				HnswNeighborTuple ntup = (HnswNeighborTuple) item;
+				int			count = HnswNeighborStoredCount(itemid, ntup);
+
+				if (checks[i].idx >= count)
+					continue;
+				if (!ItemPointerEquals(&ntup->indextids[checks[i].idx], &checks[i].tid))
+					continue;
+				if (!changed)
+				{
+					if (GetCriticalIODepth() == 0)
+					{
+						BeginCriticalIO();
+						own_section = true;
+					}
+				}
+				ItemPointerSetInvalid(&ntup->indextids[checks[i].idx]);
+				elog(WARN,
+					 "hnsw: Removing orphan neighbor edge block: %lu offset: %u edge: %d",
+					 (unsigned long) blkno, offno, checks[i].idx);
+				changed = true;
+			}
 		}
+
+		if (changed)
+		{
+			for (offno = FirstOffsetNumber; offno <= maxoff; offno = OffsetNumberNext(offno))
+			{
+				ItemId		itemid = PageGetItemId(page, offno);
+				HnswElementTuple etup;
+				int			idx = 0;
+
+				if (!ItemIdIsUsed(itemid))
+					continue;
+				etup = (HnswElementTuple) PageGetItem(page, itemid);
+				if (!HnswIsElementTuple(etup))
+					continue;
+				for (i = 0; i < HNSW_HEAPTIDS; i++)
+				{
+					if (ItemPointerIsValid(&etup->heaptids[i]))
+						etup->heaptids[idx++] = etup->heaptids[i];
+				}
+				for (i = idx; i < HNSW_HEAPTIDS; i++)
+					ItemPointerSetInvalid(&etup->heaptids[i]);
+				if (!ItemPointerIsValid(&etup->heaptids[0]))
+					etup->deleted = 1;
+			}
+		}
+
+		if (checks != NULL)
+			pfree(checks);
+
+		empty = PageIsNew(page) || PageIsEmpty(page);
+
+		if (changed)
+		{
+			HnswWriteBuffer(index, buf);
+			if (own_section)
+				EndCriticalIO();
+		}
+		else
+			UnlockReleaseBuffer(buf);
 	}
-
-	if (checks != NULL)
-		pfree(checks);
-
-	empty = PageIsNew(page) || PageIsEmpty(page);
-
-	if (changed)
-		HnswWriteBuffer(index, buf);
-	else
-		UnlockReleaseBuffer(buf);
 
 	RelationClose(heaprel);
 

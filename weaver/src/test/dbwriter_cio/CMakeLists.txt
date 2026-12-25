@@ -6,7 +6,7 @@ if (NOT DEFINED BLCKSZ)
 	set(BLCKSZ 8192)
 endif()
 
-add_executable(weaver_dbwriter_cio_test dbwriter_cio_test.c)
+add_executable(weaver_dbwriter_cio_test dbwriter_cio_test.c shadow_probe.c)
 
 target_link_libraries(weaver_dbwriter_cio_test PRIVATE
 	weaver_engine
@@ -22,4 +22,6 @@ target_compile_definitions(weaver_dbwriter_cio_test PRIVATE
 
 target_include_directories(weaver_dbwriter_cio_test PRIVATE
 	${CMAKE_SOURCE_DIR}/weaver/src/include/interface
+	${CMAKE_SOURCE_DIR}/weaver/src/include
+	${CMAKE_BINARY_DIR}/weaver/src/include
 )

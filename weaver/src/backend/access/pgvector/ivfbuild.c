@@ -269,37 +269,45 @@ InsertTuples(Relation index, IvfflatBuildState * buildstate, ForkNumber forkNum)
 		/* Needs to be called when no buffer locks are held */
 		CHECK_FOR_INTERRUPTS();
 
-		buf = IvfflatNewBuffer(index, forkNum);
-		IvfflatInitRegisterPage(index, &buf, &page);
-
-		startPage = BufferGetBlockNumber(buf);
-
-		/* Get all tuples for list */
-		while (list == i)
 		{
-			/* Check for free space */
-			Size		itemsz = MAXALIGN(IndexTupleSize(itup));
+			bool		own_section = (GetCriticalIODepth() == 0);
 
-			if (PageGetFreeSpace(page) < itemsz)
-				IvfflatAppendPage(index, &buf, &page, forkNum);
+			if (own_section)
+				BeginCriticalIO();
+			buf = IvfflatNewBuffer(index, forkNum);
+			IvfflatInitRegisterPage(index, &buf, &page);
 
-			/* Add the item */
-			if (PageAddItem(page, (Item) itup, itemsz, InvalidOffsetNumber, LP_USED) == InvalidOffsetNumber)
-				elog(ERROR, "failed to add index item to \"%s\"", RelationGetRelationName(index));
+			startPage = BufferGetBlockNumber(buf);
 
-			pfree(itup);
+			/* Get all tuples for list */
+			while (list == i)
+			{
+				/* Check for free space */
+				Size		itemsz = MAXALIGN(IndexTupleSize(itup));
 
-			pgstat_progress_update_param(PROGRESS_CREATEIDX_TUPLES_DONE, ++inserted);
+				if (PageGetFreeSpace(page) < itemsz)
+					IvfflatAppendPage(index, &buf, &page, forkNum);
 
-			GetNextTuple(buildstate->sortstate, tupdesc, slot, &itup, &list);
+				/* Add the item */
+				if (PageAddItem(page, (Item) itup, itemsz, InvalidOffsetNumber, LP_USED) == InvalidOffsetNumber)
+					elog(ERROR, "failed to add index item to \"%s\"", RelationGetRelationName(index));
+
+				pfree(itup);
+
+				pgstat_progress_update_param(PROGRESS_CREATEIDX_TUPLES_DONE, ++inserted);
+
+				GetNextTuple(buildstate->sortstate, tupdesc, slot, &itup, &list);
+			}
+
+			insertPage = BufferGetBlockNumber(buf);
+
+			IvfflatCommitBuffer(index, buf);
+
+			/* Set the start and insert pages */
+			IvfflatUpdateList(index, buildstate->listInfo[i], insertPage, InvalidBlockNumber, startPage, forkNum);
+			if (own_section)
+				EndCriticalIO();
 		}
-
-		insertPage = BufferGetBlockNumber(buf);
-
-		IvfflatCommitBuffer(index, buf);
-
-		/* Set the start and insert pages */
-		IvfflatUpdateList(index, buildstate->listInfo[i], insertPage, InvalidBlockNumber, startPage, forkNum);
 	}
 }
 
@@ -452,6 +460,10 @@ CreateMetaPage(Relation index, int dimensions, int lists, ForkNumber forkNum)
 	Buffer		buf;
 	Page		page;
 	IvfflatMetaPage metap;
+	bool		own_section = (GetCriticalIODepth() == 0);
+
+	if (own_section)
+		BeginCriticalIO();
 
 	buf = IvfflatNewBuffer(index, forkNum);
 	IvfflatInitRegisterPage(index, &buf, &page);
@@ -466,6 +478,9 @@ CreateMetaPage(Relation index, int dimensions, int lists, ForkNumber forkNum)
 		((char *) metap + sizeof(IvfflatMetaPageData)) - (char *) page;
 
 	IvfflatCommitBuffer(index, buf);
+
+	if (own_section)
+		EndCriticalIO();
 }
 
 /*
@@ -479,9 +494,13 @@ CreateListPages(Relation index, VectorArray centers, int lists,
 	Page		page;
 	Size		listSize;
 	IvfflatList list;
+	bool		own_section = (GetCriticalIODepth() == 0);
 
 	listSize = MAXALIGN(IVFFLAT_LIST_SIZE(centers->itemsize));
 	list = palloc0(listSize);
+
+	if (own_section)
+		BeginCriticalIO();
 
 	buf = IvfflatNewBuffer(index, forkNum);
 	IvfflatInitRegisterPage(index, &buf, &page);
@@ -513,6 +532,9 @@ CreateListPages(Relation index, VectorArray centers, int lists,
 	}
 
 	IvfflatCommitBuffer(index, buf);
+
+	if (own_section)
+		EndCriticalIO();
 
 	pfree(list);
 }

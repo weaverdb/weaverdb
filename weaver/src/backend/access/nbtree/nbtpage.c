@@ -71,23 +71,31 @@ _bt_metapinit(Relation rel)
 		elog(ERROR, "Cannot initialize non-empty btree %s",
 			 RelationGetRelationName(rel));
         
-	buf = _bt_getbuf(rel,BTREE_METAPAGE,BT_READYWRITE);
-        if (!BufferIsValid(buf) ) 
-                    elog(ERROR,"bad buffer read while scanning btree %s",RelationGetRelationName(rel));
-	pg = BufferGetPage(buf);
-	_bt_pageinit(pg, BufferGetPageSize(buf));
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	metad.btm_magic = BTREE_MAGIC;
-	metad.btm_version = BTREE_VERSION;
-	metad.btm_root = P_NONE;
-	metad.btm_level = 0;
-	memcpy((char *) BTPageGetMeta(pg), (char *) &metad, sizeof(metad));
+		if (own_section)
+			BeginCriticalIO();
+		buf = _bt_getbuf(rel,BTREE_METAPAGE,BT_READYWRITE);
+		if (!BufferIsValid(buf) ) 
+			elog(ERROR,"bad buffer read while scanning btree %s",RelationGetRelationName(rel));
+		pg = BufferGetPage(buf);
+		_bt_pageinit(pg, BufferGetPageSize(buf));
 
-	op = (BTPageOpaque) PageGetSpecialPointer(pg);
-	op->btpo_flags = BTP_META;
-        op->btpo_parent = 0;
+		metad.btm_magic = BTREE_MAGIC;
+		metad.btm_version = BTREE_VERSION;
+		metad.btm_root = P_NONE;
+		metad.btm_level = 0;
+		memcpy((char *) BTPageGetMeta(pg), (char *) &metad, sizeof(metad));
 
-	_bt_wrtbuf(rel, buf);
+		op = (BTPageOpaque) PageGetSpecialPointer(pg);
+		op->btpo_flags = BTP_META;
+		op->btpo_parent = 0;
+
+		_bt_wrtbuf(rel, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	/* all done */
 	if (USELOCKING)
@@ -186,9 +194,15 @@ _bt_tryroot(Relation rel, bool create)
 			 * type on the new root page.  Since this is the first page in
 			 * the tree, it's a leaf as well as the root.
 			 */
-			Buffer rootbuf = _bt_getbuf(rel, P_NEW, BT_READYWRITE);
-			Page rootpage = BufferGetPage(rootbuf);
-                        root = BufferGetBlockNumber(rootbuf);
+			bool		own_section = (GetCriticalIODepth() == 0);
+			Buffer		rootbuf;
+			Page		rootpage;
+
+			if (own_section)
+				BeginCriticalIO();
+			rootbuf = _bt_getbuf(rel, P_NEW, BT_READYWRITE);
+			rootpage = BufferGetPage(rootbuf);
+			root = BufferGetBlockNumber(rootbuf);
 
 			/* NO ELOG(ERROR) till meta is updated */
 			metad->btm_root = root;
@@ -196,13 +210,15 @@ _bt_tryroot(Relation rel, bool create)
 
 			_bt_pageinit(rootpage, BufferGetPageSize(rootbuf));
 			((BTPageOpaque) PageGetSpecialPointer(rootpage))->btpo_flags |= (BTP_LEAF | BTP_ROOT);
-                        ((BTPageOpaque) PageGetSpecialPointer(rootpage))->btpo_parent = BTREE_METAPAGE;
+			((BTPageOpaque) PageGetSpecialPointer(rootpage))->btpo_parent = BTREE_METAPAGE;
 
 			_bt_wrtbuf(rel, rootbuf);
 
 			/* okay, metadata is correct, write and release it */
 			_bt_wrtbuf(rel, metabuf);
-                        return _bt_getbuf(rel, root, BT_READ);
+			if (own_section)
+				EndCriticalIO();
+			return _bt_getbuf(rel, root, BT_READ);
 		} else {
 			/*
 			 * Metadata initialized by someone else.  In order to
@@ -331,27 +347,16 @@ _bt_relbuf(Relation rel, Buffer buf)
  * Unix kernel to schedule disk writes in a particular order, there's not
  * much point in worrying about this.  The most we can say is that all the
  * writes will occur before commit.
+ *
+ * CriticalIO: callers must open the section before editing the page, not
+ * just around this call; otherwise the edit can leak into the write group
+ * DBWriter is still logging (issue #34).
  */
 void
 _bt_wrtbuf(Relation rel, Buffer buf)
 {
-	bool		own_section;
-
 	LockBuffer((rel),  buf, BT_NONE);
-	/*
-	 * One finished btree page. Callers that already hold a section
-	 * (heap insert plus its index updates) join that group at depth 1.
-	 * A build or metapage write has no outer section, so open one here
-	 * without nesting — depth above 1 is a coding error.
-	 * The page is already filled and the lock is dropped, so the
-	 * section does not wait.
-	 */
-	own_section = (GetCriticalIODepth() == 0);
-	if (own_section)
-		BeginCriticalIO();
 	WriteBuffer(rel, buf);
-	if (own_section)
-		EndCriticalIO();
 }
 
 /*
@@ -415,8 +420,11 @@ _bt_metaproot(Relation rel, BlockNumber rootbknum, int level)
 	Page		metap;
 	BTPageOpaque metaopaque;
 	BTMetaPageData *metad;
+	bool		own_section = (GetCriticalIODepth() == 0);
 
 	metabuf = _bt_getbuf(rel, BTREE_METAPAGE, BT_WRITE);
+	if (own_section)
+		BeginCriticalIO();
 	metap = BufferGetPage(metabuf);
 	metaopaque = (BTPageOpaque) PageGetSpecialPointer(metap);
 	Assert(metaopaque->btpo_flags & BTP_META);
@@ -427,6 +435,8 @@ _bt_metaproot(Relation rel, BlockNumber rootbknum, int level)
 	else
 		metad->btm_level = level;		/* called from btsort */
 	_bt_wrtbuf(rel, metabuf);
+	if (own_section)
+		EndCriticalIO();
 }
 
 /*

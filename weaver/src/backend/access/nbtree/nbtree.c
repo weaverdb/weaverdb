@@ -882,6 +882,7 @@ btbulkdelete(Relation rel, int delcount, ItemPointerData* tuple_deletes) {
         Page page = NULL;
         BTPageOpaque opaque = NULL;
         bool dirtied = false;
+        bool own_section = false;
         Buffer buf = InvalidBuffer;
         Buffer lockedbuf = InvalidBuffer;
         long unlocked = 0;
@@ -955,6 +956,12 @@ btbulkdelete(Relation rel, int delcount, ItemPointerData* tuple_deletes) {
                                  (unsigned) offnum,
                                  (unsigned long) ItemPointerGetBlockNumber(htup),
                                  (unsigned) ItemPointerGetOffsetNumber(htup));
+                if (!dirtied) {
+                    if (GetCriticalIODepth() == 0) {
+                        BeginCriticalIO();
+                        own_section = true;
+                    }
+                }
                 _bt_itemdel(rel, buf, current);
                 dirtied = true;
                 tuples_removed += 1;
@@ -993,20 +1000,11 @@ btbulkdelete(Relation rel, int delcount, ItemPointerData* tuple_deletes) {
             if (buf != lockedbuf) {
                 Assert(BufferIsValid(lockedbuf));
                 if (dirtied) {
-                    /*
-                     * The leaf is exclusively locked and already edited.
-                     * One section per page when no outer unit is open: a
-                     * kill keeps the pre-image instead of a torn leaf that
-                     * drops live keys. Nested under an outer section joins
-                     * that group without raising depth above 1.
-                     */
-                    bool own_section = (GetCriticalIODepth() == 0);
-
-                    if (own_section)
-                        BeginCriticalIO();
                     WriteBuffer(rel, lockedbuf);
-                    if (own_section)
+                    if (own_section) {
                         EndCriticalIO();
+                        own_section = false;
+                    }
                     dirtied = false;
                 } else {
                     ReleaseBuffer(rel, lockedbuf);

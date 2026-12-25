@@ -1002,14 +1002,13 @@ heap_mark4update(Relation relation, Buffer *buffer, HeapTuple tuple,  Snapshot s
 
 	/* store transaction information of xact marking the tuple */
 	xid = GetCurrentTransactionId();
+	/* The mark is its own section: open and shadow before mutating the page. */
+	BeginCriticalIO();
 	tuple->t_data->t_xmax = xid;
 	tuple->t_data->progress.cmd.t_cmax = GetCurrentCommandId();
 	tuple->t_data->t_infomask &= ~(HEAP_XMAX_COMMITTED | HEAP_XMAX_INVALID);
 	tuple->t_data->t_infomask |= HEAP_MARKED_FOR_UPDATE;
-        UnlockHeapTuple(relation,*buffer,tuple);
-
-	/* The mark is its own section: no index insert follows it. */
-	BeginCriticalIO();
+	UnlockHeapTuple(relation, *buffer, tuple);
 	WriteNoReleaseBuffer(relation, *buffer);
 	EndCriticalIO();
 

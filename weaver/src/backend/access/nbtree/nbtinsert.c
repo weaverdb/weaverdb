@@ -234,7 +234,15 @@ top:;
 	}
 
 	/* do the insertion */
-        ir = _bt_insertonpg(rel, buf, stack, natts, itup_scankey, btitem, 0);
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		ir = _bt_insertonpg(rel, buf, stack, natts, itup_scankey, btitem, 0);
+		if (own_section)
+			EndCriticalIO();
+	}
         
         if ( res != NULL ) {
             pfree(ir);
@@ -2176,6 +2184,7 @@ _bt_validate_node(Relation rel, BlockNumber block) {
     _bt_relbuf(rel, buffer);
 
     if (!empty && !dryrun) {
+        bool own_section = false;
         buffer = _bt_getbuf(rel, block, BT_WRITE);
         page = BufferGetPage(buffer);
         opaque = (BTPageOpaque) PageGetSpecialPointer(page);
@@ -2209,6 +2218,12 @@ _bt_validate_node(Relation rel, BlockNumber block) {
             }
 
             if (deleteit) {
+                if (!changed) {
+                    if (GetCriticalIODepth() == 0) {
+                        BeginCriticalIO();
+                        own_section = true;
+                    }
+                }
                 PageIndexTupleDelete(page, current);
                 TraceIndexOp("validate-node drop %s parent=%lu off=%u child=(%lu,%u)",
                              RelationGetRelationName(rel), (unsigned long) block,
@@ -2225,6 +2240,8 @@ _bt_validate_node(Relation rel, BlockNumber block) {
         if (changed) {
             _bt_fixup(rel, buffer);
             _bt_wrtbuf(rel, buffer);
+            if (own_section)
+                EndCriticalIO();
         } else {
             _bt_relbuf(rel, buffer);
         }
@@ -2251,6 +2268,7 @@ _bt_validate_leaf(Relation rel, BlockNumber block) {
     _bt_relbuf(rel, buffer);
 
     if (!empty && !dryrun) {
+        bool own_section = false;
         buffer = _bt_getbuf(rel, block, BT_WRITE);
         page = BufferGetPage(buffer);
         opaque = (BTPageOpaque) PageGetSpecialPointer(page);
@@ -2285,6 +2303,12 @@ _bt_validate_leaf(Relation rel, BlockNumber block) {
             }
 
             if (deleteit) {
+                if (!changed) {
+                    if (GetCriticalIODepth() == 0) {
+                        BeginCriticalIO();
+                        own_section = true;
+                    }
+                }
                 PageIndexTupleDelete(page, current);
                 TraceIndexOp("validate-leaf drop %s idxblk=%lu off=%u heap=(%lu,%u)",
                              RelationGetRelationName(rel), (unsigned long) block,
@@ -2305,6 +2329,8 @@ _bt_validate_leaf(Relation rel, BlockNumber block) {
         empty = _bt_empty(page);
         if (changed) {
             _bt_wrtbuf(rel, buffer);
+            if (own_section)
+                EndCriticalIO();
         } else {
             _bt_relbuf(rel, buffer);
         }
@@ -2320,6 +2346,7 @@ bool
 _bt_reap(Relation rel, BlockNumber block) {
     BlockNumber parent, left, right;
     bool empty;
+    bool own_section;
     Buffer buffer;
     Buffer pbuffer = InvalidBuffer;
     Page page;
@@ -2363,6 +2390,10 @@ _bt_reap(Relation rel, BlockNumber block) {
         }
     }
 
+    own_section = (GetCriticalIODepth() == 0);
+    if (own_section)
+        BeginCriticalIO();
+
     if (_bt_child_block_exists(rel, left)) {
         Buffer lbuffer = _bt_getbuf(rel, left, BT_WRITE);
         Page lpage = BufferGetPage(lbuffer);
@@ -2397,6 +2428,9 @@ _bt_reap(Relation rel, BlockNumber block) {
             _bt_relbuf(rel, rbuffer);
         }
     }
+
+    if (own_section)
+        EndCriticalIO();
 
     if (BufferIsValid(pbuffer))
         _bt_relbuf(rel, pbuffer);

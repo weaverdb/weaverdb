@@ -343,6 +343,7 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 	OffsetNumber    last_off;
 	Size            pgspc;
 	Size            btisz;
+	bool            own_section = (GetCriticalIODepth() == 0);
 
 	nbuf = state->btps_buf;
 	npage = state->btps_page;
@@ -366,6 +367,9 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 	if (btisz > BTMaxItemSize(npage))
 		elog(ERROR, "btree: index item size %u exceeds maximum %u",
 		     (uint32)btisz, (uint32)BTMaxItemSize(npage));
+
+	if (own_section)
+		BeginCriticalIO();
 
 	if (pgspc < btisz || pgspc < state->btps_full) {
 		/*
@@ -482,6 +486,9 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 	state->btps_buf = nbuf;
 	state->btps_page = npage;
 	state->btps_lastoff = last_off;
+
+	if (own_section)
+		EndCriticalIO();
 }
 
 /*
@@ -498,6 +505,10 @@ _bt_uppershutdown(Relation index, BTPageState * state)
 	for (s = state; s != (BTPageState *) NULL; s = s->btps_next) {
 		BlockNumber     blkno;
 		BTPageOpaque    opaque;
+		bool            own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
 
 		blkno = BufferGetBlockNumber(s->btps_buf);
 		opaque = (BTPageOpaque) PageGetSpecialPointer(s->btps_page);
@@ -531,6 +542,8 @@ _bt_uppershutdown(Relation index, BTPageState * state)
 		 */
 		_bt_slideleft(index, s->btps_buf, s->btps_page);
 		_bt_wrtbuf(index, s->btps_buf);
+		if (own_section)
+			EndCriticalIO();
 	}
 }
 
