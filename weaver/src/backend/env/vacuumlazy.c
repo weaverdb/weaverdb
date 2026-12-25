@@ -1540,7 +1540,6 @@ lazy_respan_blobs(Relation onerel, bool exclude_self, FragRepairInfo* repair_inf
 	for (marker = 0;
 	     marker < nblocks;
 	     marker++) {
-                bool page_altered = false;
                 Buffer buf = InvalidBuffer;
                 Page page = NULL;
                 OffsetNumber    maxoff,offnum;
@@ -1588,11 +1587,25 @@ lazy_respan_blobs(Relation onerel, bool exclude_self, FragRepairInfo* repair_inf
                                  state = HeapTupleSatisfiesVacuum(tuple.t_data,repair_info->xmax_recent);
                                  if ( state == HEAPTUPLE_LIVE ) {
                                     HeapTuple newtup = NULL;
-                                    
+                                    bool own_section;
+
+                                    /*
+                                     * Mark the source tuple in a tight 1-page section
+                                     * before unlocking buf for vacuum_respan_tuple_blob(),
+                                     * which takes relation locks and may stream many blob
+                                     * segment pages and must run outside CriticalIO.
+                                     */
+                                    own_section = (GetCriticalIODepth() == 0);
+                                    if (own_section)
+                                        BeginCriticalIO();
                                     tuple.t_data->t_xmax = GetCurrentTransactionId();
                                     tuple.t_data->t_infomask &= ~(HEAP_XMAX_COMMITTED | HEAP_XMAX_INVALID);
                                     tuple.t_data->t_infomask |= HEAP_MARKED_FOR_UPDATE;
                                     LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
+                                    WriteNoReleaseBuffer(onerel, buf);
+                                    if (own_section)
+                                        EndCriticalIO();
+
                                     newtup = vacuum_respan_tuple_blob(onerel,&tuple,exclude_self);
                                     if ( newtup != NULL ) {
                                         if (!(newtup->t_data->t_infomask & HEAP_MOVED_IN)) {
@@ -1602,25 +1615,43 @@ lazy_respan_blobs(Relation onerel, bool exclude_self, FragRepairInfo* repair_inf
                                         newtup->t_data->t_xmax = InvalidTransactionId;
                                         newtup->t_data->t_infomask &= ~(HEAP_XACT_MASK);
                                         newtup->t_data->t_infomask |= (HEAP_MOVED_IN | HEAP_XMAX_INVALID);
+
+                                        /*
+                                         * Frame this single tuple's destination heap write,
+                                         * index inserts, and source HEAP_MOVED_OUT update in
+                                         * one CriticalIO unit. Keep delete_tuple_blob()
+                                         * outside because it acquires AccessShareLock on the
+                                         * blob storage relation and may touch many segment
+                                         * pages (each delete_segment() frames its own page).
+                                         */
+                                        own_section = (GetCriticalIODepth() == 0);
+                                        if (own_section)
+                                            BeginCriticalIO();
                                         RelationPutHeapTupleAtFreespace(onerel,newtup,0);
                                         repair_insert_index_for_entry(onerel, newtup, repair_info);
+                                        LockBuffer((onerel), buf, BUFFER_LOCK_EXCLUSIVE);
+                                        page = BufferGetPage(buf);
+                                        lp = PageGetItemId(page, offnum);
+                                        tuple.t_data = (HeapTupleHeader) PageGetItem(page, lp);
+                                        tuple.t_data->t_infomask &= ~(HEAP_MARKED_FOR_UPDATE);
+                                        tuple.t_data->t_infomask |= (HEAP_MOVED_OUT);
+                                        LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
+                                        WriteNoReleaseBuffer(onerel, buf);
+                                        if (own_section)
+                                            EndCriticalIO();
+
                                         delete_tuple_blob(onerel,&tuple,newtup);
+                                        heap_freetuple(newtup);
                                         added++;
                                     }
                                     LockBuffer((onerel), buf, BUFFER_LOCK_EXCLUSIVE);
-                                    if ( newtup != NULL ) {
-                                        tuple.t_data->t_infomask &= ~(HEAP_MARKED_FOR_UPDATE);
-                                        tuple.t_data->t_infomask |= (HEAP_MOVED_OUT);
-                                        heap_freetuple(newtup);
-                                    }
-                                    page_altered = true;
+                                    page = BufferGetPage(buf);
                                  }
                              }
                        }
                 }        
                 LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
-		if ( page_altered ) WriteBuffer(onerel,buf);
-                else ReleaseBuffer(onerel, buf);
+                ReleaseBuffer(onerel, buf);
 
                 MemoryContextResetAndDeleteChildren(page_cxt);
                 

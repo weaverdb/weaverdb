@@ -49,6 +49,10 @@ extern int probe_list_buffers(const char *relname, int *buf_ids, int max_ids);
 extern long probe_copy_buffer_images(int buf_id, void *data_out, void *shadow_out);
 extern int probe_verify_advance_shadow_crc(int buf_id, long gen);
 
+/* Internal B-tree helpers from btree_reap_helper.c. */
+extern int test_btree_reap_empty_leaf(const char *dbname, unsigned long dbid, const char *indexname);
+extern int test_btree_fixroot_level(const char *dbname, unsigned long dbid, const char *indexname);
+
 static long long
 now_ms(void)
 {
@@ -693,6 +697,465 @@ case_pre_section_shadow_capture(const char *datadir)
 	return rc;
 }
 
+typedef struct {
+	char value[256];
+	int got;
+} ScalarXfer;
+
+static int
+scalar_out_transfer(void *userenv, int varType, void *varAdd, int varSize)
+{
+	ScalarXfer *s = (ScalarXfer *) userenv;
+
+	if (varType == METANAMETYPE || varSize < 0 || varAdd == NULL)
+		return (varSize > 0) ? varSize : 0;
+
+	if (!s->got) {
+		size_t n = (size_t) varSize;
+		if (n >= sizeof(s->value))
+			n = sizeof(s->value) - 1;
+		memcpy(s->value, varAdd, n);
+		s->value[n] = '\0';
+		s->got = 1;
+	}
+	return varSize;
+}
+
+static int
+query_scalar(OpaqueWConn conn, const char *sql, char *out, size_t outsz)
+{
+	OpaquePreparedStatement plan;
+	ScalarXfer xfer;
+	long rc;
+
+	memset(&xfer, 0, sizeof(xfer));
+	if (WBegin(conn, 0) != 0) {
+		WRollback(conn);
+		return 1;
+	}
+	plan = WPrepareStatement(conn, sql);
+	if (plan == NULL) {
+		WRollback(conn);
+		return 1;
+	}
+	WOutputTransfer(plan, 1, VARCHARTYPE, &xfer, scalar_out_transfer);
+	rc = WExec(plan);
+	if (rc != 0 || WGetErrorCode(conn) != 0) {
+		WDestroyPreparedStatement(plan);
+		WRollback(conn);
+		return 1;
+	}
+	for (;;) {
+		rc = WFetch(plan);
+		if (rc == 4)
+			break;
+		if (rc != 0 || WGetErrorCode(conn) != 0) {
+			WDestroyPreparedStatement(plan);
+			WRollback(conn);
+			return 1;
+		}
+	}
+	WDestroyPreparedStatement(plan);
+	if (WCommit(conn) != 0)
+		return 1;
+	if (!xfer.got)
+		return 1;
+	snprintf(out, outsz, "%s", xfer.value);
+	return 0;
+}
+
+static int
+expect_sql_fail(OpaqueWConn conn, const char *sql)
+{
+	if (WStreamExec(conn, sql) == 0 && WGetErrorCode(conn) == 0) {
+		fprintf(stderr, "expected SQL to fail but succeeded: %s\n", sql);
+		return 1;
+	}
+	WRollback(conn);
+	return 0;
+}
+
+/*
+ * Case 7 (issue #36): First insert into an empty unique index invokes
+ * _bt_wait_unique() -> _bt_search(..., BT_WRITE) -> _bt_tryroot() at depth 0.
+ */
+static int
+case_btree_empty_unique_root(const char *datadir)
+{
+	OpaqueWConn conn;
+	char sql[512];
+	char out[64];
+	int i;
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_uniq_t (id int4, val varchar(64))") != 0 ||
+		exec_sql(conn, "create unique index cio_uniq_t_idx on cio_uniq_t (id)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 200; i++) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_uniq_t (id, val) values (%d, 'v%04d')", i, i);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (expect_sql_fail(conn, "insert into cio_uniq_t (id, val) values (1, 'dup')") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_uniq_t", out, sizeof(out)) != 0 ||
+		strcmp(out, "200") != 0) {
+		fprintf(stderr, "btree_empty_unique_root: expected count 200, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select id from cio_uniq_t where id = 150", out, sizeof(out)) != 0 ||
+		strcmp(out, "150") != 0) {
+		fprintf(stderr, "btree_empty_unique_root: expected id 150, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 8 (issue #36): btbuild() with fastindexbuild=false calls _bt_doinsert()
+ * at depth 0 under a small buffer pool (buffers=64).
+ */
+static int
+case_btree_slow_build_small_pool(const char *datadir)
+{
+	OpaqueWConn conn;
+	char sql[512];
+	char out[64];
+	char pad[96];
+	int i;
+
+	memset(pad, 'x', sizeof(pad) - 1);
+	pad[sizeof(pad) - 1] = '\0';
+
+	if (init_engine(datadir, "trace_index=true;fastindexbuild=false;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_build_t (id int4, k varchar(128))") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 300; i++) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_build_t (id, k) values (%d, 'k%04d_%s')", i, i, pad);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, "create unique index cio_build_t_idx on cio_build_t (k)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "insert into cio_build_t (id, k) values (999, 'k%04d_%s')", 150, pad);
+	if (expect_sql_fail(conn, sql) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "select id from cio_build_t where k = 'k%04d_%s'", 275, pad);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || strcmp(out, "275") != 0) {
+		fprintf(stderr, "btree_slow_build_small_pool: expected id 275, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 9 (issue #36): Deferred btree index (_bt_processqueue at depth 0)
+ * inserting 300 wide keys in one transaction under a small buffer pool (buffers=64).
+ */
+static int
+case_btree_deferred_queue_small_pool(const char *datadir)
+{
+	OpaqueWConn conn;
+	char sql[512];
+	char out[64];
+	char pad[96];
+	int i;
+
+	memset(pad, 'q', sizeof(pad) - 1);
+	pad[sizeof(pad) - 1] = '\0';
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_def_t (id int4, k varchar(128))") != 0 ||
+		exec_sql(conn, "create unique index cio_def_t_idx on cio_def_t (k) with (deferred)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (exec_sql(conn, "begin") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	for (i = 1; i <= 300; i++) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_def_t (id, k) values (%d, 'd%04d_%s')", i, i, pad);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+	if (exec_sql(conn, "commit") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "insert into cio_def_t (id, k) values (999, 'd%04d_%s')", 42, pad);
+	if (expect_sql_fail(conn, sql) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "select id from cio_def_t where k = 'd%04d_%s'", 250, pad);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || strcmp(out, "250") != 0) {
+		fprintf(stderr, "btree_deferred_queue_small_pool: expected id 250, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 10 (issue #36): Delete a middle range of keys from a multi-leaf B-tree,
+ * vacuum, then exercise _bt_reap() (3-page unlink) and _bt_fixroot() at depth 0.
+ */
+static int
+case_btree_reap_unlink(const char *datadir)
+{
+	OpaqueWConn conn;
+	char sql[512];
+	char out[64];
+	char pad[160];
+	unsigned long dbid;
+	int i;
+
+	memset(pad, 'r', sizeof(pad) - 1);
+	pad[sizeof(pad) - 1] = '\0';
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (query_scalar(conn, "select oid from weaver_database where datname = 'template1'",
+					 out, sizeof(out)) != 0) {
+		fprintf(stderr, "btree_reap_unlink: failed to lookup template1 oid\n");
+		WDestroyConnection(conn);
+		return 1;
+	}
+	dbid = strtoul(out, NULL, 10);
+
+	if (exec_sql(conn, "create table cio_reap_t (id int4, k varchar(200))") != 0 ||
+		exec_sql(conn, "create unique index cio_reap_t_idx on cio_reap_t (k)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 240; i++) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_reap_t (id, k) values (%d, 'r%04d_%s')", i, i, pad);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, "delete from cio_reap_t where id >= 40 and id <= 200") != 0 ||
+		exec_sql(conn, "vacuum cio_reap_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (test_btree_reap_empty_leaf("template1", dbid, "cio_reap_t_idx") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (test_btree_fixroot_level("template1", dbid, "cio_reap_t_idx") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_reap_t", out, sizeof(out)) != 0 ||
+		strcmp(out, "79") != 0) {
+		fprintf(stderr, "btree_reap_unlink: expected count 79, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "select id from cio_reap_t where k = 'r%04d_%s'", 220, pad);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || strcmp(out, "220") != 0) {
+		fprintf(stderr, "btree_reap_unlink: expected id 220, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	snprintf(sql, sizeof(sql),
+			 "select id from cio_reap_t where k = 'r%04d_%s'", 10, pad);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || strcmp(out, "10") != 0) {
+		fprintf(stderr, "btree_reap_unlink: expected id 10, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 11 (issue #35): lazy_respan_blobs with an indexed table holding
+ * multi-segment blobs under a small buffer pool (buffers=64).
+ */
+static int
+case_lazy_respan_blobs_small_pool(const char *datadir)
+{
+	OpaqueWConn conn;
+	char *sql;
+	char payload[10240];
+	char before_ctid[64];
+	char after_ctid[64];
+	char out[64];
+	int i;
+	int moved = 0;
+
+	memset(payload, 'B', sizeof(payload) - 1);
+	payload[sizeof(payload) - 1] = '\0';
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;blobsegments=2048;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_blob_t (id int4, data blob)") != 0 ||
+		exec_sql(conn, "create unique index cio_blob_t_idx on cio_blob_t (id)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	sql = (char *) malloc(sizeof(payload) + 256);
+	if (sql == NULL) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 30; i++) {
+		snprintf(sql, sizeof(payload) + 256,
+				 "insert into cio_blob_t (id, data) values (%d, '%s')", i, payload);
+		if (exec_sql(conn, sql) != 0) {
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+	free(sql);
+
+	if (query_scalar(conn, "select ctid from cio_blob_t where id = 30",
+					 before_ctid, sizeof(before_ctid)) != 0) {
+		fprintf(stderr, "lazy_respan_blobs_small_pool: failed to read initial ctid\n");
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (exec_sql(conn, "set respan cio_blob_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 0; i < 150; i++) {
+		sleep_ms(100);
+		if (query_scalar(conn, "select ctid from cio_blob_t where id = 30",
+						 after_ctid, sizeof(after_ctid)) == 0 &&
+			strcmp(before_ctid, after_ctid) != 0) {
+			moved = 1;
+			break;
+		}
+	}
+
+	if (!moved) {
+		fprintf(stderr, "lazy_respan_blobs_small_pool: row 30 did not respan (ctid stayed %s)\n",
+				before_ctid);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_blob_t", out, sizeof(out)) != 0 ||
+		strcmp(out, "30") != 0) {
+		fprintf(stderr, "lazy_respan_blobs_small_pool: expected count 30, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 30; i++) {
+		char q[128];
+		char expect[32];
+
+		snprintf(q, sizeof(q), "select id from cio_blob_t where id = %d", i);
+		snprintf(expect, sizeof(expect), "%d", i);
+		if (query_scalar(conn, q, out, sizeof(out)) != 0 || strcmp(out, expect) != 0) {
+			fprintf(stderr, "lazy_respan_blobs_small_pool: index lookup failed for id=%d (got '%s')\n",
+					i, out);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (expect_sql_fail(conn, "insert into cio_blob_t (id, data) values (15, 'dup')") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -717,8 +1180,11 @@ main(int argc, char **argv)
 		return 2;
 	}
 
-	/* Hard watchdog so a deadlock fails fast instead of hanging CI. */
-	alarm(15);
+	/* Hard watchdog so a deadlock or buffer-exhaustion hang fails fast. */
+	if (strncmp(test_case, "btree_", 6) == 0 || strncmp(test_case, "lazy_respan_", 12) == 0)
+		alarm(45);
+	else
+		alarm(15);
 
 	if (strcmp(test_case, "ready_waittime_zero") == 0)
 		rc = case_ready_waittime_zero(datadir);
@@ -732,6 +1198,16 @@ main(int argc, char **argv)
 		rc = case_primed_synctimeout_zero(datadir);
 	else if (strcmp(test_case, "pre_section_shadow_capture") == 0)
 		rc = case_pre_section_shadow_capture(datadir);
+	else if (strcmp(test_case, "btree_empty_unique_root") == 0)
+		rc = case_btree_empty_unique_root(datadir);
+	else if (strcmp(test_case, "btree_slow_build_small_pool") == 0)
+		rc = case_btree_slow_build_small_pool(datadir);
+	else if (strcmp(test_case, "btree_deferred_queue_small_pool") == 0)
+		rc = case_btree_deferred_queue_small_pool(datadir);
+	else if (strcmp(test_case, "btree_reap_unlink") == 0)
+		rc = case_btree_reap_unlink(datadir);
+	else if (strcmp(test_case, "lazy_respan_blobs_small_pool") == 0)
+		rc = case_lazy_respan_blobs_small_pool(datadir);
 	else {
 		fprintf(stderr, "unknown test case: %s\n", test_case);
 		return 2;
