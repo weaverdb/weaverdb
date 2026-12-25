@@ -607,8 +607,7 @@ we don't have to lock  */
 retry:
         iostatus = WriteBufferIO(bufHdr,WRITE_FLUSH);
         if ( iostatus == IO_SUCCESS) {
-            bool defer = bufenv->pinned_generation > 0;
-            Block data = AdvanceBufferIO(defer, bufHdr, true);
+            Block data = AdvanceBufferIO(0, bufHdr, true);
 
             status = smgrflush(rel->rd_smgr, bufHdr->tag.blockNum, data);
             if (status == SM_FAIL) {
@@ -632,7 +631,11 @@ retry:
             goto retry;
         }
         
-        UnpinBuffer(bufenv,bufHdr);
+        if ( bufenv != NULL ) {
+            UnpinBuffer(bufenv, bufHdr);
+        } else {
+            ManualUnpin(bufHdr, true);
+        }
         
         return ( status == SM_FAIL ) ? STATUS_ERROR : STATUS_OK;
 }
