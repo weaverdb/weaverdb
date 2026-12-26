@@ -343,7 +343,6 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 	OffsetNumber    last_off;
 	Size            pgspc;
 	Size            btisz;
-	bool            own_section = (GetCriticalIODepth() == 0);
 
 	nbuf = state->btps_buf;
 	npage = state->btps_page;
@@ -368,19 +367,24 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 		elog(ERROR, "btree: index item size %u exceeds maximum %u",
 		     (uint32)btisz, (uint32)BTMaxItemSize(npage));
 
-	if (own_section)
-		BeginCriticalIO();
-
 	if (pgspc < btisz || pgspc < state->btps_full) {
 		/*
 		 * Item won't fit on this page, or we feel the page is full
 		 * enough already.  Finish off the page and write it out.
+		 *
+		 * Frame CriticalIO per completed page rather than per tuple:
+		 * pages being filled are unpublished P_NEW buffers that have
+		 * never been registered with DBWriter until _bt_wrtbuf() below.
 		 */
 		Buffer          obuf = nbuf;
 		Page            opage = npage;
 		ItemId          ii;
 		ItemId          hii;
 		BTItem          obti;
+		bool            own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
 
 		/* Create new page */
                 _bt_blnewpage(index, &nbuf, &npage,
@@ -462,6 +466,9 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 		 */
 		_bt_wrtbuf(index, obuf);
 
+		if (own_section)
+			EndCriticalIO();
+
 		/*
 		 * Reset last_off to point to new page
 		 */
@@ -486,9 +493,6 @@ _bt_buildadd(Relation index, BTPageState * state, BTItem bti)
 	state->btps_buf = nbuf;
 	state->btps_page = npage;
 	state->btps_lastoff = last_off;
-
-	if (own_section)
-		EndCriticalIO();
 }
 
 /*

@@ -41,6 +41,7 @@ long RegisterBufferWrite(BufferDesc * bufHdr,bool defer, bool release);
 long CriticalIOHold();
 long CriticalIORelease();
 long UnmarkDeferredWrites(int* criticals);
+long CriticalIOReleaseWithUnmark(const int *buf_ids, int num_bufs, int *criticals);
 
 void ClearAllDBWrites(BufferDesc* bufHdr);
 void ShutdownDBWriter(void);

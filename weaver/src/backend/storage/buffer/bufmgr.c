@@ -108,6 +108,8 @@ typedef struct bufenv {
     int	   *		PinnedPos;		/* index in PinnedBufs, or -1 */
     int                         num_pinned;
     int	   *		CriticalMark;	/* buffers this CriticalIO unit has marked */
+    int	   *		CriticalMarkedBufs;	/* dense list of deferred buf_ids */
+    int                         num_critical_marked;
     bits8	   *		BufferLocks;		/* flag bits showing locks I have set */
     int                         total_pins;
     bool                        DidWrite;
@@ -119,6 +121,14 @@ typedef struct bufenv {
     BufferTag                   depth0_tag;
     char                        depth0_relname[NAMEDATALEN];
 } BufferEnv;
+
+static void
+MarkCriticalBuffer(BufferEnv *env, int buf_id) {
+    if (env->CriticalMark[buf_id] == 0) {
+        env->CriticalMarkedBufs[env->num_critical_marked++] = buf_id;
+    }
+    env->CriticalMark[buf_id] += 1;
+}
 
 static void
 TrackPinnedBuffer(BufferEnv *env, int buf_id) {
@@ -589,7 +599,7 @@ WriteBuffer(Relation rel, Buffer buffer) {
     bool defer = bufenv->critical_io_depth > 0 && bufenv->pinned_generation >= 0;
     RegisterBufferWrite(bufHdr, defer, bufenv->PrivateRefCount[bufHdr->buf_id] == 1);
     if (defer) {
-        bufenv->CriticalMark[bufHdr->buf_id] += 1;
+        MarkCriticalBuffer(bufenv, bufHdr->buf_id);
     }
     bufenv->PrivateRefCount[bufHdr->buf_id]--;
     if (bufenv->PrivateRefCount[bufHdr->buf_id] == 0) {
@@ -717,7 +727,7 @@ WriteNoReleaseBufferGen(Relation rel, Buffer buffer) {
     bool defer = env->critical_io_depth > 0 && env->pinned_generation >= 0;
     generation = RegisterBufferWrite(bufHdr, defer, false);
     if (defer) {
-        env->CriticalMark[bufHdr->buf_id] += 1;
+        MarkCriticalBuffer(env, bufHdr->buf_id);
     }
     return generation;
 }
@@ -1638,6 +1648,8 @@ GetBufferCxt() {
         env->num_pinned = 0;
         env->CriticalMark = palloc(MaxBuffers*sizeof(int));
         memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
+        env->CriticalMarkedBufs = palloc(MaxBuffers*sizeof(int));
+        env->num_critical_marked = 0;
         env->total_pins = 0;
         
         env->BufferLocks = palloc(MaxBuffers*sizeof(bits8));
@@ -1691,9 +1703,11 @@ EndCriticalIO(void) {
 
     if (--env->critical_io_depth == 0) {
         if (env->pinned_generation >= 0) {
-            UnmarkDeferredWrites(env->CriticalMark);
-            memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
-            long generation = CriticalIORelease();
+            long generation = CriticalIOReleaseWithUnmark(
+                    env->CriticalMarkedBufs,
+                    env->num_critical_marked,
+                    env->CriticalMark);
+            env->num_critical_marked = 0;
             Assert(env->pinned_generation == generation);
         }
 
@@ -1707,9 +1721,11 @@ AbortCriticalIO(void) {
 
     if (env->critical_io_depth > 0) {
         if (env->pinned_generation >= 0) {
-            UnmarkDeferredWrites(env->CriticalMark);
-            memset(env->CriticalMark, 0, MaxBuffers*sizeof(int));
-            long generation = CriticalIORelease();
+            long generation = CriticalIOReleaseWithUnmark(
+                    env->CriticalMarkedBufs,
+                    env->num_critical_marked,
+                    env->CriticalMark);
+            env->num_critical_marked = 0;
             Assert(env->pinned_generation == generation);
         }
 
