@@ -27,6 +27,16 @@ public class CriticalIoPreSectionShadowTest {
     @Test
     @Timeout(value = 1, unit = TimeUnit.MINUTES)
     public void preSectionMutationsCaptureShadowPreImage() throws Exception {
+        runCase("pre_section_shadow_capture");
+    }
+
+    @Test
+    @Timeout(value = 1, unit = TimeUnit.MINUTES)
+    public void advanceBufferWaitsForWriteLock() throws Exception {
+        runCase("advance_buffer_locking");
+    }
+
+    private static void runCase(String testCase) throws Exception {
         Path repoRoot = Path.of(System.getProperty("weaver.repo.root",
                 Path.of(System.getProperty("user.dir")).toAbsolutePath().getParent().toString()));
         Path weaverEngine = repoRoot.resolve("build_test/weaver");
@@ -37,20 +47,20 @@ public class CriticalIoPreSectionShadowTest {
         Assertions.assertTrue(Files.isExecutable(initdbBin),
                 "build_test/weaver missing initdb; run: cmake --build build_test --target weaverdb");
 
-        Path datadir = Files.createTempDirectory("weaver-cio-shadow-");
+        Path datadir = Files.createTempDirectory("weaver-cio-" + testCase + "-");
         boolean failed = true;
         try {
             initdb(weaverEngine, datadir);
             ProcessBuilder pb = new ProcessBuilder(
-                    bin.toString(), "-D", datadir.toString(), "pre_section_shadow_capture");
+                    bin.toString(), "-D", datadir.toString(), testCase);
             pb.environment().put("LD_LIBRARY_PATH", libraryPath(weaverEngine));
             pb.redirectErrorStream(true);
             Process process = pb.start();
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             Assertions.assertTrue(process.waitFor(30, TimeUnit.SECONDS),
-                    "weaver_dbwriter_cio_test pre_section_shadow_capture timed out:\n" + output);
+                    "weaver_dbwriter_cio_test " + testCase + " timed out:\n" + output);
             Assertions.assertEquals(0, process.exitValue(),
-                    "weaver_dbwriter_cio_test pre_section_shadow_capture failed:\n" + output);
+                    "weaver_dbwriter_cio_test " + testCase + " failed:\n" + output);
             failed = false;
         } finally {
             if (!failed) {

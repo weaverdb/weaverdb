@@ -48,6 +48,7 @@ extern void DestroyEnv(void *env);
 extern int probe_list_buffers(const char *relname, int *buf_ids, int max_ids);
 extern long probe_copy_buffer_images(int buf_id, void *data_out, void *shadow_out);
 extern int probe_verify_advance_shadow_crc(int buf_id, long gen);
+extern int probe_test_advance_locking(int buf_id);
 
 /* Internal B-tree helpers from btree_reap_helper.c. */
 extern int test_btree_reap_empty_leaf(const char *dbname, unsigned long dbid, const char *indexname);
@@ -1668,6 +1669,54 @@ case_catalog_schema_inherit_cluster(const char *datadir)
 	return 0;
 }
 
+/*
+ * Case 17: Verify AdvanceBufferIO waits for BM_WRITELOCK before shadowing
+ * buf->data and takes the unlocked fast path when already shadowed.
+ */
+static int
+case_advance_buffer_locking(const char *datadir)
+{
+	char		vars[4096];
+	OpaqueWConn conn;
+	int			buf_ids[MAX_PROBE_BUFS];
+	int			nbufs;
+	int			rc;
+
+	if (snprintf(vars, sizeof(vars),
+				 "datadir=%s;allow_anonymous=true;disable_crc=FALSE;"
+				 "stdlog=FALSE;waittime=100;synctimeout=200;transcareful=true;",
+				 datadir) >= (int) sizeof(vars)) {
+		fprintf(stderr, "datadir too long\n");
+		return 1;
+	}
+	if (!initweaverbackend(vars)) {
+		fprintf(stderr, "initweaverbackend failed for %s\n", datadir);
+		return 1;
+	}
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_adv_t (id int4, val varchar(64))") != 0 ||
+		exec_sql(conn, "insert into cio_adv_t values (1, 'hello')") != 0 ||
+		exec_sql(conn, "select count(*) from cio_adv_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	nbufs = probe_list_buffers("cio_adv_t", buf_ids, MAX_PROBE_BUFS);
+	if (nbufs <= 0) {
+		fprintf(stderr, "advance_buffer_locking: no resident buffer for cio_adv_t\n");
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	rc = probe_test_advance_locking(buf_ids[0]);
+	WDestroyConnection(conn);
+	return rc;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1735,6 +1784,8 @@ main(int argc, char **argv)
 		rc = case_full_vacuum_compaction_and_stats(datadir);
 	else if (strcmp(test_case, "catalog_schema_inherit_cluster") == 0)
 		rc = case_catalog_schema_inherit_cluster(datadir);
+	else if (strcmp(test_case, "advance_buffer_locking") == 0)
+		rc = case_advance_buffer_locking(datadir);
 	else {
 		fprintf(stderr, "unknown test case: %s\n", test_case);
 		return 2;
