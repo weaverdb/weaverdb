@@ -237,7 +237,9 @@ ReadBuffer(Relation reln, BlockNumber blockNum) {
     }
     
     status = smgrread(reln->rd_smgr, blockNum, (char *) (bufHdr->data));
-    bufHdr->generation = -1;
+    if ( isLocalBuf ) {
+        bufHdr->generation = -1;
+    }
     
     if ( !isLocalBuf && status == SM_SUCCESS ) {
         if ( reln->rd_rel->relkind == RELKIND_INDEX ) {
@@ -283,9 +285,10 @@ ReadBuffer(Relation reln, BlockNumber blockNum) {
     
     /* copy read in data to shadow page */
     if ( !isLocalBuf ) {
-        pthread_mutex_lock(&(bufHdr->io_in_progress_lock.guard));
+        pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
         memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
-        pthread_mutex_unlock(&(bufHdr->io_in_progress_lock.guard));
+        bufHdr->generation = -1;
+        pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
     /* If anyone was waiting for IO to complete, wake them up now */
         TerminateBufferIO(iostatus,bufHdr);
     }
@@ -395,11 +398,22 @@ bool BufferPrivateCheck(Relation relation, Buffer buffer,buffer_check check) {
     buf = &(BufferDescriptors[buffer - 1]);
 
     pthread_mutex_lock(&(buf->cntx_lock.guard));
-    priv = (buf->pageaccess == 1 && cxt->PrivateRefCount[buf->buf_id] == 1);
+    priv = (buf->pageaccess == 1 &&
+            cxt->PrivateRefCount[buf->buf_id] == 1 &&
+            buf->r_locks == 0 &&
+            !(buf->locflags & BM_EXCLUSIVEMASK) &&
+            !(cxt->BufferLocks[buf->buf_id] & (BL_R_LOCK | BL_W_LOCK)));
     if ( priv ) {
-        priv = check(relation,buffer);
+        buf->w_owner = GetEnv()->eid;
+        buf->locflags |= BM_EXCLUSIVEMASK;
+        cxt->BufferLocks[buf->buf_id] |= BL_W_LOCK;
     }
     pthread_mutex_unlock(&(buf->cntx_lock.guard));
+
+    if ( priv ) {
+        priv = check(relation,buffer);
+        LockBuffer(relation, buffer, BUFFER_LOCK_UNLOCK);
+    }
     return priv;    
 }
 
@@ -1717,16 +1731,43 @@ TraceBufferFlushEnabled(void)
 
 bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
     bool shadowed = false;
+
     if (generation <= 0) {
         return false;
     }
-    pthread_mutex_lock(&(bufHdr->io_in_progress_lock.guard));
-    if (bufHdr->generation < generation) {
-        memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
-        bufHdr->generation = generation;
-        shadowed = true;
+
+    if (bufHdr->generation >= generation) {
+        return false;
     }
-    pthread_mutex_unlock(&(bufHdr->io_in_progress_lock.guard));
+
+    pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
+    if (bufHdr->generation < generation) {
+        bool caller_holds_wlock = false;
+
+        if ((bufHdr->locflags & BM_WRITELOCK) &&
+            GetEnv() != NULL && !IsDBWriter()) {
+            BufferEnv *env = buffers_global;
+            if (env != NULL && (env->BufferLocks[bufHdr->buf_id] & BL_W_LOCK)) {
+                caller_holds_wlock = true;
+            }
+        }
+
+        if (!caller_holds_wlock) {
+            while ((bufHdr->locflags & BM_WRITELOCK) &&
+                   bufHdr->generation < generation) {
+                bufHdr->r_waiting++;
+                pthread_cond_wait(&(bufHdr->cntx_lock.gate), &(bufHdr->cntx_lock.guard));
+                bufHdr->r_waiting--;
+            }
+        }
+
+        if (bufHdr->generation < generation) {
+            memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
+            bufHdr->generation = generation;
+            shadowed = true;
+        }
+    }
+    pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
 
     return shadowed;
 }

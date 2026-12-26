@@ -14,7 +14,10 @@
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 
+#include <pthread.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 int
 probe_list_buffers(const char *relname, int *buf_ids, int max_ids)
@@ -54,13 +57,13 @@ probe_copy_buffer_images(int buf_id, void *data_out, void *shadow_out)
 		return -1;
 
 	buf = &BufferDescriptors[buf_id];
-	pthread_mutex_lock(&(buf->io_in_progress_lock.guard));
+	pthread_mutex_lock(&(buf->cntx_lock.guard));
 	if (data_out != NULL)
 		memcpy(data_out, buf->data, BLCKSZ);
 	if (shadow_out != NULL)
 		memcpy(shadow_out, buf->shadow, BLCKSZ);
 	gen = buf->generation;
-	pthread_mutex_unlock(&(buf->io_in_progress_lock.guard));
+	pthread_mutex_unlock(&(buf->cntx_lock.guard));
 
 	return gen;
 }
@@ -79,4 +82,153 @@ probe_verify_advance_shadow_crc(int buf_id, long gen)
 	if (blk == NULL)
 		return 0;
 	return PageConfirmChecksum((Page) blk) ? 1 : 0;
+}
+
+typedef struct {
+	BufferDesc *buf;
+	long		gen_same;
+	long		target_gen;
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+	int			ready;
+	int			done;
+	int			rc;
+	char		err[192];
+} AdvanceLockWorker;
+
+static void *
+advance_lock_worker_main(void *arg)
+{
+	AdvanceLockWorker *w = (AdvanceLockWorker *) arg;
+	Block		blk;
+
+	/* Fast path: already-shadowed generation must not wait on BM_WRITELOCK. */
+	blk = AdvanceBufferIO(w->gen_same, w->buf, false);
+	if (blk != (Block) w->buf->shadow)
+	{
+		snprintf(w->err, sizeof(w->err), "fast-path AdvanceBufferIO returned unexpected block");
+		w->rc = 1;
+		goto done;
+	}
+
+	pthread_mutex_lock(&w->mu);
+	w->ready = 1;
+	pthread_cond_signal(&w->cv);
+	pthread_mutex_unlock(&w->mu);
+
+	/* Must wait for BM_WRITELOCK before copying buf->data -> buf->shadow. */
+	blk = AdvanceBufferIO(w->target_gen, w->buf, false);
+	if (blk != (Block) w->buf->shadow || !PageConfirmChecksum((Page) blk))
+	{
+		snprintf(w->err, sizeof(w->err), "AdvanceBufferIO failed or produced invalid checksum");
+		w->rc = 1;
+	}
+
+done:
+	pthread_mutex_lock(&w->mu);
+	w->ready = 1;
+	w->done = 1;
+	pthread_cond_broadcast(&w->cv);
+	pthread_mutex_unlock(&w->mu);
+	return NULL;
+}
+
+int
+probe_test_advance_locking(int buf_id)
+{
+	BufferDesc *buf;
+	unsigned char orig_data[BLCKSZ];
+	unsigned char orig_shadow[BLCKSZ];
+	long		orig_gen, gen_same, target_gen;
+	size_t		body_off;
+	AdvanceLockWorker w;
+	pthread_t	tid;
+	int			rc = 0;
+
+	if (buf_id < 0 || buf_id >= MaxBuffers || BufferDescriptors == NULL)
+		return 1;
+
+	buf = &BufferDescriptors[buf_id];
+	if (!ManualPin(buf, true))
+		return 1;
+
+	pthread_mutex_lock(&(buf->cntx_lock.guard));
+	while (buf->r_locks > 0 || (buf->locflags & BM_WRITELOCK))
+	{
+		buf->w_waiting++;
+		pthread_cond_wait(&(buf->cntx_lock.gate), &(buf->cntx_lock.guard));
+		buf->w_waiting--;
+	}
+	buf->locflags |= BM_WRITELOCK;
+	memcpy(orig_data, buf->data, BLCKSZ);
+	memcpy(orig_shadow, buf->shadow, BLCKSZ);
+	orig_gen = buf->generation;
+	gen_same = (orig_gen > 0) ? orig_gen : 1;
+	target_gen = gen_same + 1;
+	buf->generation = gen_same;
+	memcpy(buf->shadow, orig_data, BLCKSZ);
+	pthread_mutex_unlock(&(buf->cntx_lock.guard));
+
+	/* Simulate mid-mutation bytes while BM_WRITELOCK is held. */
+	memset(buf->data, 0x5A, BLCKSZ);
+
+	memset(&w, 0, sizeof(w));
+	w.buf = buf;
+	w.gen_same = gen_same;
+	w.target_gen = target_gen;
+	pthread_mutex_init(&w.mu, NULL);
+	pthread_cond_init(&w.cv, NULL);
+
+	if (pthread_create(&tid, NULL, advance_lock_worker_main, &w) != 0)
+		rc = 1;
+	else
+	{
+		pthread_mutex_lock(&w.mu);
+		while (!w.ready)
+			pthread_cond_wait(&w.cv, &w.mu);
+		pthread_mutex_unlock(&w.mu);
+
+		usleep(25000);
+		pthread_mutex_lock(&w.mu);
+		if (w.rc == 0 && w.done)
+		{
+			fprintf(stderr, "probe_test_advance_locking: AdvanceBufferIO did not wait for BM_WRITELOCK\n");
+			rc = 1;
+		}
+		pthread_mutex_unlock(&w.mu);
+	}
+
+	/* Restore clean page before releasing BM_WRITELOCK. */
+	memcpy(buf->data, orig_data, BLCKSZ);
+	pthread_mutex_lock(&(buf->cntx_lock.guard));
+	buf->locflags &= ~BM_WRITELOCK;
+	pthread_cond_broadcast(&(buf->cntx_lock.gate));
+	pthread_mutex_unlock(&(buf->cntx_lock.guard));
+
+	if (rc == 0 || w.ready)
+		pthread_join(tid, NULL);
+	pthread_cond_destroy(&w.cv);
+	pthread_mutex_destroy(&w.mu);
+
+	if (w.rc != 0)
+	{
+		fprintf(stderr, "probe_test_advance_locking: %s\n", w.err);
+		rc = 1;
+	}
+
+	body_off = (size_t) ((unsigned long) &((PageHeader) orig_data)->pd_linp - (unsigned long) orig_data);
+	pthread_mutex_lock(&(buf->cntx_lock.guard));
+	if (rc == 0 && (buf->generation != target_gen ||
+					memcmp(buf->shadow + body_off, orig_data + body_off, BLCKSZ - body_off) != 0))
+	{
+		fprintf(stderr, "probe_test_advance_locking: shadow captured mid-mutation sentinel (gen=%ld)\n",
+				buf->generation);
+		rc = 1;
+	}
+	memcpy(buf->shadow, orig_shadow, BLCKSZ);
+	buf->generation = orig_gen;
+	pthread_mutex_unlock(&(buf->cntx_lock.guard));
+
+	ManualUnpin(buf, true);
+	return rc;
 }
