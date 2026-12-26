@@ -53,6 +53,10 @@ extern int probe_verify_advance_shadow_crc(int buf_id, long gen);
 extern int test_btree_reap_empty_leaf(const char *dbname, unsigned long dbid, const char *indexname);
 extern int test_btree_fixroot_level(const char *dbname, unsigned long dbid, const char *indexname);
 
+/* Internal helpers from remaining_cio_helper.c. */
+extern int test_pipeline_blob_writes(const char *dbname, unsigned long dbid, const char *relname);
+extern int test_full_vacuum_rel(const char *dbname, unsigned long dbid, const char *relname);
+
 static long long
 now_ms(void)
 {
@@ -1156,6 +1160,514 @@ case_lazy_respan_blobs_small_pool(const char *datadir)
 	return 0;
 }
 
+static int
+format_vector_literal(char *buf, size_t bufsz, int dim, int seed)
+{
+	size_t pos = 0;
+	int d;
+
+	if (bufsz < 4)
+		return 1;
+	buf[pos++] = '[';
+	for (d = 0; d < dim; d++) {
+		int val = ((seed * 31 + d * 17) % 100) + 1;
+		int n = snprintf(buf + pos, bufsz - pos, "%s%d", d == 0 ? "" : ",", val);
+		if (n < 0 || (size_t) n >= bufsz - pos)
+			return 1;
+		pos += (size_t) n;
+	}
+	if (pos + 2 > bufsz)
+		return 1;
+	buf[pos++] = ']';
+	buf[pos] = '\0';
+	return 0;
+}
+
+/*
+ * Case 12 (issue #37): pgvector HNSW build, on-disk insert, and vacuum
+ * (including separate element/neighbor pages in MarkDeleted) under buffers=64.
+ */
+static int
+case_pgvector_hnsw_small_pool(const char *datadir)
+{
+	OpaqueWConn conn;
+	char *vec;
+	char *sql;
+	char out[64];
+	int i;
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	vec = (char *) malloc(16384);
+	sql = (char *) malloc(16896);
+	if (vec == NULL || sql == NULL) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (exec_sql(conn, "create table cio_hnsw_t (id int4, emb vector)") != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 120; i++) {
+		if (format_vector_literal(vec, 16384, 64, i) != 0) {
+			free(vec);
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+		snprintf(sql, 16896, "insert into cio_hnsw_t (id, emb) values (%d, '%s')", i, vec);
+		if (exec_sql(conn, sql) != 0) {
+			free(vec);
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, "create index cio_hnsw_t_idx on cio_hnsw_t using hnsw (emb vector_l2_ops) with (m = 16, ef_construction = 32)") != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 121; i <= 150; i++) {
+		if (format_vector_literal(vec, 16384, 64, i) != 0) {
+			free(vec);
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+		snprintf(sql, 16896, "insert into cio_hnsw_t (id, emb) values (%d, '%s')", i, vec);
+		if (exec_sql(conn, sql) != 0) {
+			free(vec);
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, "delete from cio_hnsw_t where id <= 60") != 0 ||
+		exec_sql(conn, "vacuum cio_hnsw_t") != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (format_vector_literal(vec, 16384, 64, 140) != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+	snprintf(sql, 16896, "select id from cio_hnsw_t order by emb <-> '%s' limit 1", vec);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || atoi(out) <= 60) {
+		fprintf(stderr, "pgvector_hnsw_small_pool: expected live id > 60, got '%s'\n", out);
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/*
+	 * 1980-dim float4 vectors (~7928 bytes) force combinedSize > HNSW_MAX_SIZE
+	 * so each element and its neighbor tuple reside on separate pages
+	 * (nbuf != buf in MarkDeleted).
+	 */
+	if (exec_sql(conn, "create table cio_hnsw_sep (id int4, emb vector)") != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 1; i <= 8; i++) {
+		if (format_vector_literal(vec, 16384, 1980, i) != 0) {
+			free(vec);
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+		snprintf(sql, 16896, "insert into cio_hnsw_sep (id, emb) values (%d, '%s')", i, vec);
+		if (exec_sql(conn, sql) != 0) {
+			free(vec);
+			free(sql);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, "create index cio_hnsw_sep_idx on cio_hnsw_sep using hnsw (emb vector_l2_ops) with (m = 16, ef_construction = 32)") != 0 ||
+		exec_sql(conn, "delete from cio_hnsw_sep where id <= 4") != 0 ||
+		exec_sql(conn, "vacuum cio_hnsw_sep") != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (format_vector_literal(vec, 16384, 1980, 7) != 0) {
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+	snprintf(sql, 16896, "select id from cio_hnsw_sep order by emb <-> '%s' limit 1", vec);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || atoi(out) <= 4) {
+		fprintf(stderr, "pgvector_hnsw_small_pool: expected separate-page live id > 4, got '%s'\n", out);
+		free(vec);
+		free(sql);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	free(vec);
+	free(sql);
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 13 (issue #37): pgvector IVFFlat build with a single list spanning >64
+ * pages (exceeding buffers=64), multi-page list headers, on-disk page append
+ * inserts, and vacuum.
+ */
+static int
+case_pgvector_ivfflat_small_pool(const char *datadir)
+{
+	OpaqueWConn conn;
+	char vec[2048];
+	char sql[2304];
+	char out[64];
+	int i;
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;sortmem=16384;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_ivf_t (id int4, emb vector)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (exec_sql(conn, "begin") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	for (i = 1; i <= 1050; i++) {
+		if (format_vector_literal(vec, sizeof(vec), 128, i) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+		snprintf(sql, sizeof(sql), "insert into cio_ivf_t (id, emb) values (%d, '%s')", i, vec);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+	if (exec_sql(conn, "commit") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* Single list spans >70 entry pages, exceeding the 64-buffer pool. */
+	if (exec_sql(conn, "create index cio_ivf_t_idx on cio_ivf_t using ivfflat (emb vector_l2_ops) with (lists = 1)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* On-disk inserts trigger ivfinsert.c list-chain walk and page append. */
+	for (i = 1051; i <= 1080; i++) {
+		if (format_vector_literal(vec, sizeof(vec), 128, i) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+		snprintf(sql, sizeof(sql), "insert into cio_ivf_t (id, emb) values (%d, '%s')", i, vec);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (exec_sql(conn, "delete from cio_ivf_t where id <= 200") != 0 ||
+		exec_sql(conn, "vacuum cio_ivf_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (format_vector_literal(vec, sizeof(vec), 128, 900) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	snprintf(sql, sizeof(sql), "select id from cio_ivf_t order by emb <-> '%s' limit 1", vec);
+	if (query_scalar(conn, sql, out, sizeof(out)) != 0 || atoi(out) <= 200) {
+		fprintf(stderr, "pgvector_ivfflat_small_pool: expected live id > 200, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* Multi-page CreateListPages with 100 list centers (~8 list pages). */
+	if (exec_sql(conn, "create index cio_ivf_t_lists_idx on cio_ivf_t using ivfflat (emb vector_l2_ops) with (lists = 100)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 14 (issue #38): Multi-chunk write_pipeline_segment_blob streaming at
+ * CriticalIO depth 0 under buffers=64.
+ */
+static int
+case_pipeline_blob_writes_small_pool(const char *datadir)
+{
+	OpaqueWConn conn;
+	char out[64];
+	unsigned long dbid;
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;blobsegments=1024;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (query_scalar(conn, "select oid from weaver_database where datname = 'template1'",
+					 out, sizeof(out)) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	dbid = strtoul(out, NULL, 10);
+
+	if (exec_sql(conn, "create table cio_pipe_t (id int4, data blob)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (test_pipeline_blob_writes("template1", dbid, "cio_pipe_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 15 (issue #39): Full VACUUM (vacuum.c) exercising vc_scanheap,
+ * vc_repair_frag tuple movement (HEAP_MOVED_IN/HEAP_MOVED_OUT), vc_vacheap,
+ * and vc_updstats (weaver_class, weaver_attribute, weaver_statistic).
+ */
+static int
+case_full_vacuum_compaction_and_stats(const char *datadir)
+{
+	OpaqueWConn conn;
+	char sql[512];
+	char pad[280];
+	char out[64];
+	unsigned long dbid;
+	int i;
+
+	memset(pad, 'V', sizeof(pad) - 1);
+	pad[sizeof(pad) - 1] = '\0';
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (query_scalar(conn, "select oid from weaver_database where datname = 'template1'",
+					 out, sizeof(out)) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	dbid = strtoul(out, NULL, 10);
+
+	if (exec_sql(conn, "create table cio_fvac_move (id int4, payload varchar(300))") != 0 ||
+		exec_sql(conn, "create table cio_fvac_reap (id int4, payload varchar(300))") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (exec_sql(conn, "begin") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	for (i = 1; i <= 200; i++) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_fvac_move (id, payload) values (%d, 'm%04d_%s')", i, i, pad);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+	for (i = 1; i <= 60; i++) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_fvac_reap (id, payload) values (%d, 'r%04d_%s')", i, i, pad);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+	if (exec_sql(conn, "commit") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/*
+	 * Delete lower-page rows in cio_fvac_move so vc_repair_frag moves live
+	 * rows from upper pages down into lower pages; delete trailing rows in
+	 * cio_fvac_reap so vc_vacheap runs without fragmentation repair.
+	 */
+	if (exec_sql(conn, "delete from cio_fvac_move where id <= 150") != 0 ||
+		exec_sql(conn, "delete from cio_fvac_reap where id > 30") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (test_full_vacuum_rel("template1", dbid, "cio_fvac_move") != 0 ||
+		test_full_vacuum_rel("template1", dbid, "cio_fvac_reap") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_fvac_move", out, sizeof(out)) != 0 ||
+		strcmp(out, "50") != 0) {
+		fprintf(stderr, "full_vacuum_compaction_and_stats: expected 50 in cio_fvac_move, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_fvac_reap", out, sizeof(out)) != 0 ||
+		strcmp(out, "30") != 0) {
+		fprintf(stderr, "full_vacuum_compaction_and_stats: expected 30 in cio_fvac_reap, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select reltuples from weaver_class where relname = 'cio_fvac_move'",
+					 out, sizeof(out)) != 0 || strcmp(out, "50") != 0) {
+		fprintf(stderr, "full_vacuum_compaction_and_stats: expected reltuples 50, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+/*
+ * Case 16 (issue #40): CREATE SCHEMA (createschema), multi-parent INHERITS
+ * (StoreCatalogInheritance -> weaver_ipl), and multi-page CLUSTER (rebuildheap)
+ * under trace_index=true and buffers=64.
+ */
+static int
+case_catalog_schema_inherit_cluster(const char *datadir)
+{
+	OpaqueWConn conn;
+	char sql[512];
+	char pad[240];
+	char out[64];
+	int i;
+
+	memset(pad, 'C', sizeof(pad) - 1);
+	pad[sizeof(pad) - 1] = '\0';
+
+	if (init_engine(datadir, "trace_index=true;waittime=50;synctimeout=50;transcareful=true;buffers=64;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	/* 1. createschema() in dbcommands.c */
+	if (exec_sql(conn, "create schema cio_s1") != 0 ||
+		exec_sql(conn, "create schema cio_s2") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	if (query_scalar(conn, "select count(*) from weaver_schema where schemaname = 'cio_s1' or schemaname = 'cio_s2'",
+					 out, sizeof(out)) != 0 || strcmp(out, "2") != 0) {
+		fprintf(stderr, "catalog_schema_inherit_cluster: expected 2 schemas, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* 2. StoreCatalogInheritance() -> weaver_ipl in creatinh.c */
+	if (exec_sql(conn, "create table cio_p1 (a int4)") != 0 ||
+		exec_sql(conn, "create table cio_p2 (b int4)") != 0 ||
+		exec_sql(conn, "create table cio_child (c int4) inherits (cio_p1, cio_p2)") != 0 ||
+		exec_sql(conn, "create table cio_grandchild (d int4) inherits (cio_child)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	if (query_scalar(conn, "select count(*) from weaver_ipl", out, sizeof(out)) != 0 ||
+		atoi(out) < 5) {
+		fprintf(stderr, "catalog_schema_inherit_cluster: expected >= 5 weaver_ipl rows, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* 3. rebuildheap() in cluster.c across multiple heap pages */
+	if (exec_sql(conn, "create table cio_clust_t (id int4, pad varchar(256))") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	if (exec_sql(conn, "begin") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	for (i = 200; i >= 1; i--) {
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_clust_t (id, pad) values (%d, 'c%04d_%s')", i, i, pad);
+		if (exec_sql(conn, sql) != 0) {
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+	if (exec_sql(conn, "commit") != 0 ||
+		exec_sql(conn, "create index cio_clust_t_idx on cio_clust_t (id)") != 0 ||
+		exec_sql(conn, "cluster cio_clust_t_idx on cio_clust_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_clust_t", out, sizeof(out)) != 0 ||
+		strcmp(out, "200") != 0) {
+		fprintf(stderr, "catalog_schema_inherit_cluster: expected 200 clustered rows, got '%s'\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+	if (query_scalar(conn, "select id from cio_clust_t where id = 1", out, sizeof(out)) != 0 ||
+		strcmp(out, "1") != 0) {
+		fprintf(stderr, "catalog_schema_inherit_cluster: lookup after cluster failed (got '%s')\n", out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1181,8 +1693,13 @@ main(int argc, char **argv)
 	}
 
 	/* Hard watchdog so a deadlock or buffer-exhaustion hang fails fast. */
-	if (strncmp(test_case, "btree_", 6) == 0 || strncmp(test_case, "lazy_respan_", 12) == 0)
-		alarm(45);
+	if (strncmp(test_case, "btree_", 6) == 0 ||
+		strncmp(test_case, "lazy_respan_", 12) == 0 ||
+		strncmp(test_case, "pgvector_", 9) == 0 ||
+		strncmp(test_case, "pipeline_", 9) == 0 ||
+		strncmp(test_case, "full_vacuum_", 12) == 0 ||
+		strncmp(test_case, "catalog_", 8) == 0)
+		alarm(60);
 	else
 		alarm(15);
 
@@ -1208,6 +1725,16 @@ main(int argc, char **argv)
 		rc = case_btree_reap_unlink(datadir);
 	else if (strcmp(test_case, "lazy_respan_blobs_small_pool") == 0)
 		rc = case_lazy_respan_blobs_small_pool(datadir);
+	else if (strcmp(test_case, "pgvector_hnsw_small_pool") == 0)
+		rc = case_pgvector_hnsw_small_pool(datadir);
+	else if (strcmp(test_case, "pgvector_ivfflat_small_pool") == 0)
+		rc = case_pgvector_ivfflat_small_pool(datadir);
+	else if (strcmp(test_case, "pipeline_blob_writes_small_pool") == 0)
+		rc = case_pipeline_blob_writes_small_pool(datadir);
+	else if (strcmp(test_case, "full_vacuum_compaction_and_stats") == 0)
+		rc = case_full_vacuum_compaction_and_stats(datadir);
+	else if (strcmp(test_case, "catalog_schema_inherit_cluster") == 0)
+		rc = case_catalog_schema_inherit_cluster(datadir);
 	else {
 		fprintf(stderr, "unknown test case: %s\n", test_case);
 		return 2;

@@ -240,6 +240,34 @@ GetNextTuple(Tuplesortstate *sortstate, TupleDesc tupdesc, TupleTableSlot *slot,
 }
 
 /*
+ * Append a new page during index build and rotate our CriticalIO section so
+ * multi-page lists or large list tables never hold an unbounded number of
+ * deferred buffers pinned at once.
+ */
+static void
+IvfflatBuildAppendPage(Relation index, Buffer *buf, Page *page,
+					   ForkNumber forkNum, bool *own_section)
+{
+	IvfflatAppendPage(index, buf, page, forkNum);
+	if (*own_section)
+	{
+		EndCriticalIO();
+		*own_section = false;
+
+		LockBuffer(index, *buf, BUFFER_LOCK_UNLOCK);
+		CHECK_FOR_INTERRUPTS();
+		LockBuffer(index, *buf, BUFFER_LOCK_EXCLUSIVE);
+
+		if (GetCriticalIODepth() == 0)
+		{
+			BeginCriticalIO();
+			*own_section = true;
+		}
+		*page = BufferGetPage(*buf);
+	}
+}
+
+/*
  * Create initial entry pages
  */
 static void
@@ -286,7 +314,7 @@ InsertTuples(Relation index, IvfflatBuildState * buildstate, ForkNumber forkNum)
 				Size		itemsz = MAXALIGN(IndexTupleSize(itup));
 
 				if (PageGetFreeSpace(page) < itemsz)
-					IvfflatAppendPage(index, &buf, &page, forkNum);
+					IvfflatBuildAppendPage(index, &buf, &page, forkNum, &own_section);
 
 				/* Add the item */
 				if (PageAddItem(page, (Item) itup, itemsz, InvalidOffsetNumber, LP_USED) == InvalidOffsetNumber)
@@ -519,7 +547,7 @@ CreateListPages(Relation index, VectorArray centers, int lists,
 
 		/* Ensure free space */
 		if (PageGetFreeSpace(page) < listSize)
-			IvfflatAppendPage(index, &buf, &page, forkNum);
+			IvfflatBuildAppendPage(index, &buf, &page, forkNum, &own_section);
 
 		/* Add the item */
 		offno = PageAddItem(page, (Item) list, listSize, InvalidOffsetNumber, LP_USED);

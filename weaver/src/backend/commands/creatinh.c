@@ -635,7 +635,15 @@ again:
 
 		tuple = heap_formtuple(desc, datum, nullarr);
 
-		heap_insert(relation, tuple);
+		{
+			bool		own_section = (GetCriticalIODepth() == 0);
+
+			if (own_section)
+				BeginCriticalIO();
+			heap_insert(relation, tuple);
+			if (own_section)
+				EndCriticalIO();
+		}
 		heap_freetuple(tuple);
 
 		seqNumber += 1;

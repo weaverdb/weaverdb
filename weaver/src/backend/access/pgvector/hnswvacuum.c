@@ -309,12 +309,12 @@ RepairGraphElement(HnswVacuumState * vacuumstate, HnswElement element, HnswEleme
 
 		/* Commit neighbor page via WriteBuffer */
 		HnswWriteBuffer(index, buf);
-
-		/* Update neighbors */
-		HnswUpdateNeighborsOnDisk(index, support, element, m, true, false);
 		if (own_section)
 			EndCriticalIO();
 	}
+
+	/* Update neighbors (each page framed by UpdateNeighborOnDisk at depth 0) */
+	HnswUpdateNeighborsOnDisk(index, support, element, m, true, false);
 }
 
 /*
@@ -559,8 +559,6 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 		Page		page;
 		OffsetNumber offno;
 		OffsetNumber maxoffno;
-		bool		pageUpdated = false;
-		bool		own_section = false;
 
 		vacuum_delay_point();
 
@@ -593,6 +591,7 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 			Page		npage;
 			BlockNumber neighborPage;
 			OffsetNumber neighborOffno;
+			bool		own_section;
 
 			if (!ItemIdIsUsed(eitemid))
 				continue;
@@ -645,14 +644,17 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 
 			ntup = (HnswNeighborTuple) PageGetItem(npage, PageGetItemId(npage, neighborOffno));
 
-			if (!pageUpdated)
-			{
-				if (GetCriticalIODepth() == 0)
-				{
-					BeginCriticalIO();
-					own_section = true;
-				}
-			}
+			/*
+			 * Frame this element + its neighbor page in one tight 1-2 page
+			 * CriticalIO unit after acquiring nbuf's lock. BeginCriticalIO()
+			 * shadows both pinned buffers before mutation, and writing both
+			 * nbuf (when separate) and buf via WriteNoReleaseBuffer binds
+			 * their matching version increments into a single write group
+			 * without deferring unbounded neighbor buffers across the loop.
+			 */
+			own_section = (GetCriticalIODepth() == 0);
+			if (own_section)
+				BeginCriticalIO();
 
 			/* Overwrite element */
 			/* Use memset instead of MemSet to keep clang-tidy happy */
@@ -676,11 +678,12 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 			 * PageIndexTupleOverwrite
 			 */
 
-			/* Commit neighbor page when it is a separate buffer */
+			/* Commit neighbor page (when separate) and element page together */
 			if (nbuf != buf)
 				HnswWriteBuffer(index, nbuf);
-
-			pageUpdated = true;
+			WriteNoReleaseBuffer(index, buf);
+			if (own_section)
+				EndCriticalIO();
 
 			/* Set to first free page */
 			if (!BlockNumberIsValid(insertPage))
@@ -694,17 +697,10 @@ MarkDeleted(HnswVacuumState * vacuumstate)
 										 HnswPageGetOpaque(page)->nextblkno);
 
 		/*
-		 * Persist in-place deleted marks. UnlockReleaseBuffer alone would
-		 * drop updates on eviction; HnswWriteBuffer schedules the write.
+		 * Every modified state of buf was already scheduled via
+		 * WriteNoReleaseBuffer inside its CriticalIO unit above.
 		 */
-		if (pageUpdated)
-		{
-			HnswWriteBuffer(index, buf);
-			if (own_section)
-				EndCriticalIO();
-		}
-		else
-			UnlockReleaseBuffer(buf);
+		UnlockReleaseBuffer(buf);
 	}
 
 	/* Update insert page last, after everything has been marked as deleted */

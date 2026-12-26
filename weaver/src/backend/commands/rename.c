@@ -264,7 +264,11 @@ renamerel(const char *oldrelname, const char *newrelname)
 	 * Note: we rely on shared cache invalidation message to make other
 	 * backends close and re-open the files.
 	 */
-	smgrclose(targetrelation->rd_smgr);
+	if (targetrelation->rd_smgr != NULL)
+	{
+		smgrclose(targetrelation->rd_smgr);
+		targetrelation->rd_smgr = NULL;
+	}
 
 	/*
 	 * Close rel, but keep exclusive lock!

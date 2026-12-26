@@ -215,8 +215,16 @@ createschema(const char *schemaname,int encoding)
 	/*
 	 * Update table
 	 */
-	heap_insert(schema_relation, tuple);
-		
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
+
+		if (own_section)
+			BeginCriticalIO();
+		heap_insert(schema_relation, tuple);
+		if (own_section)
+			EndCriticalIO();
+	}
+
         heap_close(schema_relation,NoLock);
 
 	if ((errno = mkdir(buf, S_IRWXU)) != 0) {

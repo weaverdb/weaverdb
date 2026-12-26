@@ -167,6 +167,7 @@ AddElementOnDisk(Relation index, HnswElement e, int m, BlockNumber insertPage, B
 	BlockNumber newInsertPage = InvalidBlockNumber;
 	uint8		tupleVersion;
 	char	   *base = NULL;
+	bool		own_section = false;
 
 	/* Calculate sizes */
 	etupSize = HNSW_ELEMENT_TUPLE_SIZE(VARSIZE_ANY(HnswPtrAccess(base, e->value)));
@@ -224,6 +225,11 @@ AddElementOnDisk(Relation index, HnswElement e, int m, BlockNumber insertPage, B
 		/* Skip if both tuples can fit on the same page */
 		if (combinedSize > maxSize && PageGetFreeSpace(page) >= etupSize && !BlockNumberIsValid(HnswPageGetOpaque(page)->nextblkno))
 		{
+			if (GetCriticalIODepth() == 0)
+			{
+				BeginCriticalIO();
+				own_section = true;
+			}
 			HnswInsertAppendPage(index, &nbuf, &npage, page);
 			break;
 		}
@@ -240,6 +246,12 @@ AddElementOnDisk(Relation index, HnswElement e, int m, BlockNumber insertPage, B
 		{
 			Buffer		newbuf;
 			Page		newpage;
+
+			if (GetCriticalIODepth() == 0)
+			{
+				BeginCriticalIO();
+				own_section = true;
+			}
 
 			HnswInsertAppendPage(index, &newbuf, &newpage, page);
 
@@ -261,6 +273,12 @@ AddElementOnDisk(Relation index, HnswElement e, int m, BlockNumber insertPage, B
 
 			break;
 		}
+	}
+
+	if (!own_section && GetCriticalIODepth() == 0)
+	{
+		BeginCriticalIO();
+		own_section = true;
 	}
 
 	e->blkno = BufferGetBlockNumber(buf);
@@ -310,6 +328,8 @@ AddElementOnDisk(Relation index, HnswElement e, int m, BlockNumber insertPage, B
         if (nbuf != buf) {
                 HnswWriteBuffer(index, nbuf);
         }
+	if (own_section)
+		EndCriticalIO();
 
 	/* Update the insert page */
 	if (BlockNumberIsValid(newInsertPage) && newInsertPage != insertPage)
@@ -491,13 +511,19 @@ UpdateNeighborOnDisk(HnswElement element, HnswElement newElement, int idx, int m
 	/* Make robust to issues */
 	if (idx >= 0 && idx < ntup->count)
 	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 		ItemPointer indextid = &ntup->indextids[idx];
+
+		if (own_section)
+			BeginCriticalIO();
 
 		/* Update neighbor on the buffer */
 		ItemPointerSet(indextid, newElement->blkno, newElement->offno);
 
 		/* Commit */
 		HnswWriteBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
 	}
 	else
 	{
@@ -578,11 +604,20 @@ AddDuplicateOnDisk(Relation index, HnswElement element, HnswElement dup)
 		return false;
 	}
 
-	/* Add heap TID, modifying the tuple on the page directly */
-	etup->heaptids[i] = element->heaptids[0];
+	{
+		bool		own_section = (GetCriticalIODepth() == 0);
 
-	/* Commit */
-	HnswWriteBuffer(index, buf);
+		if (own_section)
+			BeginCriticalIO();
+
+		/* Add heap TID, modifying the tuple on the page directly */
+		etup->heaptids[i] = element->heaptids[0];
+
+		/* Commit */
+		HnswWriteBuffer(index, buf);
+		if (own_section)
+			EndCriticalIO();
+	}
 
 	return true;
 }
@@ -690,16 +725,14 @@ HnswInsertTupleOnDisk(Relation index, HnswSupport * support, Datum value, ItemPo
 	/* Find neighbors for element */
 	HnswFindElementNeighbors(base, element, entryPoint, index, support, m, efConstruction, false);
 
-	/* Update graph on disk */
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
-		UpdateGraphOnDisk(index, support, element, m, entryPoint);
-		if (own_section)
-			EndCriticalIO();
-	}
+	/*
+	 * Update graph on disk. Normal DML runs inside the executor's CriticalIO
+	 * section (depth 1); depth-0 callers (on-disk build spillover) frame each
+	 * bounded write unit inside AddElementOnDisk (<=3 pages),
+	 * UpdateNeighborOnDisk (1 page), AddDuplicateOnDisk (1 page), and
+	 * HnswUpdateMetaPage (1 page).
+	 */
+	UpdateGraphOnDisk(index, support, element, m, entryPoint);
 
 	/* Release lock */
 	UnlockPage(index, HNSW_UPDATE_LOCK, lockmode);

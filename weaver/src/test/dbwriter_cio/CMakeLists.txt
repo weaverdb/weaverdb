@@ -10,6 +10,7 @@ add_executable(weaver_dbwriter_cio_test
 	dbwriter_cio_test.c
 	shadow_probe.c
 	btree_reap_helper.c
+	remaining_cio_helper.c
 )
 
 target_link_libraries(weaver_dbwriter_cio_test PRIVATE
