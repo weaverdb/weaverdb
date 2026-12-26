@@ -1017,6 +1017,30 @@ long CriticalIORelease() {
     return generation;
 }
 
+long CriticalIOReleaseWithUnmark(const int *buf_ids, int num_bufs, int *criticals) {
+    WriteGroup     cart = GetCurrentWriteGroup(false);
+    /*  this is the generation currently being written so -1 */
+    long generation = cart->generation - 1;
+    for (int i = 0; i < num_bufs; i++) {
+        int x = buf_ids[i];
+        int count = criticals[x];
+        if (count > 0) {
+            Assert(cart->buffers[x]);
+            cart->defers[x] -= count;
+            criticals[x] = 0;
+        }
+    }
+    Assert(cart->cioHolds > 0);
+    cart->cioHolds -= 1;
+    if (cart->cioHolds == 0 && cart->waiting_cio) {
+        if (pthread_cond_signal(&cart->gate) != 0) {
+            elog(WARN, "[DBWriter]problem waking db writer");
+        }
+    }
+    UnlockWriteGroup(cart);
+    return generation;
+}
+
 long RegisterBufferWrite(BufferDesc * bufHdr, bool defer, bool release) {
     WriteGroup     cart = GetCurrentWriteGroup(false);
     long generation = cart->generation;
