@@ -32,6 +32,7 @@
 #include "commands/cluster.h"
 #include "commands/rename.h"
 #include "optimizer/internal.h"
+#include "storage/bufmgr.h"
 #include "utils/builtins.h"
 #include "utils/syscache.h"
 
@@ -330,7 +331,15 @@ rebuildheap(Oid OIDNewHeap, Oid OIDOldHeap, Oid OIDOldIndex)
 			HeapTuple	copiedTuple = heap_copytuple(&LocalHeapTuple);
 
 			ReleaseBuffer(LocalOldHeap, LocalBuffer);
-			heap_insert(LocalNewHeap, copiedTuple);
+			{
+				bool		own_section = (GetCriticalIODepth() == 0);
+
+				if (own_section)
+					BeginCriticalIO();
+				heap_insert(LocalNewHeap, copiedTuple);
+				if (own_section)
+					EndCriticalIO();
+			}
 			heap_freetuple(copiedTuple);
 		}
 	}

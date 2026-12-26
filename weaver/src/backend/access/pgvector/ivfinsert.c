@@ -133,14 +133,16 @@ InsertTuple(Relation index, Datum *values, bool *isnull, ItemPointer heap_tid)
 	Assert(itemsz <= BLCKSZ - MAXALIGN(SizeOfPageHeaderData) - MAXALIGN(sizeof(IvfflatPageOpaqueData)) - sizeof(ItemIdData));
 
 	{
-		bool		own_section = (GetCriticalIODepth() == 0);
-
-		if (own_section)
-			BeginCriticalIO();
+		bool		own_section = false;
 
 		/* No list insert page yet: allocate one. */
 		if (!BlockNumberIsValid(insertPage))
 		{
+			if (GetCriticalIODepth() == 0)
+			{
+				BeginCriticalIO();
+				own_section = true;
+			}
 			LockRelationForExtension(index, ExclusiveLock);
 			buf = IvfflatNewBuffer(index, MAIN_FORKNUM);
 			UnlockRelationForExtension(index, ExclusiveLock);
@@ -159,10 +161,24 @@ InsertTuple(Relation index, Datum *values, bool *isnull, ItemPointer heap_tid)
 			page = BufferGetPage(buf);
 			if (PageIsNew(page) || PageChecksumIsInit(page) ||
 				IvfflatPageGetOpaque(page)->page_id != IVFFLAT_PAGE_ID)
+			{
+				if (!own_section && GetCriticalIODepth() == 0)
+				{
+					BeginCriticalIO();
+					own_section = true;
+				}
 				IvfflatInitPage(buf, page);
+			}
 
 			if (PageGetFreeSpace(page) >= itemsz)
+			{
+				if (!own_section && GetCriticalIODepth() == 0)
+				{
+					BeginCriticalIO();
+					own_section = true;
+				}
 				break;
+			}
 
 			insertPage = PgvectorSafeNextBlkno(index, BufferGetBlockNumber(buf),
 											  IvfflatPageGetOpaque(page)->nextblkno);
@@ -177,6 +193,12 @@ InsertTuple(Relation index, Datum *values, bool *isnull, ItemPointer heap_tid)
 			{
 				Buffer		newbuf;
 				Page		newpage;
+
+				if (!own_section && GetCriticalIODepth() == 0)
+				{
+					BeginCriticalIO();
+					own_section = true;
+				}
 
 				/* Add a new page */
 				LockRelationForExtension(index, ExclusiveLock);

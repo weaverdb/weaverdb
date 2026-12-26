@@ -458,11 +458,11 @@ read_pipeline_segment_blob(Datum pointer, char* target,int * length, int limit) 
     return data_avail;
 }
 
+static bool store_blob_segments_linked(Relation rel, bytea * data, ItemPointer start, ItemPointer end, ItemPointer prev_tail);
+
 bool
 write_pipeline_segment_blob(Datum pointer, bytea * data)
 {
-    HeapTupleData tp;
-    segment_header*  seg;
     ItemPointerData start,end;
     bytea*  send = NULL;
     
@@ -502,29 +502,8 @@ write_pipeline_segment_blob(Datum pointer, bytea * data)
 /* start the blob segment by breaking it up into sections 
 * and storing to disk.  Record the start and the end pointers 
 * to the pipeline */
-    if ( store_blob_segments(rel,data,&start,&end) ) {
-    /* if the tail is valid, open it up and append the 
-     * just added section */
+    if ( store_blob_segments_linked(rel,data,&start,&end,&header->tail_pointer) ) {
         if ( ItemPointerIsValid(&header->tail_pointer) ) {
-            Buffer buffer = InvalidBuffer;
-
-            tp.t_self = header->tail_pointer;
-            tp.t_info = 0;
-            buffer = RelationGetHeapTuple(rel,&tp);
-
-            if ( !BufferIsValid(buffer) ) {
-                blob_log(rel,"bad tail pointer blk: %ld offset: %d",
-                    ItemPointerGetBlockNumber(&header->tail_pointer),ItemPointerGetOffsetNumber(&header->tail_pointer));
-                elog(ERROR,"writing stream");
-            }
-            
-            LockHeapTuple(rel,buffer,&tp,TUPLE_LOCK_WRITE);
-            seg = (segment_header*) GETSTRUCT(&tp);
-            ItemPointerCopy(&start,&seg->forward);
-            LockHeapTuple(rel,buffer,&tp,TUPLE_LOCK_UNLOCK);
-
-            WriteBuffer(rel, buffer);
-
             ItemPointerCopy(&end,&header->tail_pointer);
         } else {
      /* the head and tail are invalid so 
@@ -543,8 +522,8 @@ write_pipeline_segment_blob(Datum pointer, bytea * data)
     return true;
 }
 
-bool
-store_blob_segments(Relation rel, bytea * data, ItemPointer start, ItemPointer end)
+static bool
+store_blob_segments_linked(Relation rel, bytea * data, ItemPointer start, ItemPointer end, ItemPointer prev_tail)
 {
 	blob_segment    map;
 	char           *raw;
@@ -595,7 +574,22 @@ store_blob_segments(Relation rel, bytea * data, ItemPointer start, ItemPointer e
 	ItemPointerSetInvalid(start);
 	ItemPointerSetInvalid(end);
         
-        for (; counter >= 0; counter--) {   
+        /*
+         * Write segments tail-to-head so every forward pointer targets an
+         * already-written segment. At CriticalIO depth 0 (pipelined blob
+         * streaming / vacuum respan), frame each segment in a tight 1-page
+         * unit so large chunks never exhaust the buffer pool with deferred
+         * pins, and bind segment 0 together with prev_tail->forward in one
+         * 2-page CriticalIO unit so the chain link and its target share a
+         * write group and prev_tail is shadowed before mutation (issue #38).
+         */
+        for (; counter >= 0; counter--) {
+            bool link_prev_tail = (counter == 0 && prev_tail != NULL && ItemPointerIsValid(prev_tail));
+            bool own_section = (GetCriticalIODepth() == 0);
+
+            if (own_section)
+                BeginCriticalIO();
+
             ItemPointerCopy(&link, &map[counter].seg_next);     
             HeapTuple       tuple = store_segment(rel, &map[counter], storage[counter]);
 /*  the first section saved is actually the tail of the blob */
@@ -604,6 +598,32 @@ store_blob_segments(Relation rel, bytea * data, ItemPointer start, ItemPointer e
             ItemPointerCopy(&tuple->t_self, &link);
             limit = ItemPointerGetBlockNumber(&link);
             heap_freetuple(tuple);
+
+            if (link_prev_tail) {
+                HeapTupleData tp;
+                segment_header *seg;
+                Buffer buffer = InvalidBuffer;
+
+                tp.t_self = *prev_tail;
+                tp.t_info = 0;
+                buffer = RelationGetHeapTuple(rel, &tp);
+
+                if ( !BufferIsValid(buffer) ) {
+                    blob_log(rel,"bad tail pointer blk: %ld offset: %d",
+                        ItemPointerGetBlockNumber(prev_tail),ItemPointerGetOffsetNumber(prev_tail));
+                    elog(ERROR,"writing stream");
+                }
+
+                LockHeapTuple(rel,buffer,&tp,TUPLE_LOCK_WRITE);
+                seg = (segment_header*) GETSTRUCT(&tp);
+                ItemPointerCopy(&link,&seg->forward);
+                LockHeapTuple(rel,buffer,&tp,TUPLE_LOCK_UNLOCK);
+
+                WriteBuffer(rel, buffer);
+            }
+
+            if (own_section)
+                EndCriticalIO();
 	}
   /* save the head of the blob to the start reference */
         ItemPointerCopy(&link, start);
@@ -612,6 +632,12 @@ store_blob_segments(Relation rel, bytea * data, ItemPointer start, ItemPointer e
 	pfree(map);
 
 	return TRUE;
+}
+
+bool
+store_blob_segments(Relation rel, bytea * data, ItemPointer start, ItemPointer end)
+{
+        return store_blob_segments_linked(rel, data, start, end, NULL);
 }
 
 Datum

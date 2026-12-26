@@ -31,34 +31,34 @@ public class CriticalIoBtreeRespanTest {
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
     public void btreeEmptyUniqueRootFramesRootAndMeta() throws Exception {
-        runCase("btree_empty_unique_root", false);
+        runCase("btree_empty_unique_root");
     }
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
     public void btreeSlowBuildSmallPoolNoTornCartOrBufferExhaustion() throws Exception {
-        runCase("btree_slow_build_small_pool", false);
+        runCase("btree_slow_build_small_pool");
     }
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
     public void btreeDeferredQueueSmallPoolNoTornCartOrBufferExhaustion() throws Exception {
-        runCase("btree_deferred_queue_small_pool", false);
+        runCase("btree_deferred_queue_small_pool");
     }
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
     public void btreeReapUnlinkAndFixrootFramedAtDepthZero() throws Exception {
-        runCase("btree_reap_unlink", false);
+        runCase("btree_reap_unlink");
     }
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
     public void lazyRespanBlobsSmallPoolStaysPairedAndBounded() throws Exception {
-        runCase("lazy_respan_blobs_small_pool", true);
+        runCase("lazy_respan_blobs_small_pool");
     }
 
-    private static void runCase(String testCase, boolean allowPipelineBlobDepth0) throws Exception {
+    private static void runCase(String testCase) throws Exception {
         Path repoRoot = Path.of(System.getProperty("weaver.repo.root",
                 Path.of(System.getProperty("user.dir")).toAbsolutePath().getParent().toString()));
         Path weaverEngine = repoRoot.resolve("build_test/weaver");
@@ -84,7 +84,7 @@ public class CriticalIoBtreeRespanTest {
                     "weaver_dbwriter_cio_test " + testCase + " failed:\n" + output);
             Assertions.assertFalse(output.contains("TORN_CART"),
                     "TORN_CART observed in " + testCase + ":\n" + output);
-            assertNoUnexpectedCriticalIoWarnings(testCase, output, allowPipelineBlobDepth0);
+            assertNoUnexpectedCriticalIoWarnings(testCase, output);
             failed = false;
         } finally {
             if (!failed) {
@@ -95,17 +95,9 @@ public class CriticalIoBtreeRespanTest {
         }
     }
 
-    private static void assertNoUnexpectedCriticalIoWarnings(
-            String testCase, String output, boolean allowPipelineBlobDepth0) {
+    private static void assertNoUnexpectedCriticalIoWarnings(String testCase, String output) {
         for (String line : output.split("\n")) {
             if (!line.contains("CriticalIO depth")) {
-                continue;
-            }
-            /*
-             * Pipelined blob segment writes in write_pipeline_segment_blob
-             * are tracked separately under issue #38.
-             */
-            if (allowPipelineBlobDepth0 && line.contains("writing cio_blob_t")) {
                 continue;
             }
             Assertions.fail("Unexpected CriticalIO warning in " + testCase + ": " + line);
