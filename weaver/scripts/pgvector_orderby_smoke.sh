@@ -217,6 +217,55 @@ else
   failures=$((failures + 1))
 fi
 
+echo "--- DESC and multi-key ORDER BY must not use ASC-only ANN scan ---"
+
+out=$(run_session \
+  "set enable_seqscan = off;" \
+  "explain select id from pv_ob order by emb <-> '[1,0,0]' desc limit 2;")
+if echo "$out" | grep -q 'Sort' && ! echo "$out" | grep -q 'Index Scan'; then
+  echo "OK: EXPLAIN avoids ANN Index Scan for L2 ORDER BY DESC"
+else
+  echo "FAIL: EXPLAIN should use Sort (not ANN Index Scan) for L2 ORDER BY DESC" >&2
+  echo "$out" >&2
+  failures=$((failures + 1))
+fi
+
+out=$(run_session \
+  "set enable_seqscan = off;" \
+  "select id from pv_ob order by emb <-> '[1,0,0]' desc limit 1;")
+assert_ids "L2 ORDER BY DESC with enable_seqscan=off returns furthest (id=4)" "$out" 4
+
+out=$(run_session \
+  "set enable_seqscan = off;" \
+  "select id from pv_cos order by emb <=> '[1,0,0]' desc limit 2;")
+got=$(ids_from_output "$out")
+first=$(echo "$got" | sed -n '1p')
+second=$(echo "$got" | sed -n '2p')
+if [[ ( "$first" == "2" || "$first" == "3" ) && ( "$second" == "2" || "$second" == "3" ) && "$first" != "$second" ]]; then
+  echo "OK: cosine ORDER BY DESC returns orthogonal tie {2,3}"
+else
+  echo "FAIL: cosine ORDER BY DESC (got: $(echo "$got" | tr '\n' ' '))" >&2
+  failures=$((failures + 1))
+fi
+
+out=$(run_session \
+  "set enable_seqscan = off;" \
+  "select id from pv_ip order by emb <#> '[1,0,0]' desc limit 2;")
+got=$(ids_from_output "$out")
+first=$(echo "$got" | sed -n '1p')
+second=$(echo "$got" | sed -n '2p')
+if [[ ( "$first" == "2" || "$first" == "3" ) && ( "$second" == "2" || "$second" == "3" ) && "$first" != "$second" ]]; then
+  echo "OK: inner product ORDER BY DESC returns orthogonal tie {2,3}"
+else
+  echo "FAIL: inner product ORDER BY DESC (got: $(echo "$got" | tr '\n' ' '))" >&2
+  failures=$((failures + 1))
+fi
+
+out=$(run_session \
+  "set enable_seqscan = off;" \
+  "select id from pv_ob order by emb <-> '[1,0,0]', id desc limit 3;")
+assert_ids "multi-key ORDER BY preserves tie-breaker id DESC (1, 3, 2)" "$out" 1 3 2
+
 echo "--- medium-scale recall (200 points on a line) ---"
 
 # Build insert batch for ids 0..199 with emb = [id, 0]

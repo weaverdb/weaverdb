@@ -500,10 +500,10 @@ build_index_pathkeys(Query *root,
 	 */
 	if (index->relam == IVFFLAT_AM_OID || index->relam == HNSW_AM_OID)
 	{
-		if (ScanDirectionIsNoMovement(scandir))
+		if (!ScanDirectionIsForward(scandir))
 			return NIL;
 		if (pgvector_index_useful_for_ordering(root, rel, index))
-			return root->query_pathkeys;
+			return lcons(lfirst(root->query_pathkeys), NIL);
 		return NIL;
 	}
 

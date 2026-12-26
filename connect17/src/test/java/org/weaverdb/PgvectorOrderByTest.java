@@ -110,6 +110,30 @@ public class PgvectorOrderByTest {
                 "select id from pv_jni_ob order by emb <-> '[1,0,0]' limit 2 offset 1", 2, 3);
     }
 
+    @Test
+    @Order(10)
+    public void orderByL2DistanceDescWithIndexes() throws Exception {
+        try (DBReference conn = DBReferenceManager.connect("template1")) {
+            exec(conn, "set enable_seqscan = off");
+            List<Integer> got = new ArrayList<>();
+            try (Statement s = conn.statement(
+                    "select id from pv_jni_ob order by emb <-> '[1,0,0]' desc limit 1")) {
+                Output<Integer> out = s.linkOutput(1, Integer.class);
+                s.execute();
+                while (s.fetch()) {
+                    Integer v = out.get();
+                    if (v != null) {
+                        got.add(v);
+                    }
+                }
+            } finally {
+                exec(conn, "set enable_seqscan = on");
+            }
+            Assertions.assertEquals(List.of(4), got,
+                    "ORDER BY <-> DESC must return furthest vector (id=4), not nearest");
+        }
+    }
+
     private static void assertIds(String sql, int... expected) throws Exception {
         List<Integer> got = queryIntColumn(sql, 1);
         Assertions.assertEquals(expected.length, got.size(), "row count for: " + sql);
