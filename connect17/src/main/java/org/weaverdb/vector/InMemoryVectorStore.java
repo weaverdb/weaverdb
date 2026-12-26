@@ -33,7 +33,8 @@ public class InMemoryVectorStore implements VectorStore {
 
     public InMemoryVectorStore(DistanceStrategy strategy) {
         this.strategy = Objects.requireNonNull(strategy);
-        this.distanceFunction = strategy.function;
+        this.distanceFunction = Objects.requireNonNull(strategy.function,
+                "DistanceStrategy.CUSTOM requires a DistanceFunction");
     }
 
     /** Advanced constructor if you want to supply a custom distance function. */
@@ -54,28 +55,45 @@ public class InMemoryVectorStore implements VectorStore {
 
     @Override
     public List<VectorMatch> search(Vector query, int topK) {
-        return searchInternal(query, topK, Double.NEGATIVE_INFINITY);
+        return searchInternal(query, topK, Double.POSITIVE_INFINITY);
     }
 
     @Override
     public List<VectorMatch> search(Vector query, int topK, double minSimilarity) {
-        // Convert similarity threshold to the distance function being used.
-        double threshold = (strategy == DistanceStrategy.COSINE_DISTANCE)
-                ? (1.0 - minSimilarity)
-                : Double.NEGATIVE_INFINITY;
+        // Convert minimum similarity threshold to maximum allowed distance.
+        double threshold;
+        switch (strategy) {
+            case COSINE_DISTANCE:
+                threshold = 1.0 - minSimilarity;
+                break;
+            case INNER_PRODUCT:
+                threshold = -minSimilarity;
+                break;
+            default:
+                threshold = Double.POSITIVE_INFINITY;
+                break;
+        }
         return searchInternal(query, topK, threshold);
     }
 
     private List<VectorMatch> searchInternal(Vector query, int topK, double maxDistance) {
+        Objects.requireNonNull(query, "query");
+        if (topK <= 0) {
+            return Collections.emptyList();
+        }
+
+        // Max-heap by distance so the worst candidate currently in top-K is at the head.
         PriorityQueue<VectorMatch> best = new PriorityQueue<>(
-                Math.max(1, topK + 1),
+                topK + 1,
                 Comparator.comparingDouble(VectorMatch::distance).reversed()
         );
 
         for (Map.Entry<String, Entry> e : vectors.entrySet()) {
             double dist = distanceFunction.distance(query, e.getValue().vector);
-            if (dist <= maxDistance) continue;
-            if (topK > 0 && best.size() == topK && dist > best.peek().distance()) {
+            if (Double.isNaN(dist) || dist > maxDistance) {
+                continue;
+            }
+            if (best.size() == topK && dist >= best.peek().distance()) {
                 continue;
             }
 
@@ -93,8 +111,11 @@ public class InMemoryVectorStore implements VectorStore {
             }
         }
 
-        List<VectorMatch> results = new ArrayList<>(best);
-        Collections.reverse(results); // best first
+        List<VectorMatch> results = new ArrayList<>(best.size());
+        while (!best.isEmpty()) {
+            results.add(best.poll());
+        }
+        Collections.reverse(results); // best (smallest distance) first
         return results;
     }
 
@@ -102,6 +123,7 @@ public class InMemoryVectorStore implements VectorStore {
         switch (strategy) {
             case SQUARED_EUCLIDEAN:
             case EUCLIDEAN:
+            case INNER_PRODUCT:
                 return -distance;
             case COSINE_DISTANCE:
                 return 1.0 - distance;
@@ -143,7 +165,7 @@ public class InMemoryVectorStore implements VectorStore {
         SQUARED_EUCLIDEAN(VectorFunctions::squaredEuclidean),
         EUCLIDEAN(VectorFunctions::euclidean),
         COSINE_DISTANCE(VectorFunctions::cosineDistance),
-        INNER_PRODUCT(VectorFunctions::innerProduct),
+        INNER_PRODUCT((a, b) -> -VectorFunctions.innerProduct(a, b)),
         CUSTOM(null); // used when supplying a completely custom function
 
         final DistanceFunction function;

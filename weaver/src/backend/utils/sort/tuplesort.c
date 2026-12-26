@@ -1796,7 +1796,6 @@ comparetup_heap(Tuplesortstate *state, const void *a, const void *b)
 					rattr;
 		bool		isnull1,
 					isnull2;
-		int			result;
 
 		lattr = HeapGetAttr(ltup, attno, tupDesc, &isnull1);
                 if ( tupDesc->attrs[attno-1]->attstorage == 'e' && !isnull1 && ISINDIRECT(lattr) ) 
@@ -1815,17 +1814,17 @@ comparetup_heap(Tuplesortstate *state, const void *a, const void *b)
 			return -1;
 		else if (scanKey->sk_flags & SK_COMMUTE)
 		{
-			if (!(result = -DatumGetInt32((*fmgr_faddr_2(&scanKey->sk_func)) (rattr, lattr))))
-				result = DatumGetInt32((*fmgr_faddr_2(&scanKey->sk_func)) (lattr, rattr));
-			if (result)
-				return result;
+			if (DatumGetChar((*fmgr_faddr_2(&scanKey->sk_func)) (rattr, lattr)))
+				return -1;
+			if (DatumGetChar((*fmgr_faddr_2(&scanKey->sk_func)) (lattr, rattr)))
+				return 1;
 		}
 		else
 		{
-			if (!(result = -DatumGetInt32((*fmgr_faddr_2(&scanKey->sk_func)) (lattr, rattr))))
-				result = DatumGetInt32((*fmgr_faddr_2(&scanKey->sk_func)) (rattr, lattr));
-			if (result)
-				return result;
+			if (DatumGetChar((*fmgr_faddr_2(&scanKey->sk_func)) (lattr, rattr)))
+				return -1;
+			if (DatumGetChar((*fmgr_faddr_2(&scanKey->sk_func)) (rattr, lattr)))
+				return 1;
 		}
 	}
 
@@ -2060,11 +2059,11 @@ comparetup_datum(Tuplesortstate *state, const void *a, const void *b)
 		return -1;
 	else
 	{
-		int			result;
-
-		if (!(result = -DatumGetInt32((*fmgr_faddr_2(&state->sortOpFn)) (ltup->val,rtup->val))))
-			result = DatumGetInt32((*fmgr_faddr_2(&state->sortOpFn)) (rtup->val,ltup->val));
-		return result;
+		if (DatumGetChar((*fmgr_faddr_2(&state->sortOpFn)) (ltup->val, rtup->val)))
+			return -1;
+		if (DatumGetChar((*fmgr_faddr_2(&state->sortOpFn)) (rtup->val, ltup->val)))
+			return 1;
+		return 0;
 	}
 }
 

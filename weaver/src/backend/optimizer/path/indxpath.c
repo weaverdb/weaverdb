@@ -923,12 +923,16 @@ pgvector_index_useful_for_ordering(Query *root,
 	List	   *sublist;
 	PathKeyItem *pki;
 	Expr	   *expr;
-	Oper	   *oper;
+	Oper	   *opnode;
 	List	   *arglist;
+	Oid			restype;
+	Operator	asc_op;
 
 	if (index->relam != IVFFLAT_AM_OID && index->relam != HNSW_AM_OID)
 		return false;
-	if (root->query_pathkeys == NIL)
+	if (root->sortClause == NIL || root->query_pathkeys == NIL)
+		return false;
+	if (length(root->query_pathkeys) != 1)
 		return false;
 	if (!index->ordering || index->ordering[0] == InvalidOid)
 		return false;
@@ -953,10 +957,11 @@ pgvector_index_useful_for_ordering(Query *root,
 		return false;
 	pki = (PathKeyItem *) lfirst(sublist);
 	/*
-	 * PG7 SortClauses use the result type's default sortop (float8 <) on
-	 * the distance expression, while index->ordering is the distance
-	 * operator (<-> / <#> / <=>). Match the OpExpr operator, not
-	 * PathKeyItem.sortop.
+	 * PG7 SortClauses use the result type's ordering operator (float8 < for
+	 * ASC, float8 > for DESC) on the distance expression, while
+	 * index->ordering is the distance operator (<-> / <#> / <=>). Match the
+	 * OpExpr operator and require ascending sortop: HNSW/IVFFlat only scan
+	 * nearest-first, so accepting DESC would return rows in reversed order.
 	 */
 	if (!IsA(pki->key, Expr))
 		return false;
@@ -965,8 +970,13 @@ pgvector_index_useful_for_ordering(Query *root,
 	if (expr->opType != OP_EXPR || !IsA(expr->oper, Oper))
 		return false;
 
-	oper = (Oper *) expr->oper;
-	if (oper->opno != index->ordering[0])
+	restype = exprType((Node *) expr);
+	asc_op = oper("<", restype, restype, TRUE);
+	if (!HeapTupleIsValid(asc_op) || pki->sortop != oprid(asc_op))
+		return false;
+
+	opnode = (Oper *) expr->oper;
+	if (opnode->opno != index->ordering[0])
 		return false;
 
 	foreach(arglist, expr->args)
@@ -996,7 +1006,8 @@ useful_for_ordering(Query *root,
 	List	   *index_pathkeys;
 
 	if (index->relam == IVFFLAT_AM_OID || index->relam == HNSW_AM_OID)
-		return pgvector_index_useful_for_ordering(root, rel, index);
+		return ScanDirectionIsForward(scandir) &&
+			pgvector_index_useful_for_ordering(root, rel, index);
 
 	if (root->query_pathkeys == NIL)
 		return false;			/* no special ordering requested */
