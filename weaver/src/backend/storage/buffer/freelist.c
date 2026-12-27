@@ -440,6 +440,19 @@ BufferDesc * GetFreeBuffer(Relation rel) {
              */
             head->locflags &= ~(BM_USED);
             valid = false;
+        } else if ( head->cartHolds > 0 ) {
+            /*
+             * A live write group still owns this slot. Recycling it would
+             * retag the descriptor while cart->buffers[slot] is set, and
+             * the next WriteBuffer would FATAL on the tag mismatch.
+             * Restore the cart pin if it was dropped early and leave the
+             * slot detached; the writer returns it when membership clears.
+             */
+            if ( head->refCount == 0 ) {
+                head->refCount = 1;
+            }
+            head->locflags |= BM_USED;
+            valid = false;
         } else if ( head->bias > 0 ) {
             /*  this one is baised to not be used unless
              * absolutely nessessary reduce bias and set tail to true

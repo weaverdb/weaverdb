@@ -132,6 +132,7 @@ typedef struct sbufdesc
 	BufFlags	locflags;			/* see bit definitions above */
 	unsigned	refCount;		/* # of times buffer is pinned */
 	unsigned	pageaccess;		/* # of pins that actually access the data on the page */
+	unsigned	cartHolds;		/* write groups that currently own this slot */
         
 	BufFlags	ioflags;			/* see bit definitions above */
 	IOGate		io_in_progress_lock;

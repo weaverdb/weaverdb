@@ -195,6 +195,10 @@ static int ForgetPathCache(Oid relid, Oid dbid);
 
 static int MergeWriteGroups(WriteGroup target, WriteGroup src);
 static int ResetThreadState(THREAD*  t);
+static void ClaimCartBuffer(BufferDesc *bufHdr);
+static void DropCartBuffer(BufferDesc *bufHdr);
+static void ReleaseCartSlot(WriteGroup list, BufferDesc *bufHdr, int i,
+                            int *freecount, int *releasecount);
 
 static int TakeFileSystemSnapshot(char* cmd);
 
@@ -850,8 +854,81 @@ void CommitPackage(WriteGroup cart) {
     HashTableWalk(db_table, (HashtFunc)PathCacheCompleteWalker, 0);
 }
 
+static void
+ClaimCartBuffer(BufferDesc *bufHdr)
+{
+    pthread_mutex_lock(&bufHdr->cntx_lock.guard);
+    bufHdr->cartHolds++;
+    pthread_mutex_unlock(&bufHdr->cntx_lock.guard);
+}
+
+static void
+DropCartBuffer(BufferDesc *bufHdr)
+{
+    pthread_mutex_lock(&bufHdr->cntx_lock.guard);
+    if (bufHdr->cartHolds > 0)
+        bufHdr->cartHolds--;
+    pthread_mutex_unlock(&bufHdr->cntx_lock.guard);
+}
+
+/*
+ * Clear this cart's membership first, then drop its pin. If another write
+ * group still owns the slot, keep one pin so the descriptor cannot reach
+ * the freelist with cart->buffers[slot] still set.
+ */
+static void
+ReleaseCartSlot(WriteGroup list, BufferDesc *bufHdr, int i,
+                int *freecount, int *releasecount)
+{
+    list->buffers[i] = false;
+    DropCartBuffer(bufHdr);
+
+    while (list->release[i] > 0) {
+        bool keep_pin = false;
+
+        pthread_mutex_lock(&bufHdr->cntx_lock.guard);
+        if (bufHdr->cartHolds > 0 && bufHdr->refCount <= 1)
+            keep_pin = true;
+        pthread_mutex_unlock(&bufHdr->cntx_lock.guard);
+
+        if (!keep_pin) {
+            if (ManualUnpin(bufHdr, false)) {
+                if (freecount != NULL)
+                    (*freecount)++;
+            }
+        }
+        list->release[i]--;
+        if (releasecount != NULL)
+            (*releasecount)++;
+    }
+
+    pthread_mutex_lock(&bufHdr->cntx_lock.guard);
+    if (bufHdr->cartHolds > 0 && bufHdr->refCount == 0) {
+        bufHdr->refCount = 1;
+        bufHdr->locflags |= BM_USED;
+    }
+    pthread_mutex_unlock(&bufHdr->cntx_lock.guard);
+}
+
 void ResetWriteGroup(WriteGroup cart) {
+    int i;
+    BufferDesc *bufHdr;
+
     Assert(cart->currstate == COMPLETED || cart->currstate == NOT_READY);
+
+    /*
+     * SyncBuffers normally clears membership and drops the cart pin first.
+     * If a slot is still marked here, keep cartHolds/pins consistent so
+     * GetFreeBuffer cannot recycle a descriptor this cart still named.
+     * CreateWriteGroup calls this before db_inited with uncleared arrays.
+     */
+    if (db_inited && BufferDescriptors != NULL) {
+        for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
+            if (cart->buffers[i]) {
+                ReleaseCartSlot(cart, bufHdr, i, NULL, NULL);
+            }
+        }
+    }
 
     memset(cart->buffers, 0, sizeof(bool) * MaxBuffers);
     memset(cart->defers, 0, sizeof(int) * MaxBuffers);
@@ -891,6 +968,7 @@ int MergeWriteGroups(WriteGroup target, WriteGroup src) {
         if ( !target->buffers[i] ) {
             memmove(&target->descriptions[i], &src->descriptions[i], sizeof(BufferTag));
             target->buffers[i] = true;
+            ClaimCartBuffer(bufHdr);
         }
         
         if ( target->descriptions[i].relId.dbId != src->descriptions[i].relId.dbId ||
@@ -910,6 +988,7 @@ int MergeWriteGroups(WriteGroup target, WriteGroup src) {
             src->release[i] = 0;
             memset(&src->descriptions[i],0x00,sizeof(BufferTag));
             src->buffers[i] = false;
+            DropCartBuffer(bufHdr);
         }
     }
     pthread_mutex_unlock(&target->checkpoint);
@@ -1061,6 +1140,7 @@ long RegisterBufferWrite(BufferDesc * bufHdr, bool defer, bool release) {
             cart->buffers[bufHdr->buf_id] = true;
             cart->release[bufHdr->buf_id]++;
             memcpy(&cart->descriptions[bufHdr->buf_id], &bufHdr->tag, sizeof(BufferTag));
+            ClaimCartBuffer(bufHdr);
         } else {
             elog(FATAL, "Invalid buffer registered for write bufid:%d dbid:%ld relid:%ld blk:%ld\n",
                     bufHdr->buf_id,
@@ -1319,14 +1399,7 @@ int LogBuffers(WriteGroup list) {
                 /* releasing because this is no longer part of the write group
                    it has been flushed out for reuse due to buffer exhaustion
                 */
-                list->buffers[i] = false;
-                while (list->release[i] > 0) {
-                    if ( ManualUnpin(bufHdr, false)) {
-                        freecount++;
-                    }
-                    list->release[i]--;
-                    releasecount++;
-                }
+                ReleaseCartSlot(list, bufHdr, i, &freecount, &releasecount);
             }
         }
     }
@@ -1505,14 +1578,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
             }
         }
 
-        list->buffers[i] = false;
-        while(list->release[i] > 0) {
-            if ( ManualUnpin(bufHdr, false) ) {
-                freecount++;
-            }
-            list->release[i]--;
-            releasecount++;
-        }
+        ReleaseCartSlot(list, bufHdr, i, &freecount, &releasecount);
     }
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
