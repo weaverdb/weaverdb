@@ -126,7 +126,7 @@ renameatt(char *relname,
 										 0, 0, 0);
 			if (!HeapTupleIsValid(reltup))
 			{
-				elog(ERROR, "renameatt: can't find catalog entry for inheriting class with oid %lu",
+				elog(ERROR, "renameatt: can't find catalog entry for inheriting class with oid %" PRIu64 "",
 					 childrelid);
 			}
 			/* make copy of cache value, could disappear in call */

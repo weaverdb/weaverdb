@@ -265,7 +265,7 @@ transformArraySubscripts(ParseState *pstate,
 									 ObjectIdGetDatum(typearray),
 									 0, 0, 0);
 	if (!HeapTupleIsValid(type_tuple))
-		elog(ERROR, "transformArraySubscripts: Cache lookup failed for array type %lu",
+		elog(ERROR, "transformArraySubscripts: Cache lookup failed for array type %" PRIu64 "",
 			 typearray);
 	type_struct_array = (Form_weaver_type) GETSTRUCT(type_tuple);
 
@@ -279,7 +279,7 @@ transformArraySubscripts(ParseState *pstate,
 									 ObjectIdGetDatum(typeelement),
 									 0, 0, 0);
 	if (!HeapTupleIsValid(type_tuple))
-		elog(ERROR, "transformArraySubscripts: Cache lookup failed for array element type %lu",
+		elog(ERROR, "transformArraySubscripts: Cache lookup failed for array element type %" PRIu64 "",
 			 typeelement);
 	type_struct_element = (Form_weaver_type) GETSTRUCT(type_tuple);
 

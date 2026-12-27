@@ -211,7 +211,7 @@ StartupPoolsweep(char *dbname, Oid dbid) {
 
     char            name[256];
     /*  already holding listguard  */
-    snprintf(name,256,"SweepInstanceCxt -- dbid: %ld",dbid);
+    snprintf(name,256,"SweepInstanceCxt -- dbid: %" PRIu64 "",dbid);
     
     if ( sweep_cxt == NULL ) {
         return NULL;
@@ -875,7 +875,7 @@ void  poolsweep_log(Oid rel, char* pattern, ...) {
 #ifdef SUNOS
     DTRACE_PROBE3(weaver_engine,poolsweep__msg,msg,rel,GetDatabaseId());  
 #endif
-    elog(DEBUG,"poolsweep: %ld/%ld %s",rel,GetDatabaseId(),msg);
+    elog(DEBUG,"poolsweep: %" PRIu64 "/%" PRIu64 " %s",rel,GetDatabaseId(),msg);
     va_end(args);
 }
 

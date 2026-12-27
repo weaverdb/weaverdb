@@ -132,7 +132,7 @@ GetCCHashFunc(Oid keytype)
 		case OIDVECTOROID:
 			return (CCHashFunc) hashoidvector;
 		default:
-			elog(FATAL, "GetCCHashFunc: type %lu unsupported as catcache key",
+			elog(FATAL, "GetCCHashFunc: type %" PRIu64 " unsupported as catcache key",
 				 keytype);
 			return NULL;
 	}

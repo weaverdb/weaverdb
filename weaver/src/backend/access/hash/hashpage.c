@@ -260,7 +260,7 @@ _hash_relbuf(Relation rel, Buffer buf, int access)
 			_hash_unsetpagelock(rel, blkno, access);
 			break;
 		default:
-			elog(ERROR, "_hash_relbuf: invalid access (%d) on blk %lx: %s",
+			elog(ERROR, "_hash_relbuf: invalid access (%d) on blk %" PRIx64 ": %s",
 				 access, blkno, RelationGetRelationName(rel));
 	}
 
@@ -319,7 +319,7 @@ _hash_chgbufaccess(Relation rel,
 			_hash_relbuf(rel, *bufp, from_access);
 			break;
 		default:
-			elog(ERROR, "_hash_chgbufaccess: invalid access (%d) on blk %lx: %s",
+			elog(ERROR, "_hash_chgbufaccess: invalid access (%d) on blk %" PRIx64 ": %s",
 				 from_access, blkno, RelationGetRelationName(rel));
 			break;
 	}
@@ -364,7 +364,7 @@ _hash_setpagelock(Relation rel,
 				LockPage(rel, blkno, ShareLock);
 				break;
 			default:
-				elog(ERROR, "_hash_setpagelock: invalid access (%d) on blk %lx: %s",
+				elog(ERROR, "_hash_setpagelock: invalid access (%d) on blk %" PRIx64 ": %s",
 					 access, blkno, RelationGetRelationName(rel));
 				break;
 		}
@@ -388,7 +388,7 @@ _hash_unsetpagelock(Relation rel,
 				UnlockPage(rel, blkno, ShareLock);
 				break;
 			default:
-				elog(ERROR, "_hash_unsetpagelock: invalid access (%d) on blk %lx: %s",
+				elog(ERROR, "_hash_unsetpagelock: invalid access (%d) on blk %" PRIx64 ": %s",
 					 access, blkno, RelationGetRelationName(rel));
 				break;
 		}
@@ -574,7 +574,7 @@ _hash_splitpage(Relation rel,
 		opage = BufferGetPage(obuf);
 		_hash_checkpage(opage, LH_OVERFLOW_PAGE);
 		if (PageIsEmpty(opage))
-			elog(ERROR, "_hash_splitpage: empty overflow page %ld", oblkno);
+			elog(ERROR, "_hash_splitpage: empty overflow page %" PRIu64 "", oblkno);
 		oopaque = (HashPageOpaque) PageGetSpecialPointer(opage);
 	}
 
@@ -615,7 +615,7 @@ _hash_splitpage(Relation rel,
 				/* we're guaranteed that an ovfl page has at least 1 tuple */
 				if (PageIsEmpty(opage))
 				{
-					elog(ERROR, "_hash_splitpage: empty ovfl page %ld!",
+					elog(ERROR, "_hash_splitpage: empty ovfl page %" PRIu64 "!",
 						 oblkno);
 				}
 				ooffnum = FirstOffsetNumber;
@@ -712,7 +712,7 @@ _hash_splitpage(Relation rel,
 				oopaque = (HashPageOpaque) PageGetSpecialPointer(opage);
 				if (PageIsEmpty(opage))
 				{
-					elog(ERROR, "_hash_splitpage: empty overflow page %ld",
+					elog(ERROR, "_hash_splitpage: empty overflow page %" PRIu64 "",
 						 oblkno);
 				}
 				ooffnum = FirstOffsetNumber;

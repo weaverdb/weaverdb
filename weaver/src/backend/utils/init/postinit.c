@@ -118,7 +118,7 @@ ReverifyMyDatabase(const char *name)
 		 */
 		DropBuffers(GetEnv()->DatabaseId);
 		/* Now I can commit hara-kiri with a clear conscience... */
-		elog(FATAL, "Database '%s', OID %lu, has disappeared from weaver_database",
+		elog(FATAL, "Database '%s', OID %" PRIu64 ", has disappeared from weaver_database",
 			 name, GetEnv()->DatabaseId);
 	}
 

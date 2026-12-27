@@ -829,7 +829,7 @@ OperatorDef(char *operatorName,
 			heap_update_new(weaver_operator_desc, &tup->t_self, tup);
 		}
 		else
-			elog(ERROR, "OperatorDef: no operator %lu", operatorObjectId);
+			elog(ERROR, "OperatorDef: no operator %" PRIu64 "", operatorObjectId);
 
 		heap_endscan(weaver_operator_scan);
 	}

@@ -323,7 +323,7 @@ LIB_EXTERN bool initweaverbackend(const char* vars)
         }
 
 	GetRawDatabaseInfo(dbname,&GetEnv()->DatabaseId, datpath);
-	elog(DEBUG,"Database id is %lu",GetEnv()->DatabaseId);
+	elog(DEBUG,"Database id is %" PRIu64 "",GetEnv()->DatabaseId);
 	elog(DEBUG,"Build date is %s", BUILDTIME);
 	elog(DEBUG,"Build byte order is %d", BYTE_ORDER);
 

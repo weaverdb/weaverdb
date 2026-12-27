@@ -1623,7 +1623,7 @@ getTypeOutputInfo(Oid type, Oid *typOutput, Oid *typElem,
 							   ObjectIdGetDatum(type),
 							   0, 0, 0);
 	if (!HeapTupleIsValid(typeTuple))
-		elog(ERROR, "getTypeOutputInfo: Cache lookup of type %lu failed", type);
+		elog(ERROR, "getTypeOutputInfo: Cache lookup of type %" PRIu64 " failed", type);
 	pt = (Form_weaver_type) GETSTRUCT(typeTuple);
 
 	*typOutput = pt->typoutput;

@@ -128,7 +128,7 @@ pgvector_fill_scankey(int nkeys, AttrNumber *attNums, Oid *sortOperators,
 		RegProcedure sortproc = get_opcode(sortOperators[i]);
 
 		if (!RegProcedureIsValid(sortproc))
-			elog(ERROR, "pgvector_fill_scankey: no procedure for sort operator %lu",
+			elog(ERROR, "pgvector_fill_scankey: no procedure for sort operator %" PRIu64 "",
 				 sortOperators[i]);
 
 		ScanKeyEntryInitialize(&scankeys[i],

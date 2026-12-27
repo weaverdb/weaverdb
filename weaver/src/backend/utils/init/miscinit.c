@@ -232,7 +232,7 @@ SetCharSet()
                         GetEnv()->errorcode = 747;
 			elog(ERROR, "Memory exhausted");                    
                 }
-                sprintf(map_file, "%s/%s", DataDir, p);
+                sprintf(map_file, "%s%c%s", DataDir, SEP_CHAR, p);
 #ifndef __CYGWIN32__
 		file = AllocateFile(map_file, "r");
 #else
@@ -532,14 +532,14 @@ SetPidFile(pid_t pid)
 			 */
 			fprintf(stderr, "Can't create pid file: %s\n", pidfile);
 			if (is_postgres)
-				fprintf(stderr, "Is another weaverdb (pid: %d) running?\n", post_pid);
+				fprintf(stderr, "Is another weaverdb (pid: %lld) running?\n", (long long) post_pid);
 			else
 				fprintf(stderr, "Is another postmaster (pid: %s) running?\n", pidstr);
 			return (-1);
 		}
 	}
 
-	sprintf(pidstr, "%d", pid);
+	sprintf(pidstr, "%lld", (long long) pid);
 	if (write(fd, pidstr, strlen(pidstr)) != strlen(pidstr))
 	{
 		fprintf(stderr, "Write to pid file failed\n");

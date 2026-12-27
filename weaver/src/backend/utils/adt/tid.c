@@ -88,7 +88,7 @@ tidout(ItemPointer itemPtr)
 	blockNumber = ItemPointerGetBlockNumber(itemPtr);
 	offsetNumber = ItemPointerGetOffsetNumber(itemPtr);
 
-	sprintf(buf, "(%ld,%d)", blockNumber, offsetNumber);
+	sprintf(buf, "(%" PRIu64 ",%d)", blockNumber, offsetNumber);
 
 	str = (char *) palloc(strlen(buf) + 1);
 	strcpy(str, buf);
@@ -202,7 +202,7 @@ currtid_byreloid(Oid reloid, ItemPointer tid)
 		heap_close(rel, AccessShareLock);
 	}
 	else
-		elog(ERROR, "Relation %lu not found", reloid);
+		elog(ERROR, "Relation %" PRIu64 " not found", reloid);
 
 	return result;
 }	/* currtid_byreloid() */

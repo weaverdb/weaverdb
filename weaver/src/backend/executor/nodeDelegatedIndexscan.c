@@ -561,7 +561,7 @@ ExecInitDelegatedIndexScan(DelegatedIndexScan *node, EState *estate)
         scanargs->heap = reloid;
 
 	if (!RelationGetForm(scanstate->css_currentRelation)->relhasindex)
-		elog(ERROR, "indexes of the relation %lu was inactivated", reloid);
+		elog(ERROR, "indexes of the relation %" PRIu64 " was inactivated", reloid);
 
 	/* ----------------
 	 *	get the scan type from the relation descriptor.

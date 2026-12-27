@@ -366,7 +366,7 @@ examine_attribute(Relation onerel, int attnum)
 				       ObjectIdGetDatum(attr->atttypid),
 				       0, 0, 0);
 	if (!HeapTupleIsValid(typtuple))
-		elog(ERROR, "cache lookup of type %lu failed", attr->atttypid);
+		elog(ERROR, "cache lookup of type %" PRIu64 " failed", attr->atttypid);
 	stats->attrtype = (Form_weaver_type) palloc(sizeof(FormData_weaver_type));
 	memcpy(stats->attrtype, GETSTRUCT(typtuple), sizeof(FormData_weaver_type));
 
@@ -489,7 +489,7 @@ acquire_sample_rows(Relation onerel, HeapTuple * rows, int targrows,
             Buffer targbuf = ReadBuffer(onerel,targblock++);
             
             if (!BufferIsValid(targbuf)) {
-                elog(ERROR, "acquire_sample_rows: ReadBuffer(%s,%lu) failed",RelationGetRelationName(onerel), targblock);
+                elog(ERROR, "acquire_sample_rows: ReadBuffer(%s,%" PRIu64 ") failed",RelationGetRelationName(onerel), targblock);
             }
             LockBuffer((onerel), targbuf, BUFFER_LOCK_SHARE);
             targtup = find_tuple_on_page(onerel,targbuf,targoff);
@@ -593,7 +593,7 @@ acquire_sample_rows(Relation onerel, HeapTuple * rows, int targrows,
 
                 targbuf = ReadBuffer(onerel, targblock++);
                 if (!BufferIsValid(targbuf)) {
-                    elog(ERROR, "acquire_sample_rows: ReadBuffer(%s,%lu) failed",RelationGetRelationName(onerel), targblock-1);
+                    elog(ERROR, "acquire_sample_rows: ReadBuffer(%s,%" PRIu64 ") failed",RelationGetRelationName(onerel), targblock-1);
                 }
                 LockBuffer((onerel), targbuf, BUFFER_LOCK_SHARE);
                 targtup = find_tuple_on_page(onerel,targbuf,targoffset);
@@ -1764,7 +1764,7 @@ void  analyze_log(Relation rel,const char* pattern, ...) {
 #ifdef SUNOS
     DTRACE_PROBE3(weaver_engine,analyze__msg,msg,RelationGetRelid(rel),GetDatabaseId());  
 #endif
-    elog(DEBUG,"analyze: %ld/%ld %s",RelationGetRelid(rel),GetDatabaseId(),msg);
+    elog(DEBUG,"analyze: %" PRIu64 "/%" PRIu64 " %s",RelationGetRelid(rel),GetDatabaseId(),msg);
     va_end(args);
 }
 

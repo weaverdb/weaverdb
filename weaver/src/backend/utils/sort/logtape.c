@@ -198,7 +198,7 @@ ltsWriteBlock(LogicalTapeSet *lts, int64_t blocknum, void *buffer)
 {
 	if (BufFileSeekBlock(lts->pfile, blocknum) != 0 ||
 		BufFileWrite(lts->pfile, buffer, BLCKSZ) != BLCKSZ)
-		elog(ERROR, "ltsWriteBlock: failed to write block %ld of temporary file\n\t\tPerhaps out of disk space?",
+		elog(ERROR, "ltsWriteBlock: failed to write block %" PRId64 " of temporary file\n\t\tPerhaps out of disk space?",
 			 blocknum);
 }
 
@@ -213,7 +213,7 @@ ltsReadBlock(LogicalTapeSet *lts, int64_t blocknum, void *buffer)
 {
 	if (BufFileSeekBlock(lts->pfile, blocknum) != 0 ||
 		BufFileRead(lts->pfile, buffer, BLCKSZ) != BLCKSZ)
-		elog(ERROR, "ltsReadBlock: failed to read block %ld of temporary file",
+		elog(ERROR, "ltsReadBlock: failed to read block %" PRId64 " of temporary file",
 			 blocknum);
 }
 

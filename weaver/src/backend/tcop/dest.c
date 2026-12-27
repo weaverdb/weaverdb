@@ -367,7 +367,7 @@ UpdateCommandInfo(int operation, Oid lastoid, uint32 tuples)
 		case CMD_INSERT:
 			if (tuples > 1)
 				lastoid = InvalidOid;
-			sprintf(global->CommandInfo, " %lu %u", lastoid, tuples);
+			sprintf(global->CommandInfo, " %" PRIu64 " %u", (uint64_t) lastoid, tuples);
 			break;
 		case CMD_DELETE:
 		case CMD_UPDATE:

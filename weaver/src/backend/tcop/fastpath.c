@@ -210,7 +210,7 @@ update_fp_info(Oid func_id, struct fp_info * fip)
 								   0, 0, 0);
 	if (!HeapTupleIsValid(func_htp))
 	{
-		elog(ERROR, "update_fp_info: cache lookup for function %lu failed",
+		elog(ERROR, "update_fp_info: cache lookup for function %" PRIu64 " failed",
 			 func_id);
 	}
 	pp = (Form_weaver_proc) GETSTRUCT(func_htp);
@@ -227,7 +227,7 @@ update_fp_info(Oid func_id, struct fp_info * fip)
 										   0, 0, 0);
 			if (!HeapTupleIsValid(type_htp))
 			{
-				elog(ERROR, "update_fp_info: bad argument type %lu for %lu",
+				elog(ERROR, "update_fp_info: bad argument type %" PRIu64 " for %" PRIu64 "",
 					 argtypes[i], func_id);
 			}
 			tp = (Form_weaver_type) GETSTRUCT(type_htp);
@@ -243,7 +243,7 @@ update_fp_info(Oid func_id, struct fp_info * fip)
 									   0, 0, 0);
 		if (!HeapTupleIsValid(type_htp))
 		{
-			elog(ERROR, "update_fp_info: bad return type %lu for %lu",
+			elog(ERROR, "update_fp_info: bad return type %" PRIu64 " for %" PRIu64 "",
 				 rettype, func_id);
 		}
 		tp = (Form_weaver_type) GETSTRUCT(type_htp);
@@ -336,7 +336,7 @@ HandleFunctionRequest()
 				Assert(argsize <= 4);
 				if (pq_getint(&tmp, argsize))
 					return EOF;
-				arg[i] = (char *) (long)tmp;
+				arg[i] = (char *) (intptr_t) tmp;
 			}
 			else
 			{					/* by-reference ... */

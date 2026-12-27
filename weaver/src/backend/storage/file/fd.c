@@ -203,7 +203,7 @@ static Vfd *GetVirtualFD(int index);
  */
 int
 weaver_fsync(int fd) {
-#ifdef MACOSX
+#if defined(MACOSX) || defined(_WIN32)
     return fsync(fd);
 #else
     return fdatasync(fd);
@@ -404,7 +404,7 @@ ActivateFile(Vfd* vfdP) {
     if (vfdP->seekPos != 0L) {
         off_t check = lseek(vfdP->fd, vfdP->seekPos, SEEK_SET);
         if (check != vfdP->seekPos) {
-            elog(WARN, "bad file activation during seek filename:%s, current: %ld, seeked: %lld", vfdP->fileName, vfdP->seekPos, (int64)check);
+            elog(WARN, "bad file activation during seek filename:%s, current: %" PRId64 ", seeked: %lld", vfdP->fileName, vfdP->seekPos, (int64)check);
         }
     }
 
@@ -645,7 +645,12 @@ FreeVfd(Vfd* vfdP) {
 static char *
 filepath(char* buf, char *filename, int len) {
     /* Not an absolute path name? Then fill in with database path... */
+#ifdef _WIN32
+    if (!(filename[0] == '/' || filename[0] == '\\' ||
+          (filename[0] != '\0' && filename[1] == ':'))) {
+#else
     if (*filename != SEP_CHAR) {
+#endif
         snprintf(buf, len, "%s%c%s", GetDatabasePath(), SEP_CHAR, filename);
         if (strlen(buf) == len) {
             elog(ERROR, "file path for file name: %s is too long", filename);
@@ -668,7 +673,7 @@ CheckFileAccess(Vfd* target) {
     while (target->fd == VFD_CLOSED && trys++ < 5) {
         if (!ActivateFile(target)) {
             char* err = strerror(errno);
-            elog(WARN, "bad file activation: %s loc: %ld err: %s", target->fileName, target->seekPos, err);
+            elog(WARN, "bad file activation: %s loc: %" PRId64 " err: %s", target->fileName, target->seekPos, err);
             errno = 0;
         }
     }
@@ -933,7 +938,7 @@ FileRead(File file, char *buffer, int amount) {
         if (blit < 0) {
             char* err = strerror(errno);
             errno = 0;
-            elog(WARN, "bad read file: %s loc: %ld err: %s", target->fileName, target->seekPos, err);
+            elog(WARN, "bad read file: %s loc: %" PRId64 " err: %s", target->fileName, target->seekPos, err);
             return -1;
         } else if (blit == 0) {
             /*
@@ -947,7 +952,7 @@ FileRead(File file, char *buffer, int amount) {
             if (end < 0 || lseek(target->fd, cur, SEEK_SET) < 0) {
                 char* err = strerror(errno);
                 errno = 0;
-                elog(WARN, "bad read file: %s loc: %ld err: %s", target->fileName, target->seekPos, err);
+                elog(WARN, "bad read file: %s loc: %" PRId64 " err: %s", target->fileName, target->seekPos, err);
                 return -1;
             }
             if (end <= cur) {
@@ -979,7 +984,7 @@ FileWrite(File file, char *buffer, int amount) {
         ssize_t blit = write(target->fd, buffer, amount);
         if (blit < 0) {
             char* err = strerror(errno);
-            elog(WARN, "bad write file: %s loc: %ld err: %s", target->fileName, target->seekPos, err);
+            elog(WARN, "bad write file: %s loc: %" PRId64 " err: %s", target->fileName, target->seekPos, err);
             return -1;
         } else if (blit == 0) {
             elog(WARN, "partial write %s", target->fileName);
@@ -1028,7 +1033,7 @@ FileSeek(File file, int64_t offset, int whence) {
         blit = lseek(target->fd, offset, whence);
         if (blit < 0) {
             char* err = strerror(errno);
-            elog(WARN, "bad seek file: %s loc: %ld err: %s", target->fileName, target->seekPos, err);
+            elog(WARN, "bad seek file: %s loc: %" PRId64 " err: %s", target->fileName, target->seekPos, err);
             if (fails++ > 5) {
                 return -1;
             }

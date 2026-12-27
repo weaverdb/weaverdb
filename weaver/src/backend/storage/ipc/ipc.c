@@ -365,7 +365,7 @@ IpcMemoryCreate(IpcMemoryKey memKey, uint32 size, int permission)
 	}
 
 	/* if (memKey == PrivateIPCKey) */
-	on_shmem_exit(IPCPrivateMemoryKill, (caddr_t) (long)shmid);
+	on_shmem_exit(IPCPrivateMemoryKill, (caddr_t) (intptr_t)shmid);
 
 	return shmid;
 }

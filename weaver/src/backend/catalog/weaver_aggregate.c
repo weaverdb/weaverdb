@@ -337,7 +337,7 @@ AggNameGetInitVal(char *aggName, Oid basetype, int xfuncno, bool *isNull)
 	if (!HeapTupleIsValid(tup))
 	{
 		pfree(strInitVal);
-		elog(ERROR, "AggNameGetInitVal: cache lookup failed on aggregate transition function return type %lu", transtype);
+		elog(ERROR, "AggNameGetInitVal: cache lookup failed on aggregate transition function return type %" PRIu64 "", transtype);
 	}
 	typinput = ((Form_weaver_type) GETSTRUCT(tup))->typinput;
 	typelem = ((Form_weaver_type) GETSTRUCT(tup))->typelem;

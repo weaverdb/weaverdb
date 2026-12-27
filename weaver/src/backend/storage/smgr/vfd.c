@@ -721,12 +721,12 @@ vfdread(SmgrInfo info, BlockNumber blocknum, char *buffer)
         FilePin(fd, 3);
         Assert(strstr(FileGetName(fd),NameStr(info->relname))!=NULL);
 	if (FileSeek(fd, seekpos, SEEK_SET) != seekpos) {
-            elog(WARN,"bad read seek filename:%s, %ld db:%s,rel:%s,blk no.:%lu",FileGetName(fd),seekpos,NameStr(info->dbname),NameStr(info->relname),blocknum);
+            elog(WARN,"bad read seek filename:%s, %ld db:%s,rel:%s,blk no.:%" PRIu64 "",FileGetName(fd),seekpos,NameStr(info->dbname),NameStr(info->relname),blocknum);
             status = SM_FAIL_SEEK;
         } else {
             blit = FileRead(fd, buffer, BLCKSZ);
             if (blit < 0) {
-                elog(WARN,"bad read %d filename:%s, db:%s,rel:%s,blk no.:%lu",errno,FileGetName(fd),NameStr(info->dbname),NameStr(info->relname),blocknum);
+                elog(WARN,"bad read %d filename:%s, db:%s,rel:%s,blk no.:%" PRIu64 "",errno,FileGetName(fd),NameStr(info->dbname),NameStr(info->relname),blocknum);
                 status = SM_FAIL_BASE;
             } else if ( blit == 0 ) {
                 long checkpos = FileSeek(fd,0L,SEEK_END);
@@ -743,7 +743,7 @@ vfdread(SmgrInfo info, BlockNumber blocknum, char *buffer)
                     }
                 }
             } else if ( blit != BLCKSZ ) {
-                elog(WARN,"bad read %d filename:%s,db:%s,rel:%s,blk no.:%lu,read length:%d",errno,FileGetName(fd),NameStr(info->dbname),NameStr(info->relname),blocknum,blit);
+                elog(WARN,"bad read %d filename:%s,db:%s,rel:%s,blk no.:%" PRIu64 ",read length:%d",errno,FileGetName(fd),NameStr(info->dbname),NameStr(info->relname),blocknum,blit);
                 status = SM_FAIL_BASE;
             }
         }

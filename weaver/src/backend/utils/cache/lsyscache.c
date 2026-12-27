@@ -203,7 +203,7 @@ get_attdisbursion(Oid relid, AttrNumber attnum, double min_estimate)
 	if (!HeapTupleIsValid(atp))
 	{
 		/* this should not happen */
-		elog(ERROR, "get_attdisbursion: no attribute tuple %lu %d",
+		elog(ERROR, "get_attdisbursion: no attribute tuple %" PRIu64 " %d",
 			 relid, attnum);
 		return min_estimate;
 	}
@@ -234,7 +234,7 @@ get_attdisbursion(Oid relid, AttrNumber attnum, double min_estimate)
 	if (!HeapTupleIsValid(atp))
 	{
 		/* this should not happen */
-		elog(ERROR, "get_attdisbursion: no relation tuple %lu", relid);
+		elog(ERROR, "get_attdisbursion: no relation tuple %" PRIu64 "", relid);
 		return min_estimate;
 	}
 
@@ -511,7 +511,7 @@ get_func_rettype(Oid funcid)
 									 0, 0, 0);
 
 	if (!HeapTupleIsValid(func_tuple))
-		elog(ERROR, "Function OID %lu does not exist", funcid);
+		elog(ERROR, "Function OID %" PRIu64 " does not exist", funcid);
 
 	funcrettype = (Oid)
 		((Form_weaver_proc) GETSTRUCT(func_tuple))->prorettype;
@@ -667,7 +667,7 @@ get_typdefault(Oid typid)
 									0, 0, 0);
 
 	if (!HeapTupleIsValid(typeTuple))
-		elog(ERROR, "get_typdefault: failed to lookup type %lu", typid);
+		elog(ERROR, "get_typdefault: failed to lookup type %" PRIu64 "", typid);
 
 	type = (Form_weaver_type) GETSTRUCT(typeTuple);
 

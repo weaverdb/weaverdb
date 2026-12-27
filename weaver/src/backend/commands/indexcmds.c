@@ -418,7 +418,7 @@ ExtendIndex(char *indexRelationName, Expr *predicate, List *rangetable)
 									ObjectIdGetDatum(indproc),
 									0, 0, 0);
 		if (!HeapTupleIsValid(tuple))
-			elog(ERROR, "ExtendIndex: index procedure %lu not found",
+			elog(ERROR, "ExtendIndex: index procedure %" PRIu64 " not found",
 				 indproc);
 
 		namecpy(&(funcInfo->funcName),
@@ -926,9 +926,9 @@ ReindexDatabase(const char *dbname, bool force, bool all,bool exclusive)
 		StartTransactionCommand();
 		
                 if (reindex_relation(relids[i], force))
-			elog(NOTICE, "relation %lu was reindexed", relids[i]);
+			elog(NOTICE, "relation %" PRIu64 " was reindexed", relids[i]);
 		else
-			elog(NOTICE, "relation %lu was not reindexed", relids[i]);
+			elog(NOTICE, "relation %" PRIu64 " was not reindexed", relids[i]);
                 
                 CommitTransactionCommand();
 	}

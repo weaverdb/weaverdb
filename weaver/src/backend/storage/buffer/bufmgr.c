@@ -50,7 +50,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <execinfo.h>
+#endif
 
 #include "weaverdb.h"
 
@@ -229,7 +231,7 @@ ReadBuffer(Relation reln, BlockNumber blockNum) {
     if ( !isLocalBuf ) {
         iostatus = ReadBufferIO(bufHdr);
         if ( iostatus == IO_FAIL)  {
-            elog(DEBUG, "read buffer failed in io start bufid:%d dbid:%ld relid:%ld blk:%ld\n",
+            elog(DEBUG, "read buffer failed in io start bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "\n",
                 bufHdr->buf_id,
                 bufHdr->tag.relId.dbId,
                 bufHdr->tag.relId.relId,
@@ -254,7 +256,7 @@ ReadBuffer(Relation reln, BlockNumber blockNum) {
                     AddReindexRequest(RelationGetRelationName(reln),GetDatabaseName(),bufHdr->tag.relId.relId,bufHdr->tag.relId.dbId);
                     status = SM_FAIL;
                 }
-                elog(WARN, "Index Page is corrupted name:%s page:%ld check:%ld\n", NameStr(reln->rd_rel->relname), blockNum,check);
+                elog(WARN, "Index Page is corrupted name:%s page:%" PRIu64 " check:%" PRIu64 "\n", NameStr(reln->rd_rel->relname), blockNum,check);
                 elog(WARN, "checksum=%lld\n", ((PageHeader)bufHdr->data)->checksum);
             }
         } else if ( reln->rd_rel->relkind == RELKIND_RELATION ) {
@@ -268,7 +270,7 @@ ReadBuffer(Relation reln, BlockNumber blockNum) {
                     PageInit((Page)(bufHdr->data),BLCKSZ,0);
                     status = SM_FAIL;
                 }
-                elog(WARN, "Heap Page is corrupted name:%s page:%ld", NameStr(reln->rd_rel->relname), blockNum);
+                elog(WARN, "Heap Page is corrupted name:%s page:%" PRIu64 "", NameStr(reln->rd_rel->relname), blockNum);
            }
         }
     }
@@ -276,7 +278,7 @@ ReadBuffer(Relation reln, BlockNumber blockNum) {
     
     if (status == SM_FAIL) {
         if ( !isLocalBuf ) {
-            elog(DEBUG, "read buffer failed bufid:%d dbid:%ld relid:%ld blk:%ld",
+            elog(DEBUG, "read buffer failed bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                 bufHdr->buf_id,
                 bufHdr->tag.relId.dbId,
                 bufHdr->tag.relId.relId,
@@ -490,8 +492,13 @@ NoteCriticalIODepth(Relation rel, BufferDesc *bufHdr)
 			 (unsigned long) bufHdr->tag.blockNum);
 	}
 
+#ifndef _WIN32
 	nframes = backtrace(frames, 48);
 	syms = backtrace_symbols(frames, nframes);
+#else
+	nframes = 0;
+	syms = NULL;
+#endif
 	if (syms != NULL)
 	{
 		for (i = 0; i < nframes; i++)
@@ -613,7 +620,7 @@ retry:
 
             status = smgrflush(rel->rd_smgr, bufHdr->tag.blockNum, data);
             if (status == SM_FAIL) {
-                elog(WARN, "FlushBuffer: cannot flush block %lu of the relation %s",
+                elog(WARN, "FlushBuffer: cannot flush block %" PRIu64 " of the relation %s",
                 bufHdr->tag.blockNum, bufHdr->blind.relname);
                 ErrorBufferIO(iostatus,bufHdr);
                 sleep(3);
@@ -623,7 +630,7 @@ retry:
                 TerminateBufferIO(iostatus,bufHdr);
             }
         } else {
-            elog(DEBUG, "write buffer failed in io start bufid:%d dbid:%ld relid:%ld blk:%ld\n",
+            elog(DEBUG, "write buffer failed in io start bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "\n",
                 bufHdr->buf_id,
                 bufHdr->tag.relId.dbId,
                 bufHdr->tag.relId.relId,
@@ -786,8 +793,8 @@ BufferPoolCheckLeak() {
             BufferDesc *buf = &(BufferDescriptors[i]);
             
             elog(WARN,
-            "Buffer Leak: [%03d] (freeNext=%ld, \
-            relname=%s, blockNum=%ld, flags=0x%x, refCount=%d %ld)",
+            "Buffer Leak: [%03d] (freeNext=%" PRId64 ", \
+            relname=%s, blockNum=%" PRIu64 ", flags=0x%x, refCount=%d %" PRId64 ")",
             i, buf->freeNext,
             buf->blind.relname, buf->tag.blockNum, buf->ioflags,
             buf->refCount, env->PrivateRefCount[i]);
@@ -930,8 +937,8 @@ PrintBufferDescs() {
     
     if (IsMultiuser()) {
         for (i = 0; i < MaxBuffers; ++i, ++buf) {
-            elog(DEBUG, "[%02d] (freeNext=%ld, relname=%s, \
-            blockNum=%ld, flags=0x%x, refCount=%d %ld)",
+            elog(DEBUG, "[%02d] (freeNext=%" PRId64 ", relname=%s, \
+            blockNum=%" PRIu64 ", flags=0x%x, refCount=%d %" PRId64 ")",
             i, buf->freeNext,
             buf->blind.relname, buf->tag.blockNum, buf->ioflags,
             buf->refCount, env->PrivateRefCount[i]);
@@ -939,7 +946,7 @@ PrintBufferDescs() {
     } else {
         /* interactive backend */
         for (i = 0; i < MaxBuffers; ++i, ++buf) {
-            printf("[%-2d] (%s, %ld) flags=0x%x, refcnt=%d %ld)\n",
+            printf("[%-2d] (%s, %" PRIu64 ") flags=0x%x, refcnt=%d %" PRId64 ")\n",
             i, buf->blind.relname, buf->tag.blockNum,
             buf->ioflags, buf->refCount, env->PrivateRefCount[i]);
         }
@@ -954,8 +961,8 @@ PrintPinnedBufs() {
     
     for (i = 0; i < MaxBuffers; ++i, ++buf) {
         if (env->PrivateRefCount[i] > 0)
-            elog(WARN, "[%02d] (freeNext=%ld, relname=%s, \
-            blockNum=%ld, flags=0x%x, refCount=%d %ld)\n",
+            elog(WARN, "[%02d] (freeNext=%" PRId64 ", relname=%s, \
+            blockNum=%" PRIu64 ", flags=0x%x, refCount=%d %" PRId64 ")\n",
             i, buf->freeNext, buf->blind.relname,
             buf->tag.blockNum, buf->ioflags,
             buf->refCount, env->PrivateRefCount[i]);
@@ -1403,7 +1410,7 @@ ErrorBufferIO(IOStatus iostatus, BufferDesc *buf) {
 
     buf->ioflags = BM_IO_ERROR;
             
-    elog(DEBUG, "IOError: %lu of the relation %s",
+    elog(DEBUG, "IOError: %" PRIu64 " of the relation %s",
                 buf->tag.blockNum, buf->blind.relname);
 
     pthread_cond_broadcast(&buf->io_in_progress_lock.gate);

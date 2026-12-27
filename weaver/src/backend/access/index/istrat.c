@@ -218,7 +218,7 @@ StrategyTermEvaluate(StrategyTerm term,
 					 Datum right)
 {
 	Index		index;
-	long		tmpres = 0;
+	intptr_t	tmpres = 0;
 	bool		result = 0;
 	StrategyOperator operator;
 	ScanKey		entry;
@@ -234,22 +234,22 @@ StrategyTermEvaluate(StrategyTerm term,
 		switch (operator->flags ^ entry->sk_flags)
 		{
 			case 0x0:
-				tmpres = (long) FMGR_PTR2(&entry->sk_func,
+				tmpres = (intptr_t) FMGR_PTR2(&entry->sk_func,
 										  left, right);
 				break;
 
 			case SK_NEGATE:
-				tmpres = (long) !FMGR_PTR2(&entry->sk_func,
+				tmpres = (intptr_t) !FMGR_PTR2(&entry->sk_func,
 										   left, right);
 				break;
 
 			case SK_COMMUTE:
-				tmpres = (long) FMGR_PTR2(&entry->sk_func,
+				tmpres = (intptr_t) FMGR_PTR2(&entry->sk_func,
 										  right, left);
 				break;
 
 			case SK_NEGATE | SK_COMMUTE:
-				tmpres = (long) !FMGR_PTR2(&entry->sk_func,
+				tmpres = (intptr_t) !FMGR_PTR2(&entry->sk_func,
 										   right, left);
 				break;
 
@@ -505,7 +505,7 @@ OperatorRelationFillScanKeyEntry(Relation operatorRelation,
 	{
 		if (!cachesearch)
 			heap_endscan(scan);
-		elog(ERROR, "OperatorObjectIdFillScanKeyEntry: unknown operator %lu",
+		elog(ERROR, "OperatorObjectIdFillScanKeyEntry: unknown operator %" PRIu64 "",
 			 operatorObjectId);
 	}
 
@@ -520,7 +520,7 @@ OperatorRelationFillScanKeyEntry(Relation operatorRelation,
 	if (!RegProcedureIsValid(entry->sk_procedure))
 	{
 		elog(ERROR,
-		"OperatorObjectIdFillScanKeyEntry: no procedure for operator %lu",
+		"OperatorObjectIdFillScanKeyEntry: no procedure for operator %" PRIu64 "",
 			 operatorObjectId);
 	}
 }

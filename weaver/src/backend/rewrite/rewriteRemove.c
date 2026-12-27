@@ -48,7 +48,7 @@ RewriteGetRuleEventRel(char *rulename)
 							   PointerGetDatum(eventrel),
 							   0, 0, 0);
 	if (!HeapTupleIsValid(htup))
-		elog(ERROR, "Class '%lu' not found", eventrel);
+		elog(ERROR, "Class '%" PRIu64 "' not found", eventrel);
 
 	return NameStr(((Form_weaver_class) GETSTRUCT(htup))->relname);
 }

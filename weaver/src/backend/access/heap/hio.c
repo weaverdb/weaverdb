@@ -209,7 +209,7 @@ RelationGetTupleData(Relation rel, HeapTuple tuple, bool readonly, Buffer buffer
                 desc->ioflags &= BM_READONLY;
                 if ( status == SM_SUCCESS ) {
                     if ( !PageConfirmChecksum((Page)(desc->data) ) ) {
-                        elog(WARN, "Heap Page is corrupted name:%s page:%ld", NameStr(rel->rd_rel->relname), ItemPointerGetBlockNumber(pointer));
+                        elog(WARN, "Heap Page is corrupted name:%s page:%" PRIu64 "", NameStr(rel->rd_rel->relname), ItemPointerGetBlockNumber(pointer));
                     }
                 }
             }

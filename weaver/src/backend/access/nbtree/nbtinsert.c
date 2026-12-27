@@ -2303,7 +2303,7 @@ _bt_validate_node(Relation rel, BlockNumber block) {
                              (unsigned) current,
                              (unsigned long) ItemPointerGetBlockNumber(pointer),
                              (unsigned) ItemPointerGetOffsetNumber(pointer));
-                elog(WARN, "nbtree: Removing btree leaf page index tuple block: %ld offset: %d", block, current);
+                elog(WARN, "nbtree: Removing btree leaf page index tuple block: %" PRIu64 " offset: %d", block, current);
                 current = OffsetNumberPrev(current);
                 changed = true;
             }
@@ -2388,7 +2388,7 @@ _bt_validate_leaf(Relation rel, BlockNumber block) {
                              (unsigned) current,
                              (unsigned long) ItemPointerGetBlockNumber(pointer),
                              (unsigned) ItemPointerGetOffsetNumber(pointer));
-                elog(WARN, "nbtree: Removing btree leaf page index tuple block: %ld offset: %d", block, current);
+                elog(WARN, "nbtree: Removing btree leaf page index tuple block: %" PRIu64 " offset: %d", block, current);
                 current = OffsetNumberPrev(current);
                 changed = true;
             } else {
