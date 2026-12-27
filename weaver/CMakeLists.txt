@@ -8,6 +8,7 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Android" AND NOT CMAKE_CROSSCOMPILING)
 	add_subdirectory(src/test/crash_injector)
 	add_subdirectory(src/test/embed_sql)
 	add_subdirectory(src/test/dbwriter_cio)
+	add_subdirectory(src/test/lock_perf_bench)
 	add_dependencies(weaverdb weaver_crash_injector weaver_embed_sql weaver_dbwriter_cio_test)
 endif()
 
