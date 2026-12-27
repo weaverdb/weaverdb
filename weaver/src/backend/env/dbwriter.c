@@ -451,6 +451,15 @@ void DBCreateWriterThread(DBMode mode) {
 
 void* SyncWriter(void *jones) {    
     Env            *env = CreateEnv(NULL);
+
+    /*
+     * ShutdownProcessing can be published before this thread finishes
+     * starting. CreateEnv returns NULL in that window; exit so
+     * ShutdownDBWriter can join instead of faulting in MemoryContextInit.
+     */
+    if (env == NULL) {
+        return NULL;
+    }
     
     SetEnv(env);
     SetProcessingMode(InitProcessing);
@@ -547,6 +556,14 @@ void* DBWriter(void *jones) {
     char            dbuser[255];
     WriteGroup     cart = NULL;
     Env            *env = CreateEnv(NULL);
+
+    /*
+     * Same shutdown race as SyncWriter/Poolsweep: CreateEnv returns NULL
+     * once ShutdownProcessing is set. Leave without touching GetEnv().
+     */
+    if (env == NULL) {
+        return NULL;
+    }
     
     SetEnv(env);
     SetProcessingMode(InitProcessing);
