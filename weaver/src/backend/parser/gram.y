@@ -324,15 +324,15 @@ static void doNegateFloat(Value *v);
 /* Keywords (in SQL92 reserved words) */
 %token	ABSOLUTE ACTION ADD ALL ALTER AND ANY AS ASC
 		BEGIN_PROCEDURE BEGIN_TRANS BETWEEN BOTH BY
-		CASCADE CASE CAST CHAR CHARACTER CHECK CLOSE
+		CASCADE CASE CAST SQLCHAR CHARACTER CHECK CLOSE
 		COALESCE COLLATE COLUMN COMMIT
 		CONSTRAINT CONSTRAINTS CREATE CROSS CURRENT CURRENT_DATE
 		CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR
 		DAY_P DEC DECIMAL DECLARE DEFAULT DELETE DESC
 		DISTINCT DOUBLE DROP
 		ELSE END_PROCEDURE END_TRANS EXCEPT EXECUTE EXISTS EXTRACT
-		FALSE_P FIXFLAGS FETCH FLOAT FOR FOREIGN FROM FULL
-		GLOBAL GROUP HAVING HOUR_P
+		FALSE_P FIXFLAGS FETCH FLOAT_P FOR FOREIGN FROM FULL
+		GLOBAL GROUP_P HAVING HOUR_P
 		IN INNER_P INSENSITIVE INSERT INTERSECT INTERVAL INTO IS
 		ISOLATION JOIN KEY LANGUAGE LEADING LEFT LEVEL LIKE LOCAL
 		MATCH MINUTE_P MONTH_P NAMES
@@ -628,7 +628,7 @@ user_list:  user_list ',' UserId
 				}
 		;
 
-user_group_clause:  IN GROUP user_list			{ $$ = $3; }
+user_group_clause:  IN GROUP_P user_list			{ $$ = $3; }
 			| /*EMPTY*/							{ $$ = NULL; }
 		;
 
@@ -644,7 +644,7 @@ user_valid_clause:  VALID UNTIL SCONST			{ $$ = $3; }
  *
  *****************************************************************************/
 
-CreateGroupStmt:  CREATE GROUP UserId 
+CreateGroupStmt:  CREATE GROUP_P UserId 
 				{
 					CreateGroupStmt *n = makeNode(CreateGroupStmt);
 					n->name = $3;
@@ -652,7 +652,7 @@ CreateGroupStmt:  CREATE GROUP UserId
 					n->initUsers = NULL;
 					$$ = (Node *)n;
 				}
-			| CREATE GROUP UserId WITH sysid_clause users_in_new_group_clause
+			| CREATE GROUP_P UserId WITH sysid_clause users_in_new_group_clause
 				{
 					CreateGroupStmt *n = makeNode(CreateGroupStmt);
 					n->name = $3;
@@ -673,7 +673,7 @@ users_in_new_group_clause:  USER user_list		{ $$ = $2; }
  *
  *****************************************************************************/
 
-AlterGroupStmt:  ALTER GROUP UserId ADD USER user_list
+AlterGroupStmt:  ALTER GROUP_P UserId ADD USER user_list
 				{
 					AlterGroupStmt *n = makeNode(AlterGroupStmt);
 					n->name = $3;
@@ -682,7 +682,7 @@ AlterGroupStmt:  ALTER GROUP UserId ADD USER user_list
 					n->listUsers = $6;
 					$$ = (Node *)n;
 				}
-			| ALTER GROUP UserId DROP USER user_list
+			| ALTER GROUP_P UserId DROP USER user_list
 				{
 					AlterGroupStmt *n = makeNode(AlterGroupStmt);
 					n->name = $3;
@@ -700,7 +700,7 @@ AlterGroupStmt:  ALTER GROUP UserId ADD USER user_list
  *
  *****************************************************************************/
 
-DropGroupStmt: DROP GROUP UserId
+DropGroupStmt: DROP GROUP_P UserId
 				{
 					DropGroupStmt *n = makeNode(DropGroupStmt);
 					n->name = $3;
@@ -2395,7 +2395,7 @@ grantee:  PUBLIC
 				{
 						$$ = aclmakeuser("A","");
 				}
-		| GROUP ColId
+		| GROUP_P ColId
 				{
 						$$ = aclmakeuser("G",$2);
 				}
@@ -3866,7 +3866,7 @@ name_list:  name
 				{	$$ = lappend($1,makeString($3)); }
 		;
 
-group_clause:  GROUP BY expr_list				{ $$ = $3; }
+group_clause:  GROUP_P BY expr_list				{ $$ = $3; }
 		| /*EMPTY*/								{ $$ = NIL; }
 		;
 
@@ -4202,7 +4202,7 @@ generic:  IDENT									{ $$ = $1; }
  * Provide real DECIMAL() and NUMERIC() implementations now - Jan 1998-12-30
  * - thomas 1997-09-18
  */
-Numeric:  FLOAT opt_float
+Numeric:  FLOAT_P opt_float
 				{
 					$$ = makeNode(TypeName);
 					$$->name = xlateSqlType($2);
@@ -4234,7 +4234,7 @@ Numeric:  FLOAT opt_float
 				}
 		;
 
-numeric:  FLOAT							{ $$ = xlateSqlType("float"); }
+numeric:  FLOAT_P							{ $$ = xlateSqlType("float"); }
 		| DOUBLE PRECISION				{ $$ = xlateSqlType("float"); }
 		| DECIMAL 						{ $$ = xlateSqlType("decimal"); }
 		| DEC							{ $$ = xlateSqlType("decimal"); }
@@ -4394,10 +4394,10 @@ character:  CHARACTER opt_varying opt_charset
 					};
 					$$ = type;
 				}
-		| CHAR opt_varying						{ $$ = xlateSqlType($2 ? "varchar": "bpchar"); }
+		| SQLCHAR opt_varying						{ $$ = xlateSqlType($2 ? "varchar": "bpchar"); }
 		| VARCHAR								{ $$ = xlateSqlType("varchar"); }
 		| NATIONAL CHARACTER opt_varying		{ $$ = xlateSqlType($3 ? "varchar": "bpchar"); }
-		| NATIONAL CHAR opt_varying				{ $$ = xlateSqlType($3 ? "varchar": "bpchar"); }
+		| NATIONAL SQLCHAR opt_varying				{ $$ = xlateSqlType($3 ? "varchar": "bpchar"); }
 		| NCHAR opt_varying						{ $$ = xlateSqlType($2 ? "varchar": "bpchar"); }
 		;
 
@@ -5908,7 +5908,7 @@ ColLabel:  ColId						{ $$ = $1; }
 		| BOTH							{ $$ = "both"; }
 		| CASE							{ $$ = "case"; }
 		| CAST							{ $$ = "cast"; }
-		| CHAR							{ $$ = "char"; }
+		| SQLCHAR							{ $$ = "char"; }
 		| CHARACTER						{ $$ = "character"; }
 		| CHECK							{ $$ = "check"; }
 		| CLUSTER						{ $$ = "cluster"; }
@@ -5939,13 +5939,13 @@ ColLabel:  ColId						{ $$ = $1; }
 		| EXTRACT						{ $$ = "extract"; }
 		| FALSE_P						{ $$ = "false"; }
 		| FIXFLAGS						{ $$ = "fixflags"; }
-		| FLOAT							{ $$ = "float"; }
+		| FLOAT_P							{ $$ = "float"; }
 		| FOR							{ $$ = "for"; }
 		| FOREIGN						{ $$ = "foreign"; }
 		| FROM							{ $$ = "from"; }
 		| FULL							{ $$ = "full"; }
 		| GLOBAL						{ $$ = "global"; }
-		| GROUP							{ $$ = "group"; }
+		| GROUP_P							{ $$ = "group"; }
 		| HAVING						{ $$ = "having"; }
 		| INITIALLY						{ $$ = "initially"; }
 		| IN							{ $$ = "in"; }
