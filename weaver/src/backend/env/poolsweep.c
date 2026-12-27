@@ -271,6 +271,16 @@ Poolsweep(void *args) {
     Env*            env;
 
     env = CreateEnv(NULL);
+    /*
+     * prepareforshutdown publishes ShutdownProcessing before it joins
+     * sweep threads. CreateEnv refuses new environments in that window
+     * and returns NULL. Exit immediately so ShutdownPoolsweep can join
+     * this thread; nothing below has been initialized yet.
+     */
+    if (env == NULL) {
+        tool->env = NULL;
+        return NULL;
+    }
     tool->env = env;
     
     SetEnv(env);

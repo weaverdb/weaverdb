@@ -401,9 +401,24 @@ launch_and_crash() {
 
 index_exists() {
   local name="$1"
-  local out
-  out="$(run_sql persistcrash "select relname from weaver_class where relname = '$name';")"
-  echo "$out" | grep -qE "relname = \"${name}\""
+  local out rc
+  # Callers use this in `if index_exists ...`, which disables errexit.
+  # run_sql's fail() would only exit the $(...) subshell, so a real SQL
+  # or process failure would look like "index absent". Check status here
+  # and fail in this shell. grep without -q so pipefail cannot trip SIGPIPE.
+  set +e
+  out="$(run_sql_raw persistcrash "select relname from weaver_class where relname = '$name';")"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then
+    echo "$out" >&2
+    fail "weaver_embed_sql exited $rc checking index $name"
+  fi
+  if grep -qiE 'ERROR:|FATAL|syntax error' <<<"$out"; then
+    echo "$out" >&2
+    fail "SQL error checking index $name"
+  fi
+  grep -F "relname = \"${name}\"" >/dev/null <<<"$out"
 }
 
 # Recover FATAL "this should not be happening" means AmiTransactionId is
