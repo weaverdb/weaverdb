@@ -280,7 +280,7 @@ DatumGetFloat8(Datum X)
 {
 	if (X == (Datum) 0)
 		return (float8) 0;
-	return *((float8 *) (long) X);
+	return *((float8 *) (uintptr_t) X);
 }
 
 Datum
@@ -288,7 +288,7 @@ Float8GetDatum(float8 X)
 {
 	float8 *r = (float8 *) palloc(sizeof(float8));
 	*r = X;
-	return (Datum) (long) r;
+	return (Datum) (uintptr_t) r;
 }
 
 /* ----------------------------------------------------------------

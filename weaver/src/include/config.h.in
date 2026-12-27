@@ -369,7 +369,9 @@
  */
 
 /* Set to 1 if you have <pwd.h> */
+#ifndef _WIN32
 #define HAVE_PWD_H 1
+#endif
 
 /* Define if you have the <sys/param.h> header file.  */
 #define HAVE_SYS_PARAM_H 1
@@ -442,12 +444,14 @@ int  gethostname(char *name, int namelen);
 /* Set to 1 if you have inet_aton() */
 /* #undef HAVE_INET_ATON */
 #ifndef HAVE_INET_ATON
-# ifdef HAVE_ARPA_INET_H
-#  ifdef HAVE_NETINET_IN_H
-#   include <sys/types.h>
-#   include <netinet/in.h>
+# ifndef _WIN32
+#  ifdef HAVE_ARPA_INET_H
+#   ifdef HAVE_NETINET_IN_H
+#    include <sys/types.h>
+#    include <netinet/in.h>
+#   endif
+#   include <arpa/inet.h>
 #  endif
-#  include <arpa/inet.h>
 # endif
 extern int  inet_aton(const char *cp, struct in_addr * addr);
 #endif
@@ -483,7 +487,9 @@ extern int  inet_aton(const char *cp, struct in_addr * addr);
 #define HAVE_SYSCONF 1
 
 /* Set to 1 if you have getrusage() */
+#ifndef _WIN32
 #define HAVE_GETRUSAGE 1
+#endif
 
 /* Set to 1 if you have waitpid() */
 #define HAVE_WAITPID 1
