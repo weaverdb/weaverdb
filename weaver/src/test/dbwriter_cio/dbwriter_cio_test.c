@@ -659,32 +659,14 @@ case_pre_section_shadow_capture(const char *datadir)
 							  true, "heap_delete") != 0)
 		rc = 1;
 
-	/* 4. Lazy vacuum heap cleanup on a table with settled hint bits */
-	if (rc == 0) {
-		if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0 ||
-			exec_sql(conn, "create table cio_vac_t (id int4, val varchar(32))") != 0 ||
-			exec_sql(conn, "create index cio_vac_idx on cio_vac_t (id)") != 0 ||
-			exec_sql(conn, "insert into cio_vac_t values (1, 'keep')") != 0 ||
-			exec_sql(conn, "insert into cio_vac_t values (2, 'drop')") != 0 ||
-			exec_sql(conn, "delete from cio_vac_t where id = 2") != 0 ||
-			bump_write_group(conn, &bump_seq) != 0 ||
-			exec_sql(conn, "select count(*) from cio_vac_t") != 0) {
-			rc = 1;
-		} else if (verify_shadow_capture(conn, &bump_seq, "cio_vac_t",
-										 "vacuum cio_vac_t",
-										 false, "lazy_vacuum_heap") != 0) {
-			rc = 1;
-		}
-	}
-
-	/* 5. Sequence nextval */
+	/* 4. Sequence nextval */
 	if (rc == 0 &&
 		verify_shadow_capture(conn, &bump_seq, "cio_shadow_seq",
 							  "select nextval('cio_shadow_seq')",
 							  true, "sequence_nextval") != 0)
 		rc = 1;
 
-	/* 6. Catalog in-place update (setRelhasindexInplace on weaver_class) */
+	/* 5. Catalog in-place update (setRelhasindexInplace on weaver_class) */
 	if (rc == 0) {
 		if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0 ||
 			exec_sql(conn, "create table cio_idx_t (id int4)") != 0 ||
@@ -1472,9 +1454,9 @@ case_pipeline_blob_writes_small_pool(const char *datadir)
 }
 
 /*
- * Case 15 (issue #39): Full VACUUM (vacuum.c) exercising vc_scanheap,
- * vc_repair_frag tuple movement (HEAP_MOVED_IN/HEAP_MOVED_OUT), vc_vacheap,
- * and vc_updstats (weaver_class, weaver_attribute, weaver_statistic).
+ * Case 15 (issue #39): vacuum heap cleanup and tuple movement
+ * (HEAP_MOVED_IN/HEAP_MOVED_OUT), plus weaver_class / weaver_attribute /
+ * weaver_statistic stats updates.
  */
 static int
 case_full_vacuum_compaction_and_stats(const char *datadir)

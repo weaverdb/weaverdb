@@ -7,9 +7,9 @@
  *     on-disk page append insert, and vacuum under buffers=64 (issue #37)
  *   - pipelined blob segment writes and tail forward-pointer updates in
  *     write_pipeline_segment_blob under buffers=64 (issue #38)
- *   - full VACUUM heap compaction (vc_scanheap, vc_repair_frag, vc_vacheap)
+ *   - vacuum heap cleanup, HEAP_MOVED_IN/HEAP_MOVED_OUT tuple movement,
  *     and weaver_class / weaver_attribute / weaver_statistic stats updates
- *     (vc_updstats) under buffers=64 (issue #39)
+ *     under buffers=64 (issue #39)
  *   - CREATE SCHEMA, multi-parent INHERITS (weaver_ipl), and multi-page
  *     CLUSTER (rebuildheap) under buffers=64 (issue #40)
  *
