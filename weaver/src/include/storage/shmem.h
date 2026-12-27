@@ -37,14 +37,14 @@ extern SHMEM_OFFSET ShmemBase;
 
 /* coerce an offset into a pointer in this process's address space */
 #define MAKE_PTR(xx_offs)\
-  (ShmemBase+((unsigned long)(xx_offs)))
+  (ShmemBase+((uintptr_t)(xx_offs)))
 
 /* coerce a pointer into a shmem offset */
 #define MAKE_OFFSET(xx_ptr)\
-  (SHMEM_OFFSET) (((unsigned long)(xx_ptr))-ShmemBase)
+  (SHMEM_OFFSET) (((uintptr_t)(xx_ptr))-ShmemBase)
 
 #define SHM_PTR_VALID(xx_ptr)\
-  (((unsigned long)xx_ptr) > ShmemBase)
+  (((uintptr_t)xx_ptr) > ShmemBase)
 
 /* cannot have an offset to ShmemFreeStart (offset 0) */
 #define SHM_OFFSET_VALID(xx_offs)\
@@ -91,8 +91,8 @@ typedef int TableID;
 typedef struct
 {
 	char		key[SHMEM_INDEX_KEYSIZE];		/* string name */
-	unsigned long location;		/* location in shared mem */
-	unsigned long size;			/* numbytes allocated for the structure */
+	SHMEM_OFFSET location;		/* location in shared mem */
+	SHMEM_OFFSET size;			/* numbytes allocated for the structure */
 } ShmemIndexEnt;
 
 /*

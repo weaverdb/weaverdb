@@ -231,7 +231,7 @@ short Begin(ConnMgr conn) {
 
 short Fetch(ConnMgr conn, StmtMgr mgr) {
     if (!IsValid(conn) || mgr == NULL || mgr->statement == NULL) return 1;
-    long val = WFetch(mgr->statement);
+    int64_t val = WFetch(mgr->statement);
     if (val == 4) return 1;
     return CheckForErrors(conn, mgr);
 }
@@ -323,7 +323,7 @@ int64_t ReportError(ConnMgr conn, StmtMgr mgr, const char** text, const char** s
         *state = "INVALID";
         return -1;
     }
-    long code = WGetErrorCode(conn->theConn);
+    int64_t code = WGetErrorCode(conn->theConn);
     if (code != 0) {
         *text = WGetErrorText(conn->theConn);
         *state = WGetErrorState(conn->theConn);
@@ -517,7 +517,7 @@ int IndirectToDirect(void* user, int type, void* data, int size) {
 }
 
 short CheckForErrors(ConnMgr conn, StmtMgr mgr) {
-    long cc = WGetErrorCode(conn->theConn);
+    int64_t cc = WGetErrorCode(conn->theConn);
     if (mgr->errorlevel == 2) {
         return 2;
     }

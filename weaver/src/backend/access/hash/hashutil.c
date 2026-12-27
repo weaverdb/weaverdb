@@ -99,7 +99,7 @@ _hash_call(Relation rel, HashMetaPage metap, Datum key)
 	RegProcedure proc;
 
 	proc = metap->hashm_procid;
-	n = (long) fmgr(proc, key);
+	n = (intptr_t) fmgr(proc, key);
 	bucket = n & metap->hashm_highmask;
 	if (bucket > metap->hashm_maxbucket)
 		bucket = bucket & metap->hashm_lowmask;

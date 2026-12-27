@@ -58,8 +58,8 @@ CATALOG(weaver_class) BOOTSTRAP
 	Oid			reltype;
 	int4		relowner;
 	Oid			relam;
-	long		relpages;
-	long		reltuples;
+	int64		relpages;		/* 64-bit on LP64 and LLP64; C long is 32-bit on Windows */
+	int64		reltuples;
 	Oid			rellongrelid;
 	bool		relhasindex;
 	bool		relisshared;

@@ -138,7 +138,7 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_grabConnecti
 //  done grabbing
 //  logging the id and creating statement space if logon is valid
 
-    return (*env)->ExceptionOccurred(env) ? 0 : (jlong)mgr;
+    return (*env)->ExceptionOccurred(env) ? 0 : (jlong)(intptr_t)mgr;
 }
 
 JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_connectSubConnection
@@ -155,7 +155,7 @@ JNIEXPORT jlong JNICALL Java_org_weaverdb_base_BaseWeaverConnection_connectSubCo
             (*env)->ThrowNew(env,Cache->exception,"could not create sub connection");
         } 
         
-        return (jlong)mgr;
+        return (jlong)(intptr_t)mgr;
 }
 
 JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_dispose

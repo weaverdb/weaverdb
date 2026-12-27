@@ -79,10 +79,10 @@ SPINLOCK	ShmemLock;			/* lock for shared memory allocation */
 
 SPINLOCK	ShmemIndexLock;		/* lock for shmem index access */
 
-static unsigned long *ShmemFreeStart = NULL;	/* pointer to the OFFSET
+static uintptr_t *ShmemFreeStart = NULL;	/* pointer to the OFFSET
 												 * of first free shared
 												 * memory */
-static unsigned long *ShmemIndexOffset = NULL;	/* start of the shmem
+static uintptr_t *ShmemIndexOffset = NULL;	/* start of the shmem
 												 * index table (for
 												 * bootstrap) */
 static int	ShmemBootstrap = FALSE;		/* flag becomes true when shared
@@ -148,7 +148,7 @@ int
 InitShmem(unsigned int key, size_t size,int maxBackends)
 {
 	Pointer		sharedRegion;
-	unsigned long currFreeSpace;
+	uintptr_t currFreeSpace;
 
 	HASHCTL		info;
 	int			hash_flags;
@@ -177,19 +177,19 @@ InitShmem(unsigned int key, size_t size,int maxBackends)
 	}
 
 	/* get pointers to the dimensions of shared memory */
-	ShmemBase = (unsigned long) sharedRegion;
+	ShmemBase = (uintptr_t) sharedRegion;
 	currFreeSpace = 0;
 
 	/* First long in shared memory is the count of available space */
-	ShmemFreeStart = (unsigned long *) ShmemBase;
+	ShmemFreeStart = (uintptr_t *) ShmemBase;
 	/*  next is the total size of the memory segment  */
-	if ( !size ) ShmemSize = *(unsigned long *)(ShmemFreeStart + 1);
+	if ( !size ) ShmemSize = *(uintptr_t *)(ShmemFreeStart + 1);
 	/* next is a shmem pointer to the shmem index */
 	ShmemIndexOffset = ShmemFreeStart + 2;
 	/* next is ShmemVariableCache */
 	ShmemVariableCache = (VariableCache) (ShmemIndexOffset + 1);
 
-	ShmemEnd = (unsigned long) sharedRegion + ShmemSize;
+	ShmemEnd = (uintptr_t) sharedRegion + ShmemSize;
 
 	currFreeSpace += sizeof(ShmemFreeStart) + sizeof(ShmemIndexOffset) +
 		MAXALIGN(sizeof(VariableCacheData));
@@ -213,8 +213,8 @@ InitShmem(unsigned int key, size_t size,int maxBackends)
 	} else {
 		MaxBuffers = ShmemVariableCache->buffers;
 		maxBackends = ShmemVariableCache->maxbackends;		
-		ShmemSize = *(unsigned long *)(ShmemFreeStart + 1);
-		ShmemEnd = (unsigned long) sharedRegion + ShmemSize;    
+		ShmemSize = *(uintptr_t *)(ShmemFreeStart + 1);
+		ShmemEnd = (uintptr_t) sharedRegion + ShmemSize;    
 	}
 
 	/* if ShmemFreeStart is NULL, then the allocator won't work */
@@ -290,7 +290,7 @@ InitShmem(unsigned int key, size_t size,int maxBackends)
 void *
 ShmemAlloc(Size size)
 {
-	unsigned long tmpFree;
+	uintptr_t tmpFree;
 	long	   *newSpace;
 
 	/*
@@ -594,7 +594,7 @@ ShmemInitStruct(char *name, Size size, bool *foundPtr)
 		result->size = size;
 		result->location = MAKE_OFFSET(structPtr);
 	}
-	Assert(ShmemIsValid((unsigned long) structPtr));
+	Assert(ShmemIsValid((uintptr_t) structPtr));
 
 	SpinRelease(ShmemIndexLock);
 	return structPtr;

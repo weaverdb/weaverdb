@@ -119,6 +119,7 @@ static struct typinfo Procid[] = {
 	{"int4", INT4OID, 0, 4, TRUE, 'i', F_INT4IN, F_INT4OUT},
 	{"float4", FLOAT4OID, 0, 4, FALSE, 'i', F_FLOAT4IN, F_FLOAT4OUT},
 	{"long", LONGOID, 0, LONGSIZE, TRUE, 'l', F_LONGIN, F_LONGOUT},
+	{"int64", LONGOID, 0, LONGSIZE, TRUE, 'l', F_LONGIN, F_LONGOUT},
 	{"regproc", REGPROCOID, 0, OIDSIZE, TRUE, 'l', F_REGPROCIN, F_REGPROCOUT},
 	{"text", TEXTOID, 0, -1, FALSE, 'i', F_TEXTIN, F_TEXTOUT},
 	{"oid", OIDOID, 0, OIDSIZE, TRUE, 'l', F_OIDIN, F_OIDOUT},
@@ -481,7 +482,7 @@ boot_openrel(char *relname)
 		{
 			Form_weaver_attribute at = attrtypes[i];
 
-			printf("create attribute %d name %s len %d num %d type %ld align %c\n",
+			printf("create attribute %d name %s len %d num %d type %" PRIu64 " align %c\n",
 				   i, NameStr(at->attname), at->attlen, at->attnum,
 				   at->atttypid,at->attalign
 				);
@@ -618,7 +619,7 @@ InsertOneTuple(Oid objectid)
 
 	if (DebugMode)
 	{
-		printf("InsertOneTuple oid %lu, %d attrs\n", objectid, numattr);
+		printf("InsertOneTuple oid %" PRIu64 ", %d attrs\n", objectid, numattr);
 		fflush(stdout);
 	}
 
@@ -634,7 +635,7 @@ InsertOneTuple(Oid objectid)
 
 	if (DebugMode)
 	{
-		printf("End InsertOneTuple, objectid=%lu\n", objectid);
+		printf("End InsertOneTuple, objectid=%" PRIu64 "\n", objectid);
 		fflush(stdout);
 	}
 
@@ -681,7 +682,7 @@ InsertOneValue(Oid objectid, char *value, int i)
 		ap = *app;
 		if (ap == NULL)
 		{
-			printf("Unable to find atttypid in Typ list! %lu\n",
+			printf("Unable to find atttypid in Typ list! %" PRIu64 "\n",
 				   reldesc->rd_att->attrs[i]->atttypid
 				);
 			Assert(0);
@@ -705,7 +706,7 @@ InsertOneValue(Oid objectid, char *value, int i)
 				break;
 		}
 		if (typeindex >= n_types)
-			elog(ERROR, "can't find type OID %lu", attrtypes[i]->atttypid);
+			elog(ERROR, "can't find type OID %" PRIu64 "", attrtypes[i]->atttypid);
 		if (DebugMode)
 			printf("Typ == NULL, typeindex = %u idx = %d\n", typeindex, i);
 		values[i] = fmgr(Procid[typeindex].inproc, value,

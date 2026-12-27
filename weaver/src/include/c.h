@@ -432,10 +432,14 @@ typedef Datum *DatumPtr;
 
 #define UInt64GetDatum(X) ((Datum) SET_8_BYTES(X))
 
-#define LongGetDatum(X) ((long)SET_8_BYTES(X))
-#define ULongGetDatum(X) ((unsigned long)SET_8_BYTES(X))
-#define DatumGetLong(X) ((long) GET_8_BYTES(X))
-#define DatumGetULong(X) ((unsigned long) GET_8_BYTES(X))
+/*
+ * SQL "long" / BlockNumber values are 64-bit on 64-bit pointer platforms.
+ * C long is 32-bit on Windows LLP64, so these macros use int64/uint64.
+ */
+#define LongGetDatum(X) Int64GetDatum((int64) (X))
+#define ULongGetDatum(X) UInt64GetDatum((uint64) (X))
+#define DatumGetLong(X) DatumGetInt64(X)
+#define DatumGetULong(X) DatumGetUInt64(X)
 
 
 /*
@@ -547,7 +551,7 @@ typedef Datum *DatumPtr;
  * PointerIsValid
  *		True iff pointer is valid.
  */
-#define PointerIsValid(pointer) ((void*)(pointer) != NULL)
+#define PointerIsValid(pointer) ((uintptr_t)(pointer) != 0)
 
 /*
  * PointerIsAligned
@@ -858,8 +862,13 @@ extern char *vararg_format(const char *fmt,...);
 #endif
 
 /* These are for things that are one way on Unix and another on NT */
+#ifdef _WIN32
+#define NULL_DEV		"NUL"
+#define SEP_CHAR		'\\'
+#else
 #define NULL_DEV		"/dev/null"
 #define SEP_CHAR		'/'
+#endif
 
 /* O_BINARY is meaningful on Windows; POSIX open() is always binary. */
 #ifndef O_BINARY

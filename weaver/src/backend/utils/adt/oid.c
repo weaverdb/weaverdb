@@ -45,8 +45,8 @@ oidvectorin(char *oidString)
 
 	for (slot = 0; *oidString && slot < INDEX_MAX_KEYS; slot++)
 	{
-        long home;
-        if ( sscanf(oidString, "%lu",&home) == -1)
+        uint64_t home;
+        if ( sscanf(oidString, "%" SCNu64, &home) == -1)
             break;
         result[slot] = (Oid)home;
         
@@ -119,24 +119,23 @@ oidout(Oid o)
 	return longout(o);
 }
 
-long
+int64
 longin(char *s)
 {
 #ifdef MACOSX
-    long send = (long)atoi(s);
+    int64 send = (int64)atoi(s);
 #else
-	long send = (long)atoll(s);
+	int64 send = (int64)atoll(s);
 #endif
     return send;
 }
 
 char*
-longout(long l)
+longout(int64 l)
 {
-    long long process = (long long)l;
     char* data = palloc(24);
     memset(data,0x00,24);
-    lltoa(process,data);
+    lltoa(l,data);
     return data;
 }
 
@@ -217,15 +216,15 @@ oidvectorgt(Oid *arg1, Oid *arg2)
 }
 
 bool
-oideqlong(Oid arg1, long arg2)
+oideqlong(Oid arg1, int64 arg2)
 {
-    return arg2 >=0 && arg1 == arg2;
+    return arg2 >=0 && arg1 == (Oid) arg2;
 }
 
 bool
-longeqoid(long arg1, Oid arg2)
+longeqoid(int64 arg1, Oid arg2)
 {
-    return arg1 >= 0 && arg1 == arg2;
+    return arg1 >= 0 && (Oid) arg1 == arg2;
 }
 
 bool

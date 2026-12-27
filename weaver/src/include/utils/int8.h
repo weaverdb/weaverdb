@@ -28,7 +28,7 @@
 
 /* this should be set in config.h: */
 #ifndef INT64_FORMAT
-#define INT64_FORMAT "%ld"
+#define INT64_FORMAT "%lld"
 #endif
 
 
