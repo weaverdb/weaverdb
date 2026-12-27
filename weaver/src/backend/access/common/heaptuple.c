@@ -134,7 +134,7 @@ DataFill(char *data,
 					   DatumGetInt32(value[i]) :
 					   *((int32 *) value[i]));
 			break;
-#ifdef _LP64
+#ifdef WEAVER_64BIT
 		case sizeof(int64):
 			*((int64 *) data) = (att[i]->attbyval ?
 					   DatumGetInt64(value[i]) :
@@ -901,8 +901,8 @@ HeapFetchAtt(Form_weaver_attribute * ap, void *tupledata)
 		case sizeof(int16):
 			returnval = (Datum) * (int16 *) tupledata;
 			break;
-		case sizeof(long):
-			returnval = (Datum) *(long *) tupledata;
+		case LONGSIZE:
+			returnval = (Datum) *(int64 *) tupledata;
 			break;
 		default:
 			returnval = (Datum) * (int32 *) tupledata;

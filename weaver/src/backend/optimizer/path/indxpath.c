@@ -1982,7 +1982,7 @@ prefix_quals(Var *leftop, Oid expr_op,
 			break;
 
 		default:
-			elog(ERROR, "prefix_quals: unexpected operator %lu", expr_op);
+			elog(ERROR, "prefix_quals: unexpected operator %" PRIu64 "", expr_op);
 			return NIL;
 	}
 
@@ -1993,7 +1993,7 @@ prefix_quals(Var *leftop, Oid expr_op,
 	{
 		oproid = find_operator("=", datatype);
 		if (oproid == InvalidOid)
-			elog(ERROR, "prefix_quals: no = operator for type %lu", datatype);
+			elog(ERROR, "prefix_quals: no = operator for type %" PRIu64 "", datatype);
 		con = string_to_const(prefix, datatype);
 		op = makeOper(oproid, InvalidOid, BOOLOID, 0, NULL);
 		expr = make_opclause(op, leftop, (Var *) con);
@@ -2008,7 +2008,7 @@ prefix_quals(Var *leftop, Oid expr_op,
 	 */
 	oproid = find_operator(">=", datatype);
 	if (oproid == InvalidOid)
-		elog(ERROR, "prefix_quals: no >= operator for type %lu", datatype);
+		elog(ERROR, "prefix_quals: no >= operator for type %" PRIu64 "", datatype);
 	con = string_to_const(prefix, datatype);
 	op = makeOper(oproid, InvalidOid, BOOLOID, 0, NULL);
 	expr = make_opclause(op, leftop, (Var *) con);
@@ -2023,7 +2023,7 @@ prefix_quals(Var *leftop, Oid expr_op,
 	{
 		oproid = find_operator("<", datatype);
 		if (oproid == InvalidOid)
-			elog(ERROR, "prefix_quals: no < operator for type %lu", datatype);
+			elog(ERROR, "prefix_quals: no < operator for type %" PRIu64 "", datatype);
 		con = string_to_const(greaterstr, datatype);
 		op = makeOper(oproid, InvalidOid, BOOLOID, 0, NULL);
 		expr = make_opclause(op, leftop, (Var *) con);

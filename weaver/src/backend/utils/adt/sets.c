@@ -88,7 +88,7 @@ SetDefine(char *querystr, char *typename)
 	if (!strcmp((char *) procname, (char *) &(proc->proname)))
 	{
 		/* make the real proc name */
-		sprintf(realprocname, "set%lu", setoid);
+		sprintf(realprocname, "set%" PRIu64 "", setoid);
 
 		/* set up the attributes to be modified or kept the same */
 		repl[0] = 'r';

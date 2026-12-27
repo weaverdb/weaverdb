@@ -1,4 +1,3 @@
-
 add_library(weaver_jni SHARED 
 	WeaverStmtManager.c 
 	BaseWeaverConnection.c 
@@ -19,6 +18,18 @@ if (APPLE)
         BUILD_RPATH "@loader_path"
         INSTALL_RPATH "@loader_path"
         BUILD_WITH_INSTALL_RPATH TRUE)
+elseif (WIN32)
+    target_link_options(weaver_jni PRIVATE
+        -fvisibility=hidden
+        -static-libgcc
+        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    set_target_properties(weaver_jni PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "weaver_jni"
+        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib
+        LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib
+        ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib)
+    target_sources(weaver_jni PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/weaver_jni.def)
 else()
     target_link_options(weaver_jni PRIVATE
         -fvisibility=hidden

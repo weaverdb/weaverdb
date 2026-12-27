@@ -80,7 +80,7 @@ PQfn(int fnid,
 		else if ((Size) args[i].len > sizeof(int4))
 			elog(ERROR, "arg_length of argument %d too long", i);
 		else
-			arg[i] = (char *)(long)(args[i].u.integer);
+			arg[i] = (char *)(intptr_t)(args[i].u.integer);
 	}
 
 	/* ----------------
@@ -98,7 +98,7 @@ PQfn(int fnid,
 		return "0";
 
 	if (result_is_int)
-		*result_buf = (long) retval;
+		*result_buf = (intptr_t) retval;
 	else
 		memmove(result_buf, retval, result_len);
 	return "G";

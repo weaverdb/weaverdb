@@ -123,7 +123,7 @@ CreateTrigger(CreateTrigStmt *stmt)
 	{
 		constrname = stmt->trigname;
 		stmt->trigname = constrtrigname;
-		sprintf(constrtrigname, "RI_ConstraintTrigger_%ld", newoid());
+		sprintf(constrtrigname, "RI_ConstraintTrigger_%" PRIu64 "", newoid());
 
 		if (strcmp(stmt->constrrelname, "") == 0)
 			constrrelid = 0;
@@ -212,7 +212,7 @@ CreateTrigger(CreateTrigStmt *stmt)
 			ObjectIdGetDatum(((Form_weaver_proc) GETSTRUCT(tuple))->prolang),
 									  0, 0, 0);
 		if (!HeapTupleIsValid(langTup))
-			elog(ERROR, "CreateTrigger: cache lookup for PL %lu failed",
+			elog(ERROR, "CreateTrigger: cache lookup for PL %" PRIu64 " failed",
 				 ((Form_weaver_proc) GETSTRUCT(tuple))->prolang);
 		if (((Form_weaver_language) GETSTRUCT(langTup))->lanispl == false)
 			elog(ERROR, "CreateTrigger: only builtin, C and PL functions are supported");

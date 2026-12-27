@@ -112,7 +112,7 @@ fmgr_c(FmgrInfo *finfo,
 			 */
 			if (finfo->fn_oid == F_NULLVALUE || finfo->fn_oid == F_NONNULLVALUE)
 				returnValue = (*fmgr_faddr_2(finfo)) (values->data[0],
-													   (long) isNull);
+													   (intptr_t) isNull);
 			else
 				returnValue = (*fmgr_faddr_1(finfo)) (values->data[0]);
 			break;
@@ -496,7 +496,7 @@ fmgr_c(FmgrInfo *finfo,
 			break;
 #endif
 		default:
-			elog(ERROR, "fmgr_c: function %lu: too many arguments (%d > %d)",
+			elog(ERROR, "fmgr_c: function %" PRIu64 ": too many arguments (%d > %d)",
 				 finfo->fn_oid, finfo->fn_nargs, FUNC_MAX_ARGS);
 			break;
 	}
@@ -537,7 +537,7 @@ fmgr_info(Oid procedureId, FmgrInfo *finfo)
                                                              0, 0, 0);
 		if (!HeapTupleIsValid(procedureTuple))
 		{
-			elog(ERROR, "fmgr_info: function %lu: cache lookup failed",
+			elog(ERROR, "fmgr_info: function %" PRIu64 ": cache lookup failed",
 				 procedureId);
 		}
 		procedureStruct = (FormData_weaver_proc *) GETSTRUCT(procedureTuple);
@@ -585,7 +585,7 @@ fmgr_info(Oid procedureId, FmgrInfo *finfo)
                                 }
 				break;
 			default:
-					elog(ERROR, "fmgr_info: %s %lu",
+					elog(ERROR, "fmgr_info: %s %" PRIu64 "",
 						 "Cache lookup for language failed",
 						 DatumGetObjectId(procedureStruct->prolang));
 				break;
@@ -619,7 +619,7 @@ fmgr(Oid procedureId,...)
 	pronargs = finfo.fn_nargs;
 
 	if (pronargs > FUNC_MAX_ARGS)
-		elog(ERROR, "fmgr: function %lu: too many arguments (%d > %d)",
+		elog(ERROR, "fmgr: function %" PRIu64 ": too many arguments (%d > %d)",
 			 procedureId, pronargs, FUNC_MAX_ARGS);
 
         if ( language == JAVAlanguageId ) {

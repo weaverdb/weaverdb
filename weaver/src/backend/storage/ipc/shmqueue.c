@@ -180,8 +180,8 @@ SHMQueueFirst(SHM_QUEUE *queue, Pointer *nextPtrPtr, SHM_QUEUE *nextQueue)
 	SHM_QUEUE  *elemPtr = (SHM_QUEUE *) MAKE_PTR((queue)->next);
 
 	Assert(SHM_PTR_VALID(queue));
-	*nextPtrPtr = (Pointer) (((unsigned long) *nextPtrPtr) +
-				((unsigned long) elemPtr) - ((unsigned long) nextQueue));
+	*nextPtrPtr = (Pointer) (((uintptr_t) *nextPtrPtr) +
+				((uintptr_t) elemPtr) - ((uintptr_t) nextQueue));
 
 	/*
 	 * nextPtrPtr a ptr to a structure linked in the queue nextQueue is

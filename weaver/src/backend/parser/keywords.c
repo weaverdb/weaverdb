@@ -58,7 +58,7 @@ static ScanKeyword ScanKeywords[] = {
 	{"cascade", CASCADE},
 	{"case", CASE},
 	{"cast", CAST},
-	{"char", CHAR},
+	{"char", SQLCHAR},
 	{"character", CHARACTER},
 	{"check", CHECK},
 	{"close", CLOSE},
@@ -114,7 +114,7 @@ static ScanKeyword ScanKeywords[] = {
 	{"false", FALSE_P},
 	{"fetch", FETCH},
 	{"fixflags", FIXFLAGS},
-	{"float", FLOAT},
+	{"float", FLOAT_P},
 	{"for", FOR},
 	{"force", FORCE},
 	{"foreign", FOREIGN},
@@ -127,7 +127,7 @@ static ScanKeyword ScanKeywords[] = {
 #ifdef USEACL
 	{"grant", GRANT},
 #endif
-	{"group", GROUP},
+	{"group", GROUP_P},
 	{"handler", HANDLER},
 	{"having", HAVING},
 	{"hour", HOUR_P},

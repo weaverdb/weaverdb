@@ -690,7 +690,7 @@ _outFjoin(StringInfo str, Fjoin *node)
 	_outNode(str, node->fj_innerNode);
 
 	appendStringInfo(str, " :results @ 0x%x :alwaysdone",
-					 (long) node->fj_results);
+					 (uintptr_t) node->fj_results);
 
 	for (i = 0; i < node->fj_nNodes; i++)
 		appendStringInfo(str, (node->fj_alwaysDone[i]) ? "true" : "false");
@@ -892,7 +892,7 @@ _outFunc(StringInfo str, Func *node)
 					 node->funcsize);
 
 	appendStringInfo(str, " :func_fcache @ 0x%x :func_tlist ",
-					 (long) node->func_fcache);
+					 (uintptr_t) node->func_fcache);
 	_outNode(str, node->func_tlist);
 
 	appendStringInfo(str, " :func_planlist ");
@@ -943,7 +943,7 @@ _outEState(StringInfo str, EState *node)
 	_outNode(str, node->es_range_table);
 
 	appendStringInfo(str, " :result_relation_info @ 0x%x ",
-					 (long) (node->es_result_relation_info));
+					 (uintptr_t) (node->es_result_relation_info));
 }
 
 /*
@@ -1266,14 +1266,14 @@ _outStream(StringInfo str, Stream *node)
 {
 	appendStringInfo(str,
 					 " STREAM :pathptr @ 0x%x :cinfo @ 0x%x :clausetype %d :upstream @ 0x%x ",
-					 (long) node->pathptr,
-					 (long) node->cinfo,
-					 (long) node->clausetype,
-					 (long) node->upstream);
+					 (uintptr_t) node->pathptr,
+					 (uintptr_t) node->cinfo,
+					 (uintptr_t) node->clausetype,
+					 (uintptr_t) node->upstream);
 
 	appendStringInfo(str,
 		   " :downstream @ 0x%x :groupup %d :groupcost %f :groupsel %f ",
-					 (long) node->downstream,
+					 (uintptr_t) node->downstream,
 					 node->groupup,
 					 node->groupcost,
 					 node->groupsel);

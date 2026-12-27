@@ -1256,7 +1256,7 @@ ExecEvalExpr(Node * expression,
                                             isNull,
                                             isDone);
                     if (checkType != returnType) {
-                        elog(WARN, "relabel return type does not equal expected type %ld != %ld", checkType, returnType);
+                        elog(WARN, "relabel return type does not equal expected type %" PRIu64 " != %" PRIu64 "", checkType, returnType);
                     }
                 }
 		break;

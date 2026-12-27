@@ -83,6 +83,12 @@ ValidateBinary(char *path)
 		return -1;
 	}
 
+#ifdef _WIN32
+	/* MinGW stat() often leaves execute bits clear on .exe files. */
+	if (buf.st_mode & S_IRUSR)
+		return 0;
+#endif
+
 	/*
 	 * Ensure that we are using an authorized backend.
 	 *
@@ -176,26 +182,61 @@ FindExec(char *full_path, char *argv0, char *binary_name)
 	 * (making sure that a relative path is made absolute before returning
 	 * it).
 	 */
-	if (argv0 && (p = strrchr(argv0, '/')) && *++p)
 	{
-		if (*argv0 == '/' || !getcwd(buf, MAXPGPATH))
-			buf[0] = '\0';
-		else
-			strcat(buf, "/");
-		strcat(buf, argv0);
-		p = strrchr(buf, '/');
-		strcpy(++p, binary_name);
-		if (!ValidateBinary(buf))
+		char	   *slash = argv0 ? strrchr(argv0, '/') : NULL;
+#ifdef _WIN32
+		char	   *bslash = argv0 ? strrchr(argv0, '\\') : NULL;
+		int			absolute;
+
+		if (bslash && (!slash || bslash > slash))
+			slash = bslash;
+		absolute = (argv0 && (argv0[0] == '/' || argv0[0] == '\\' ||
+							  (argv0[0] != '\0' && argv0[1] == ':')));
+#else
+		int			absolute = (argv0 && argv0[0] == '/');
+#endif
+		if (slash && slash[1])
 		{
-			strncpy(full_path, buf, MAXPGPATH);
-			if (DebugLvl)
-				fprintf(stderr, "FindExec: found \"%s\" using argv[0]\n",
-						full_path);
-			return 0;
+			if (absolute || !getcwd(buf, MAXPGPATH))
+				buf[0] = '\0';
+			else
+			{
+				strcat(buf, "/");
+			}
+			strcat(buf, argv0);
+#ifdef _WIN32
+			{
+				char	   *cut = strrchr(buf, '/');
+				char	   *bcut = strrchr(buf, '\\');
+
+				if (bcut && (!cut || bcut > cut))
+					cut = bcut;
+				p = cut;
+			}
+#else
+			p = strrchr(buf, '/');
+#endif
+			strcpy(++p, binary_name);
+			if (!ValidateBinary(buf))
+			{
+				strncpy(full_path, buf, MAXPGPATH);
+				if (DebugLvl)
+					fprintf(stderr, "FindExec: found \"%s\" using argv[0]\n",
+							full_path);
+				return 0;
+			}
+#ifdef _WIN32
+			strcat(buf, ".exe");
+			if (!ValidateBinary(buf))
+			{
+				strncpy(full_path, buf, MAXPGPATH);
+				return 0;
+			}
+#endif
+			fprintf(stderr, "FindExec: invalid binary \"%s\"\n",
+					buf);
+			return -1;
 		}
-		fprintf(stderr, "FindExec: invalid binary \"%s\"\n",
-				buf);
-		return -1;
 	}
 
 	/*
@@ -209,19 +250,37 @@ FindExec(char *full_path, char *argv0, char *binary_name)
 		pathlen = strlen(p);
 		path = os_malloc(pathlen + 1);
 		strcpy(path, p);
+#ifdef _WIN32
+		for (startp = path, endp = strchr(path, ';');
+			 startp && *startp;
+			 startp = endp + 1, endp = strchr(startp, ';'))
+#else
 		for (startp = path, endp = strchr(path, ':');
 			 startp && *startp;
 			 startp = endp + 1, endp = strchr(startp, ':'))
+#endif
 		{
 			if (startp == endp) /* it's a "::" */
 				continue;
 			if (endp)
 				*endp = '\0';
+#ifdef _WIN32
+			if ((startp[0] == '/' || startp[0] == '\\' ||
+				 (startp[0] != '\0' && startp[1] == ':')) ||
+				!getcwd(buf, MAXPGPATH))
+#else
 			if (*startp == '/' || !getcwd(buf, MAXPGPATH))
+#endif
 				buf[0] = '\0';
 			strcat(buf, startp);
 			strcat(buf, "/");
 			strcat(buf, binary_name);
+#ifdef _WIN32
+			if (ValidateBinary(buf) != 0)
+			{
+				strcat(buf, ".exe");
+			}
+#endif
 			switch (ValidateBinary(buf))
 			{
 				case 0: /* found ok */

@@ -837,7 +837,7 @@ fix_indxqual_references(List *indexquals, IndexPath *index_path)
 										 ObjectIdGetDatum(indexid),
 										 0, 0, 0);
 		if (!HeapTupleIsValid(indexTuple))
-			elog(ERROR, "fix_indxqual_references: index %lu not found in weaver_class",
+			elog(ERROR, "fix_indxqual_references: index %" PRIu64 " not found in weaver_class",
 				 indexid);
 		relam = ((Form_weaver_class) GETSTRUCT(indexTuple))->relam;
 
@@ -846,7 +846,7 @@ fix_indxqual_references(List *indexquals, IndexPath *index_path)
 										 ObjectIdGetDatum(indexid),
 										 0, 0, 0);
 		if (!HeapTupleIsValid(indexTuple))
-			elog(ERROR, "fix_indxqual_references: index %lu not found in weaver_index",
+			elog(ERROR, "fix_indxqual_references: index %" PRIu64 " not found in weaver_index",
 				 indexid);
 		index = (Form_weaver_index) GETSTRUCT(indexTuple);
 

@@ -51,7 +51,7 @@ PageInit(Page page, Size pageSize, Size specialSize)
 
 	specialSize = MAXALIGN(specialSize);
 
-	p->pd_lower = ((unsigned long)&p->pd_linp) - ((unsigned long)p);
+	p->pd_lower = ((uintptr_t)&p->pd_linp) - ((uintptr_t)p);
 	p->pd_upper = pageSize - specialSize;
 	p->pd_special = pageSize - specialSize;
         p->checksum = InitCRC64;
@@ -205,7 +205,7 @@ PageGetTempPage(Page page, Size specialSize)
 	MemSet((char *) &(thdr->pd_linp[0]), 0, size);
 
 	/* set high, low water marks */
-	thdr->pd_lower = ((unsigned long)&thdr->pd_linp) - ((unsigned long)thdr);
+	thdr->pd_lower = ((uintptr_t)&thdr->pd_linp) - ((uintptr_t)thdr);
 	thdr->pd_upper = pageSize - MAXALIGN(specialSize);
 
 	return temp;
@@ -510,7 +510,7 @@ OffsetNumber PageGetMaxOffsetNumber(Page page)
 {
 	PageHeader ph = (PageHeader)page;
 	long tail = ph->pd_lower;
-	long head = (((unsigned long)&(ph->pd_linp)) - ((unsigned long)ph));  
+	long head = (((uintptr_t)&(ph->pd_linp)) - ((uintptr_t)ph));  
         if ( tail <= head ) return 0;
 	long max = ( tail - head ) / MAXALIGN(sizeof(ItemIdData));
  /*       printf("g max:%i\n",max);      */
@@ -520,7 +520,7 @@ OffsetNumber PageGetMaxOffsetNumber(Page page)
 void PageSetLinePointerCount(Page page,Size loc)
 {
 	PageHeader ph = (PageHeader)page;
-	long head = (((unsigned long)&(ph->pd_linp)) - ((unsigned long)ph));  
+	long head = (((uintptr_t)&(ph->pd_linp)) - ((uintptr_t)ph));  
 	ph->pd_lower = (loc * MAXALIGN(sizeof(ItemIdData))) + head;
         Assert(ph->pd_lower < ph->pd_upper);
 }
@@ -529,7 +529,7 @@ bool PageIsEmpty(Page page)
 {
         PageHeader ph = (PageHeader)page;
         long tail = ph->pd_lower;
-        long head = (((unsigned long)&(ph->pd_linp)) - ((unsigned long)ph));  
+        long head = (((uintptr_t)&(ph->pd_linp)) - ((uintptr_t)ph));  
         if ( head >= tail ) {
             return true;
         } else {
@@ -546,7 +546,7 @@ crc64 PageInsertChecksum(Page page)
         ph->checksum = InvalidCRC64;
         return ph->checksum;
     } else {
-        len = len - ((unsigned long)&ph->pd_linp - (unsigned long)page);
+        len = len - ((uintptr_t)&ph->pd_linp - (uintptr_t)page);
         ph->checksum = (uint64)checksum_block((unsigned char*)&ph->pd_linp,len); 
         return (crc64)ph->checksum;
     }
@@ -569,7 +569,7 @@ bool PageConfirmChecksum(Page page)
     if ( ph->checksum == InvalidCRC64 || ph->checksum == InitCRC64 ) return true;
 
     int len = BLCKSZ;
-    len = len - ((unsigned long)&ph->pd_linp - (unsigned long)page);
+    len = len - ((uintptr_t)&ph->pd_linp - (uintptr_t)page);
     checksum = ph->checksum;
     confirm = (crc64)checksum_block((unsigned char*)&ph->pd_linp,len); 
     return eq_crc64(checksum,confirm);
@@ -602,7 +602,7 @@ PageIsEmptyInit(Page page)
 	if (PageIsNew(page) || PageChecksumIsInit(page))
 		return true;
 
-	linp = (unsigned long) &ph->pd_linp - (unsigned long) ph;
+	linp = (uintptr_t) &ph->pd_linp - (uintptr_t) ph;
 	return ph->pd_lower == linp
 		&& ph->pd_upper == BLCKSZ
 		&& ph->pd_special == BLCKSZ;

@@ -177,6 +177,13 @@ PG_EXTERN int32 weaver_atoi(char *s, int size, int c);
 #define itoa weaver_itoa
 #define ltoa weaver_ltoa
 #endif	 /* QNX */
+
+#ifdef _WIN32
+/* MinGW/MSVC CRTs export itoa/ltoa/_i64toa with different signatures. */
+#define itoa weaver_itoa
+#define ltoa weaver_ltoa
+#define lltoa weaver_lltoa
+#endif
 PG_EXTERN void itoa(int i, char *a);
 PG_EXTERN void ltoa(int32 l, char *a);
 PG_EXTERN void lltoa(int64 l, char *a);
@@ -345,10 +352,10 @@ PG_EXTERN bool oideqint4(Oid arg1, int32 arg2);
 PG_EXTERN bool int4eqoid(int32 arg1, Oid arg2);
 PG_EXTERN text *oid_text(Oid arg1);
 PG_EXTERN Oid	text_oid(text *arg1);
-PG_EXTERN long longin(char* s);
-PG_EXTERN char* longout(long l);
-PG_EXTERN bool longeqoid(long arg1,Oid arg2);
-PG_EXTERN bool oideqlong(Oid arg1,long arg2);
+PG_EXTERN int64 longin(char* s);
+PG_EXTERN char* longout(int64 l);
+PG_EXTERN bool longeqoid(int64 arg1,Oid arg2);
+PG_EXTERN bool oideqlong(Oid arg1,int64 arg2);
 
 /* regexp.c */
 PG_EXTERN bool nameregexeq(NameData *n, struct varlena * p);

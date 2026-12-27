@@ -27,12 +27,18 @@ public class NativePlatformTest {
     }
 
     @Test
+    public void windowsX86_64Aliases() {
+        Assertions.assertEquals("windows-x86_64", NativeLoader.platformId("Windows 11", "amd64"));
+        Assertions.assertEquals("windows-x86_64", NativeLoader.platformId("Windows 10", "x86_64"));
+    }
+
+    @Test
     public void unsupportedPlatformNamesOsAndArch() {
-        UnsatisfiedLinkError windows = Assertions.assertThrows(UnsatisfiedLinkError.class,
-                () -> NativeLoader.platformId("Windows 11", "amd64"));
-        Assertions.assertTrue(windows.getMessage().contains("Windows 11"), windows.getMessage());
-        Assertions.assertTrue(windows.getMessage().contains("amd64"), windows.getMessage());
-        Assertions.assertTrue(windows.getMessage().contains("linux-x86_64"), windows.getMessage());
+        UnsatisfiedLinkError windowsArm = Assertions.assertThrows(UnsatisfiedLinkError.class,
+                () -> NativeLoader.platformId("Windows 11", "aarch64"));
+        Assertions.assertTrue(windowsArm.getMessage().contains("Windows 11"), windowsArm.getMessage());
+        Assertions.assertTrue(windowsArm.getMessage().contains("aarch64"), windowsArm.getMessage());
+        Assertions.assertTrue(windowsArm.getMessage().contains("windows-x86_64"), windowsArm.getMessage());
 
         UnsatisfiedLinkError macIntel = Assertions.assertThrows(UnsatisfiedLinkError.class,
                 () -> NativeLoader.platformId("Mac OS X", "x86_64"));

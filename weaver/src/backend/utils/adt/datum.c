@@ -62,7 +62,7 @@ datumGetSize(Datum value, Oid type, bool byVal, Size len)
 		else
 		{
 			elog(ERROR,
-				 "datumGetSize: Error: type=%ld, byVaL with len=%lld",
+				 "datumGetSize: Error: type=%" PRIu64 ", byVaL with len=%lld",
 				 type, (int64)len);
 		}
 	}

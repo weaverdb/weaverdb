@@ -137,6 +137,8 @@ public final class NativeLoader {
             osKey = "linux";
         } else if (os.contains("mac") || os.contains("darwin")) {
             osKey = "macos";
+        } else if (os.contains("windows")) {
+            osKey = "windows";
         } else {
             throw unsupportedPlatform(osName, osArch);
         }
@@ -158,7 +160,8 @@ public final class NativeLoader {
     static boolean isSupportedPlatform(String platform) {
         return "linux-x86_64".equals(platform)
                 || "linux-aarch64".equals(platform)
-                || "macos-aarch64".equals(platform);
+                || "macos-aarch64".equals(platform)
+                || "windows-x86_64".equals(platform);
     }
 
     /**
@@ -576,7 +579,8 @@ public final class NativeLoader {
 
     static String jniFileName(String jniLibrary) {
         if (jniLibrary.contains("/") || jniLibrary.contains("\\") || jniLibrary.endsWith(".so")
-                || jniLibrary.endsWith(".dylib") || jniLibrary.endsWith(".jnilib")) {
+                || jniLibrary.endsWith(".dylib") || jniLibrary.endsWith(".jnilib")
+                || jniLibrary.endsWith(".dll")) {
             return Path.of(jniLibrary).getFileName().toString();
         }
         return mappedName(jniLibrary);
@@ -619,7 +623,7 @@ public final class NativeLoader {
         return new UnsatisfiedLinkError(
                 "Unsupported WeaverDB native platform os.name=" + osName
                         + " os.arch=" + osArch
-                        + ". Supported platforms: linux-x86_64, linux-aarch64, macos-aarch64"
+                        + ". Supported platforms: linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64"
                         + " (Linux builds are glibc; musl is not supported).");
     }
 

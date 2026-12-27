@@ -99,7 +99,7 @@ init_fcache(Oid foid,
 										 0, 0, 0);
 
 	if (!HeapTupleIsValid(procedureTuple))
-		elog(ERROR, "init_fcache: Cache lookup failed for procedure %lu",
+		elog(ERROR, "init_fcache: Cache lookup failed for procedure %" PRIu64 "",
 			 foid);
 
 	procedureStruct = (Form_weaver_proc) GETSTRUCT(procedureTuple);
@@ -113,7 +113,7 @@ init_fcache(Oid foid,
 									0, 0, 0);
 
 	if (!HeapTupleIsValid(typeTuple))
-		elog(ERROR, "init_fcache: Cache lookup failed for type %lu",
+		elog(ERROR, "init_fcache: Cache lookup failed for type %" PRIu64 "",
 			 procedureStruct->prorettype);
 
 	typeStruct = (Form_weaver_type) GETSTRUCT(typeTuple);
@@ -229,7 +229,7 @@ init_fcache(Oid foid,
 									   Anum_weaver_proc_prosrc,
 									   &isNull);
 		if (isNull)
-			elog(ERROR, "init_fcache: null prosrc for procedure %lu",
+			elog(ERROR, "init_fcache: null prosrc for procedure %" PRIu64 "",
 				 foid);
 		retval->src = textout(tmp);
 		retval->bin = (char *) NULL;
@@ -247,7 +247,7 @@ init_fcache(Oid foid,
 										   Anum_weaver_proc_probin,
 										   &isNull);
 			if (isNull)
-				elog(ERROR, "init_fcache: null probin for procedure %lu",
+				elog(ERROR, "init_fcache: null probin for procedure %" PRIu64 "",
 					 foid);
 			retval->bin = textout(tmp);
 			src = (text *) SysCacheGetAttr(PROCOID,

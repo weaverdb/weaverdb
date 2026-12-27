@@ -219,9 +219,9 @@ restriction_selectivity(Oid functionObjectId,
 	result = (float64) fmgr(functionObjectId,
 							(char *) operatorObjectId,
 							(char *) relationObjectId,
-							(char *) (long) attributeNumber,
+							(char *) (intptr_t) attributeNumber,
 							(char *) constValue,
-							(char *) (long)constFlag,
+							(char *) (intptr_t) constFlag,
 							(char *) NULL);
 	if (!PointerIsValid(result))
 		elog(ERROR, "restriction_selectivity: bad pointer");
@@ -255,9 +255,9 @@ join_selectivity(Oid functionObjectId,
 	result = (float64) fmgr(functionObjectId,
 							(char *) operatorObjectId,
 							(char *) relationObjectId1,
-							(char *) (long) attributeNumber1,
+							(char *) (intptr_t) attributeNumber1,
 							(char *) relationObjectId2,
-							(char *) (long) attributeNumber2,
+							(char *) (intptr_t) attributeNumber2,
 							(char *) NULL);
 	if (!PointerIsValid(result))
 		elog(ERROR, "join_selectivity: bad pointer");

@@ -13,7 +13,6 @@
  * the PG7 register calling convention is set up — do not stub them here.
  */
 #define PG_FREE_IF_COPY(x, n)		((void) 0)
-#define weaver_ltoa(i, ptr)				ltoa((i), (ptr))
 #define float_overflow_error()		((void) 0)
 #define float_underflow_error()		((void) 0)
 #define ArrayGetIntegerTypmods(a, n)	(NULL)
@@ -145,8 +144,6 @@ typedef bool (*IndexBulkDeleteCallback) (void *itemptr, void *callback_state);
 #include "env/env.h"
 
 extern char *fmgr_c(FmgrInfo *finfo, FmgrValues *values, bool *isNull);
-/* weaver_ltoa → Weaver ltoa (utils/adt/numutils.c); avoid pulling builtins.h here */
-extern void ltoa(int32 l, char *a);
 
 /*
  * PG7 fmgr passes SQL function args as (long, long, ...) and expects char *
@@ -154,11 +151,11 @@ extern void ltoa(int32 l, char *a);
  * fake fcinfo; wire those macros to the real register args at runtime.
  */
 #undef PG_FUNCTION_ARGS
-#define PG_FUNCTION_ARGS char *pgvector_arg0, long pgvector_arg1, long pgvector_arg2
+#define PG_FUNCTION_ARGS char *pgvector_arg0, intptr_t pgvector_arg1, intptr_t pgvector_arg2
 
 #undef PG_GETARG_CSTRING
 #define PG_GETARG_CSTRING(n) \
-	((char *) ((n) == 0 ? (long) pgvector_arg0 : \
+	((char *) ((n) == 0 ? (intptr_t) pgvector_arg0 : \
 	 (n) == 1 ? pgvector_arg1 : pgvector_arg2))
 
 #undef PG_GETARG_INT32
@@ -177,8 +174,8 @@ extern void ltoa(int32 l, char *a);
 
 #undef PG_GETARG_DATUM
 #define PG_GETARG_DATUM(n) \
-	((Datum) (long) (((n) == 0) ? (long) pgvector_arg0 : \
-	 (((n) == 1) ? (long) pgvector_arg1 : (long) pgvector_arg2)))
+	((Datum) (((n) == 0) ? (intptr_t) pgvector_arg0 : \
+	 (((n) == 1) ? pgvector_arg1 : pgvector_arg2)))
 
 #undef PG_GETARG_POINTER
 #define PG_GETARG_POINTER(n) ((void *) PG_GETARG_DATUM(n))
@@ -190,7 +187,7 @@ extern void ltoa(int32 l, char *a);
 #define PG_RETURN_VARBIT_P(x)	PG_RETURN_POINTER(x)
 
 #undef PG_RETURN_POINTER
-#define PG_RETURN_POINTER(x) return (Datum) (long) (x)
+#define PG_RETURN_POINTER(x) return (Datum) (uintptr_t) (x)
 
 #undef PG_RETURN_BYTEA_P
 #define PG_RETURN_BYTEA_P(x) PG_RETURN_POINTER(x)
@@ -200,25 +197,25 @@ extern void ltoa(int32 l, char *a);
 	((bytea *) DatumGetPointer(PG_DETOAST_DATUM(PG_GETARG_DATUM(n))))
 
 #undef PG_RETURN_CSTRING
-#define PG_RETURN_CSTRING(x) return (Datum) (long) (x)
+#define PG_RETURN_CSTRING(x) return (Datum) (uintptr_t) (x)
 
 #undef PG_RETURN_NULL
 #define PG_RETURN_NULL() return (Datum) 0
 
 #undef PG_RETURN_INT32
 /* int4 is pass-by-value in this fork; return the integer in the Datum/register */
-#define PG_RETURN_INT32(x) return (Datum) (long) (int32) (x)
+#define PG_RETURN_INT32(x) return (Datum) (int32) (x)
 
 #undef PG_RETURN_BOOL
 /* bool is pass-by-value (len 1); must not return a palloc'd pointer */
-#define PG_RETURN_BOOL(x) return (Datum) (long) ((x) ? 1 : 0)
+#define PG_RETURN_BOOL(x) return (Datum) ((x) ? 1 : 0)
 
 #undef PG_RETURN_FLOAT8
 #define PG_RETURN_FLOAT8(x) \
 	do { \
 		float64 _pgv_r = (float64) palloc(sizeof(float64data)); \
 		*_pgv_r = (double) (x); \
-		return (Datum) (long) _pgv_r; \
+		return (Datum) (uintptr_t) _pgv_r; \
 	} while (0)
 
 #undef PG_RETURN_ARRAYTYPE_P
@@ -276,9 +273,9 @@ extern char *pgvector_pnstrdup(const char *in, size_t len);
 static inline Datum
 pgvector_direct_call1(void *fn, Datum arg1)
 {
-	typedef char *(*pgvector_fn1) (long);
+	typedef Datum (*pgvector_fn1) (Datum);
 
-	return (Datum) (long) ((pgvector_fn1) fn)((long) arg1);
+	return ((pgvector_fn1) fn)(arg1);
 }
 
 #define DirectFunctionCall1(func, arg1) \
@@ -462,7 +459,7 @@ FunctionCall0Coll(FmgrInfo *flinfo, Oid collation)
 	bool		isNull = false;
 
 	(void) collation;
-	return (Datum) (long) fmgr_c(flinfo, &values, &isNull);
+	return (Datum) (uintptr_t) fmgr_c(flinfo, &values, &isNull);
 }
 #undef FunctionCall1Coll
 static inline Datum
@@ -473,7 +470,7 @@ FunctionCall1Coll(FmgrInfo *flinfo, Oid collation, Datum arg1)
 
 	(void) collation;
 	values.data[0] = arg1;
-	return (Datum) (long) fmgr_c(flinfo, &values, &isNull);
+	return (Datum) (uintptr_t) fmgr_c(flinfo, &values, &isNull);
 }
 
 static inline Datum
@@ -485,7 +482,7 @@ FunctionCall2Coll(FmgrInfo *flinfo, Oid collation, Datum arg1, Datum arg2)
 	(void) collation;
 	values.data[0] = arg1;
 	values.data[1] = arg2;
-	return (Datum) (long) fmgr_c(flinfo, &values, &isNull);
+	return (Datum) (uintptr_t) fmgr_c(flinfo, &values, &isNull);
 }
 
 static inline BufferAccessStrategy

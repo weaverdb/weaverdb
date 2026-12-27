@@ -46,7 +46,7 @@ typeidTypeName(Oid id)
 									ObjectIdGetDatum(id),
 									0, 0, 0)))
 	{
-		elog(ERROR, "Unable to locate type oid %lu in catalog", id);
+		elog(ERROR, "Unable to locate type oid %" PRIu64 " in catalog", id);
 		return NULL;
 	}
 	typetuple = (Form_weaver_type) GETSTRUCT(tup);
@@ -63,7 +63,7 @@ typeidType(Oid id)
 									ObjectIdGetDatum(id),
 									0, 0, 0)))
 	{
-		elog(ERROR, "Unable to locate type oid %lu in catalog", id);
+		elog(ERROR, "Unable to locate type oid %" PRIu64 " in catalog", id);
 		return NULL;
 	}
 
@@ -181,7 +181,7 @@ typeidTypeRelid(Oid type_id)
 									ObjectIdGetDatum(type_id),
 									0, 0, 0);
 	if (!HeapTupleIsValid(typeTuple))
-		elog(ERROR, "typeidTypeRelid: Invalid type - oid = %lu", type_id);
+		elog(ERROR, "typeidTypeRelid: Invalid type - oid = %" PRIu64 "", type_id);
 
 	type = (Form_weaver_type) GETSTRUCT(typeTuple);
 	return type->typrelid;
@@ -221,7 +221,7 @@ GetArrayElementType(Oid typearray)
 									 0, 0, 0);
 
 	if (!HeapTupleIsValid(type_tuple))
-		elog(ERROR, "GetArrayElementType: Cache lookup failed for type %lu",
+		elog(ERROR, "GetArrayElementType: Cache lookup failed for type %" PRIu64 "",
 			 typearray);
 
 	/* get the array type struct from the type tuple */

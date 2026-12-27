@@ -24,7 +24,13 @@
 #include "executor/execdesc.h"
 #include "parser/parse_node.h"
 
+#if defined(_WIN32) && defined(_MSC_VER)
+extern __declspec(align(16)) DLLIMPORT sigjmp_buf Warn_restart;
+#elif defined(_WIN32)
+extern sigjmp_buf Warn_restart __attribute__((aligned(16)));
+#else
 extern DLLIMPORT sigjmp_buf Warn_restart;
+#endif
 extern bool Warn_restart_ready;
 extern bool ExitAfterAbort;
 

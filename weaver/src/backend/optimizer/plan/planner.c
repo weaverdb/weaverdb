@@ -917,7 +917,7 @@ weaver_checkretval(Oid rettype, List *queryTreeList)
 
 	/* by here, the function is declared to return some type */
 	if ((typ = typeidType(rettype)) == NULL)
-		elog(ERROR, "can't find return type %lu for function\n", rettype);
+		elog(ERROR, "can't find return type %" PRIu64 " for function\n", rettype);
 
 	/*
 	 * test 3:	if the function is declared to return a value, then the

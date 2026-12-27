@@ -321,7 +321,7 @@ public final class RelhasindexInvalidationHarness {
 
     private static Boolean relhasindex(DBReference conn, String table) throws Exception {
         try (Statement statement = conn.statement(
-                "select relhasindex from pg_class where relname = '" + table + "'")) {
+                "select relhasindex from weaver_class where relname = '" + table + "'")) {
             Output<Boolean> flag = statement.linkOutput(1, Boolean.class);
             statement.execute();
             if (!statement.fetch()) {

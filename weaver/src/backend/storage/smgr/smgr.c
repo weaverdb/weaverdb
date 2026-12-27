@@ -301,12 +301,12 @@ smgrread(SmgrInfo info, BlockNumber blocknum, char *buffer) {
             if (info->nblocks == (long) blocknum) {
                 status = SM_SUCCESS;
             } else {
-                elog(DEBUG, "cannot read block %ld of %s-%s code: %d.  The requested block is beyond the end %ld",
+                elog(DEBUG, "cannot read block %" PRIu64 " of %s-%s code: %d.  The requested block is beyond the end %ld",
                         blocknum, NameStr(info->relname), NameStr(info->dbname), status, info->nblocks);
                 status = SM_FAIL;
             }
         } else {
-            elog(DEBUG, "cannot read block %ld of %s-%s code: %d",
+            elog(DEBUG, "cannot read block %" PRIu64 " of %s-%s code: %d",
                     blocknum, NameStr(info->relname), NameStr(info->dbname), status);
             status = SM_FAIL;
         }
@@ -330,7 +330,7 @@ smgrwrite(SmgrInfo info, BlockNumber blocknum, char *buffer) {
     status = (*(smgrsw[info->which].smgr_write)) (info, blocknum, buffer);
 
     if (status != SM_SUCCESS) {
-        elog(WARN, "cannot write block %ld of %s-%s",
+        elog(WARN, "cannot write block %" PRIu64 " of %s-%s",
             blocknum, NameStr(info->relname), NameStr(info->dbname));
         status = SM_FAIL;
     }
@@ -347,7 +347,7 @@ smgrflush(SmgrInfo info, BlockNumber blocknum, char *buffer) {
     status = (*(smgrsw[info->which].smgr_flush)) (info, blocknum, buffer);
 
     if (status != SM_SUCCESS) {
-        elog(WARN, "cannot flush block %ld of %s-%s to stable store",
+        elog(WARN, "cannot flush block %" PRIu64 " of %s-%s to stable store",
             blocknum, NameStr(info->relname), NameStr(info->dbname));
         status = SM_FAIL;
     }
@@ -372,7 +372,7 @@ smgrmarkdirty(SmgrInfo info, BlockNumber blkno) {
     status = (*(smgrsw[info->which].smgr_markdirty)) (info, blkno);
 
     if (status != SM_SUCCESS) {
-        elog(WARN, "cannot mark block %ld of %s:%s",
+        elog(WARN, "cannot mark block %" PRIu64 " of %s:%s",
             blkno, NameStr(info->relname), NameStr(info->dbname));
         status = SM_FAIL;
     }   
@@ -495,7 +495,7 @@ smgrlog(int which, char *dbname, char *relname,
 
     if (smgrsw[which].smgr_log) {
         if ((*(smgrsw[which].smgr_log)) (&data, number, buffer) != SM_SUCCESS) {
-            elog(FATAL, "log failed on %s for %s-%s block number: %ld", smgrout(which), NameStr(data.relname),
+            elog(FATAL, "log failed on %s for %s-%s block number: %" PRIu64 "", smgrout(which), NameStr(data.relname),
                 NameStr(data.dbname), number);
             status = SM_FAIL;
         }

@@ -567,7 +567,7 @@ build_tupdesc_seq(RelationBuildDescInfo buildinfo,
     }
 
     if (need > 0)
-        elog(ERROR, "catalog is missing %d attribute%s for relid %lu",
+        elog(ERROR, "catalog is missing %d attribute%s for relid %" PRIu64 "",
             need, (need == 1 ? "" : "s"), RelationGetRelid(relation));
 
     /* ----------------
@@ -1560,7 +1560,7 @@ RelationClearRelation(Relation relation, bool rebuildIt) {
             FreeRuleLock(old_rules);
             FreeTriggerDesc(old_trigdesc);
             pfree(relation);
-            elog(ERROR, "RelationClearRelation: relation %lu deleted while still in use",
+            elog(ERROR, "RelationClearRelation: relation %" PRIu64 " deleted while still in use",
                     buildinfo.i.info_id);
         }
         RelationSetReferenceCount(relation, old_refcnt);
@@ -1589,7 +1589,7 @@ RelationClearRelation(Relation relation, bool rebuildIt) {
         relation->rd_nblocks = 0;
 
         if (relDescChanged && old_refcnt > 0) {
-            elog(WARN, "RelationClearRelation: relation %lu modified while in use %d",
+            elog(WARN, "RelationClearRelation: relation %" PRIu64 " modified while in use %d",
                     buildinfo.i.info_id, old_refcnt);
         }
 

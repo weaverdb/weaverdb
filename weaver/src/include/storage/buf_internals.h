@@ -52,8 +52,8 @@ extern int	MaxBuffers;
 
 typedef bits16 BufFlags;
 
-/* long * so alignment will be correct */
-typedef long **BufferBlock;
+/* pointer-sized cells so alignment stays correct on LP64 and LLP64 */
+typedef intptr_t **BufferBlock;
 
 typedef struct BufferTable {
         pthread_mutex_t     lock;

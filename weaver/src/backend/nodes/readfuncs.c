@@ -51,7 +51,7 @@ toIntList(List *list)
 	foreach(l, list)
 	{
 		/* ugly manipulation, should probably free the Value node too */
-		lfirst(l) = (void *) intVal(lfirst(l));
+		lfirst(l) = (void *) (intptr_t) intVal(lfirst(l));
 	}
 	return list;
 }

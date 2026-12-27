@@ -28,7 +28,7 @@ public class RelhasindexInvalidationTest {
     public static int runChild(String mainClass) throws Exception {
         Path repo = repoRoot();
         NativeBuild.assertCurrent(repo);
-        Path home = repo.resolve("build_test/mtpg");
+        Path home = repo.resolve("build_test/weaver");
         Assertions.assertTrue(Files.isExecutable(home.resolve("bin/initdb")),
                 "missing initdb under " + home);
 

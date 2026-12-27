@@ -518,7 +518,11 @@ InitializeElog(const char* logfile, bool debug, bool redirecterr) {
 	 * stderr has been hosed, try to open a file.
 	 */
 	fd = fileno(stderr);
+#ifdef _WIN32
+	if (fd < 0)
+#else
 	if (fcntl(fd, F_GETFD, 0) < 0)
+#endif
 	{
                 char    lastditchlogger[MAXPGPATH];
 		snprintf(lastditchlogger, MAXPGPATH, "%s%cpg.errors.%d",

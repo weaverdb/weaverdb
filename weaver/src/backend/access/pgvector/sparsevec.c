@@ -391,7 +391,7 @@ sparsevec_in(PG_FUNCTION_ARGS)
 
 #define AppendInt(ptr, i) \
 	do { \
-		weaver_ltoa(i, ptr); \
+		sprintf(ptr, "%d", (int) (i)); \
 		while (*ptr != '\0') \
 			ptr++; \
 	} while (0)

@@ -41,8 +41,8 @@ ConnMgr  CreateSubConnection(ConnMgr );
 short Begin( ConnMgr );
 short Rollback( ConnMgr );
 short Commit( ConnMgr );
-long  GetTransactionId( ConnMgr );
-long  GetCommandId( StmtMgr );
+int64_t  GetTransactionId( ConnMgr );
+int64_t  GetCommandId( StmtMgr );
 
 short Exec(ConnMgr, StmtMgr );
 short Cancel( ConnMgr );
@@ -58,14 +58,14 @@ short StreamExec(ConnMgr ,const char* statement);
 
 short ParseStatement(ConnMgr, StmtMgr ,const char* statement);
 short Fetch( ConnMgr, StmtMgr  );
-long Count( StmtMgr  );
+int64_t Count( StmtMgr  );
 
 Input LinkInput(ConnMgr conn, StmtMgr mgr, const char* var, short type, void* data, transferfunc func);
 Output LinkOutput(ConnMgr conn, StmtMgr mgr, int index, short type, void* data, transferfunc func);
 
 short CheckForErrors(ConnMgr, StmtMgr );
 
-long ReportError(ConnMgr, StmtMgr, const char** text, const char** state);
+int64_t ReportError(ConnMgr, StmtMgr, const char** text, const char** state);
 
 #endif
 

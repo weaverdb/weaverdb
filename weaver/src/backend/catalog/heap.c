@@ -296,7 +296,7 @@ heap_create(char *relname,
 		snprintf(relname, NAMEDATALEN, "weaver_temp.%d.%u", MyProcPid, uniqueId++);
 	}
         
-	elog(DEBUG,"creating relation:%s-%s with id:%ld",relname,GetDatabaseName(),relid);
+	elog(DEBUG,"creating relation:%s-%s with id:%" PRIu64 "",relname,GetDatabaseName(),relid);
 	/* ----------------
 	 *	allocate a new relation descriptor.
 	 * ----------------
@@ -1012,7 +1012,7 @@ RelationRemoveInheritance(Relation relation, bool schemadelete)
                 Oid  subclass = ((Form_weaver_inherits) GETSTRUCT(tuple))->inhrelid;
                 heap_endscan(scan);
                 heap_close(catalogRelation, RowExclusiveLock);
-                elog(ERROR, "Relation '%lu' inherits '%s'",
+                elog(ERROR, "Relation '%" PRIu64 "' inherits '%s'",
                          subclass, RelationGetRelationName(relation));
             }
         }
@@ -1486,7 +1486,7 @@ DeleteTypeTuple(Relation rel)
 		heap_endscan(weaver_type_scan);
 		heap_close(weaver_type_desc, RowExclusiveLock);
 
-		elog(ERROR, "DeleteTypeTuple: att of type %s exists in relation %lu",
+		elog(ERROR, "DeleteTypeTuple: att of type %s exists in relation %" PRIu64 "",
 			 RelationGetRelationName(rel), relid);
 	}
 	heap_endscan(weaver_attribute_scan);
@@ -1850,7 +1850,7 @@ StoreAttrDefault(Relation rel, AttrNumber attnum, char *adbin,
 								 ObjectIdGetDatum(RelationGetRelid(rel)),
 									 (Datum) attnum, 0, 0);
 	if (!HeapTupleIsValid(atttup))
-		elog(ERROR, "cache lookup of attribute %d in relation %lu failed",
+		elog(ERROR, "cache lookup of attribute %d in relation %" PRIu64 " failed",
 			 attnum, RelationGetRelid(rel));
 	attStruct = (Form_weaver_attribute) GETSTRUCT(atttup);
 	if (!attStruct->atthasdef)
@@ -2206,7 +2206,7 @@ AddRelationRawConstraints(Relation rel,
 								 ObjectIdGetDatum(RelationGetRelid(rel)),
 									 0, 0, 0);
 	if (!HeapTupleIsValid(reltup))
-		elog(ERROR, "cache lookup of relation %lu failed", RelationGetRelid(rel));
+		elog(ERROR, "cache lookup of relation %" PRIu64 " failed", RelationGetRelid(rel));
 	relStruct = (Form_weaver_class) GETSTRUCT(reltup);
 
 	relStruct->relchecks = numchecks;

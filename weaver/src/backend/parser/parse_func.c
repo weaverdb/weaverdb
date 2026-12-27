@@ -1468,7 +1468,7 @@ find_inheritors(Oid relid, Oid **supervec)
 			relid = lfirsti(elt);
 			rd = heap_open(relid, NoLock);
 			if (!RelationIsValid(rd))
-				elog(ERROR, "Relid %lu does not exist", relid);
+				elog(ERROR, "Relid %" PRIu64 " does not exist", relid);
 			trelid = typeTypeId(typenameType(RelationGetRelationName(rd)));
 			heap_close(rd, NoLock);
 			*relidvec++ = trelid;
@@ -1729,7 +1729,7 @@ ParseComplexProjection(ParseState *pstate,
 					}
 					else
 					{
-						elog(ERROR, "Function '%s' has bad return type %ld",
+						elog(ERROR, "Function '%s' has bad return type %" PRIu64 "",
 							 funcname, argtype);
 					}
 				}

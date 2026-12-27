@@ -2281,7 +2281,7 @@ vac_update_relstats(Oid relid, BlockNumber num_pages, TupleCount num_tuples,
 				       ObjectIdGetDatum(relid),
 				       0, 0, 0);
 	if (!HeapTupleIsValid(ctup))
-		elog(ERROR, "weaver_class entry for relid %lu vanished during vacuuming",
+		elog(ERROR, "weaver_class entry for relid %" PRIu64 " vanished during vacuuming",
 		     relid);
 
 	/* get the buffer cache tuple */
@@ -2494,7 +2494,7 @@ void  vacuum_log(Relation rel, char* pattern, ...) {
 #ifdef SUNOS
     DTRACE_PROBE3(weaver_engine,vacuum__msg,msg,RelationGetRelid(rel),GetDatabaseId());  
 #endif
-    elog(DEBUG,"vacuum:%ld/%ld %s",RelationGetRelid(rel),GetDatabaseId(),msg); 
+    elog(DEBUG,"vacuum:%" PRIu64 "/%" PRIu64 " %s",RelationGetRelid(rel),GetDatabaseId(),msg); 
     va_end(args);
 }
 

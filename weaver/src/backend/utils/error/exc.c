@@ -121,10 +121,10 @@ ExcPrint(Exception *excP,
 #ifdef	lint
 		fprintf(stderr, "UNNAMED EXCEPTION 0x%lx", excP);
 #else
-		fprintf(stderr, "UNNAMED EXCEPTION 0x%lx", (long) excP);
+		fprintf(stderr, "UNNAMED EXCEPTION 0x%lx", (unsigned long) (uintptr_t) excP);
 #endif
 
-	fprintf(stderr, " (%ld)", detail);
+	fprintf(stderr, " (%" PRId64 ")", detail);
 /*
 	if (errno > 0 && errno < sys_nerr)
 		fprintf(stderr, " [%s]", strerror(errno));

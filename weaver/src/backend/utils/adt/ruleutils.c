@@ -381,7 +381,7 @@ weaver_get_indexdef(Oid indexrelid)
 	ht_idx = SearchSysCacheTuple(INDEXRELID,
 								 ObjectIdGetDatum(indexrelid), 0, 0, 0);
 	if (!HeapTupleIsValid(ht_idx))
-		elog(ERROR, "syscache lookup for index %lu failed", indexrelid);
+		elog(ERROR, "syscache lookup for index %" PRIu64 " failed", indexrelid);
 	idxrec = (Form_weaver_index) GETSTRUCT(ht_idx);
 
 	/* ----------
@@ -391,7 +391,7 @@ weaver_get_indexdef(Oid indexrelid)
 	ht_idxrel = SearchSysCacheTuple(RELOID,
 						  ObjectIdGetDatum(idxrec->indexrelid), 0, 0, 0);
 	if (!HeapTupleIsValid(ht_idxrel))
-		elog(ERROR, "syscache lookup for relid %lu failed", idxrec->indexrelid);
+		elog(ERROR, "syscache lookup for relid %" PRIu64 " failed", idxrec->indexrelid);
 	idxrelrec = (Form_weaver_class) GETSTRUCT(ht_idxrel);
 
 	/* ----------
@@ -401,7 +401,7 @@ weaver_get_indexdef(Oid indexrelid)
 	ht_indrel = SearchSysCacheTuple(RELOID,
 							ObjectIdGetDatum(idxrec->indrelid), 0, 0, 0);
 	if (!HeapTupleIsValid(ht_indrel))
-		elog(ERROR, "syscache lookup for relid %lu failed", idxrec->indrelid);
+		elog(ERROR, "syscache lookup for relid %" PRIu64 " failed", idxrec->indrelid);
 	indrelrec = (Form_weaver_class) GETSTRUCT(ht_indrel);
 
 	/* ----------
@@ -467,9 +467,9 @@ weaver_get_indexdef(Oid indexrelid)
 			spi_nulls[1] = '\0';
 			spirc = SPI_execp(plan_getopclass, spi_args, spi_nulls, 1);
 			if (spirc != SPI_OK_SELECT)
-				elog(ERROR, "failed to get weaver_opclass tuple %lu", idxrec->indclass[keyno]);
+				elog(ERROR, "failed to get weaver_opclass tuple %" PRIu64 "", idxrec->indclass[keyno]);
 			if (SPI_GetInfo()->SPI_processed != 1)
-				elog(ERROR, "failed to get weaver_opclass tuple %lu", idxrec->indclass[keyno]);
+				elog(ERROR, "failed to get weaver_opclass tuple %" PRIu64 "", idxrec->indclass[keyno]);
 			spi_tup = SPI_GetInfo()->SPI_tuptable->vals[0];
 			spi_ttc = SPI_GetInfo()->SPI_tuptable->tupdesc;
 			spi_fno = SPI_fnumber(spi_ttc, "opcname");
@@ -491,7 +491,7 @@ weaver_get_indexdef(Oid indexrelid)
 		proctup = SearchSysCacheTuple(PROCOID,
 							 ObjectIdGetDatum(idxrec->indproc), 0, 0, 0);
 		if (!HeapTupleIsValid(proctup))
-			elog(ERROR, "cache lookup for proc %lu failed", idxrec->indproc);
+			elog(ERROR, "cache lookup for proc %" PRIu64 " failed", idxrec->indproc);
 
 		procStruct = (Form_weaver_proc) GETSTRUCT(proctup);
 		appendStringInfo(&buf, "%s(%s) ",
@@ -503,9 +503,9 @@ weaver_get_indexdef(Oid indexrelid)
 		spi_nulls[1] = '\0';
 		spirc = SPI_execp(plan_getopclass, spi_args, spi_nulls, 1);
 		if (spirc != SPI_OK_SELECT)
-			elog(ERROR, "failed to get weaver_opclass tuple %lu", idxrec->indclass[0]);
+			elog(ERROR, "failed to get weaver_opclass tuple %" PRIu64 "", idxrec->indclass[0]);
 		if (SPI_GetInfo()->SPI_processed != 1)
-			elog(ERROR, "failed to get weaver_opclass tuple %lu", idxrec->indclass[0]);
+			elog(ERROR, "failed to get weaver_opclass tuple %" PRIu64 "", idxrec->indclass[0]);
 		spi_tup = SPI_GetInfo()->SPI_tuptable->vals[0];
 		spi_ttc = SPI_GetInfo()->SPI_tuptable->tupdesc;
 		spi_fno = SPI_fnumber(spi_ttc, "opcname");
@@ -1441,7 +1441,7 @@ get_rule_expr(Node *node, deparse_context *context)
 								   ObjectIdGetDatum(relabel->resulttype),
 											  0, 0, 0);
 				if (!HeapTupleIsValid(typetup))
-					elog(ERROR, "cache lookup of type %lu failed",
+					elog(ERROR, "cache lookup of type %" PRIu64 " failed",
 						 relabel->resulttype);
 				typeStruct = (Form_weaver_type) GETSTRUCT(typetup);
 				extval = pstrdup(NameStr(typeStruct->typname));
@@ -1507,7 +1507,7 @@ get_func_expr(Expr *expr, deparse_context *context)
 								  ObjectIdGetDatum(func->funcid),
 								  0, 0, 0);
 	if (!HeapTupleIsValid(proctup))
-		elog(ERROR, "cache lookup for proc %lu failed", func->funcid);
+		elog(ERROR, "cache lookup for proc %" PRIu64 " failed", func->funcid);
 
 	procStruct = (Form_weaver_proc) GETSTRUCT(proctup);
 	proname = pstrdup(NameStr(procStruct->proname));
@@ -1658,7 +1658,7 @@ get_const_expr(Const *constval, deparse_context *context)
 								  ObjectIdGetDatum(constval->consttype),
 								  0, 0, 0);
 	if (!HeapTupleIsValid(typetup))
-		elog(ERROR, "cache lookup of type %lu failed", constval->consttype);
+		elog(ERROR, "cache lookup of type %" PRIu64 " failed", constval->consttype);
 
 	typeStruct = (Form_weaver_type) GETSTRUCT(typetup);
 
@@ -1892,7 +1892,7 @@ get_relation_name(Oid relid)
 	classtup = SearchSysCacheTuple(RELOID,
 								   ObjectIdGetDatum(relid), 0, 0, 0);
 	if (!HeapTupleIsValid(classtup))
-		elog(ERROR, "cache lookup of relation %lu failed", relid);
+		elog(ERROR, "cache lookup of relation %" PRIu64 " failed", relid);
 
 	classStruct = (Form_weaver_class) GETSTRUCT(classtup);
 	return pstrdup(NameStr(classStruct->relname));
@@ -1914,7 +1914,7 @@ get_attribute_name(Oid relid, int2 attnum)
 								 ObjectIdGetDatum(relid), (Datum) attnum,
 								 0, 0);
 	if (!HeapTupleIsValid(atttup))
-		elog(ERROR, "cache lookup of attribute %d in relation %lu failed",
+		elog(ERROR, "cache lookup of attribute %d in relation %" PRIu64 " failed",
 			 attnum, relid);
 
 	attStruct = (Form_weaver_attribute) GETSTRUCT(atttup);

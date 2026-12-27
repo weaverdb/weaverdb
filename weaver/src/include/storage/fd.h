@@ -68,9 +68,9 @@ PG_EXTERN void FileUnlink(File file);
 PG_EXTERN void FileRename(File file, char* newname);
 PG_EXTERN int	FileRead(File file, char *buffer, int amount);
 PG_EXTERN int	FileWrite(File file, char *buffer, int amount);
-PG_EXTERN long FileSeek(File file, long offset, int whence);
-PG_EXTERN int	FileTruncate(File file, long offset);
-PG_EXTERN int   FileBaseSync(File file, long offset);   /*  sync the OS open file pointers with a DB change */
+PG_EXTERN int64_t FileSeek(File file, int64_t offset, int whence);
+PG_EXTERN int	FileTruncate(File file, int64_t offset);
+PG_EXTERN int   FileBaseSync(File file, int64_t offset);   /*  sync the OS open file pointers with a DB change */
 PG_EXTERN int	FileSync(File file);
 PG_EXTERN int	FilePin(File file,int key);
 PG_EXTERN int	FileUnpin(File file,int key);

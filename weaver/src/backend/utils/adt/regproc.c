@@ -222,7 +222,7 @@ regprocout(RegProcedure proid)
 			if (!isnull)
 				StrNCpy(result, s, NAMEDATALEN);
 			else
-				elog(FATAL, "regprocout: null procedure %lu", proid);
+				elog(FATAL, "regprocout: null procedure %" PRIu64 "", proid);
 		}
 		else
 		{

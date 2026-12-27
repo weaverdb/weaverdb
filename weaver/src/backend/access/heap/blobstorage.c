@@ -1235,7 +1235,7 @@ void  blob_log(Relation rel, char* pattern, ...) {
 #ifdef SUNOS
     DTRACE_PROBE3(weaver_engine,blob__msg,msg,RelationGetRelid(rel),GetDatabaseId());  
 #endif
-    elog(DEBUG,"blob: %ld/%ld %s",RelationGetRelid(rel),GetDatabaseId(),msg);
+    elog(DEBUG,"blob: %" PRIu64 "/%" PRIu64 " %s",RelationGetRelid(rel),GetDatabaseId(),msg);
     va_end(args);
 }
 

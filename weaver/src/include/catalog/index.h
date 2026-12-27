@@ -58,7 +58,7 @@ PG_EXTERN void FormIndexDatum(int numberOfAttributes,
 			   TupleDesc heapDescriptor, Datum *datum,
 			   char *nullv, FuncIndexInfoPtr fInfo);
 
-PG_EXTERN void UpdateStats(Oid relid, long reltuples);
+PG_EXTERN void UpdateStats(Oid relid, int64 reltuples);
 PG_EXTERN bool IndexesAreActive(Oid relid, bool comfirmCommitted);
 PG_EXTERN void setRelhasindexInplace(Oid relid, bool hasindex, bool immediate);
 PG_EXTERN bool SetReindexProcessing(bool processing);

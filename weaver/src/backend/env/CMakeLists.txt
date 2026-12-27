@@ -20,7 +20,7 @@ target_include_directories(env PRIVATE ${JNI_INCLUDE_DIRS} ../access/pgvector)
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Android")
     target_compile_definitions(env PRIVATE ANDROID NOCUSERID)
-elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
     # Avoid deprecated cuserid().
     target_compile_definitions(env PRIVATE NOCUSERID)
 endif()

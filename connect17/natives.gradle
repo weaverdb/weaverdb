@@ -13,7 +13,7 @@
 // or pass -Pweaver.natives.dir=/path/to/staging. Every staged platform gets
 // its own classifier jar.
 
-ext.weaverNativePlatforms = ['linux-x86_64', 'linux-aarch64', 'macos-aarch64']
+ext.weaverNativePlatforms = ['linux-x86_64', 'linux-aarch64', 'macos-aarch64', 'windows-x86_64']
 
 ext.detectWeaverNativePlatform = {
     def os = System.getProperty('os.name', '').toLowerCase(Locale.ROOT)
@@ -23,6 +23,8 @@ ext.detectWeaverNativePlatform = {
         osKey = 'linux'
     } else if (os.contains('mac') || os.contains('darwin')) {
         osKey = 'macos'
+    } else if (os.contains('windows')) {
+        osKey = 'windows'
     } else {
         throw new GradleException("Unsupported OS for WeaverDB natives: ${System.getProperty('os.name')}")
     }
@@ -45,6 +47,9 @@ ext.detectWeaverNativePlatform = {
 ext.weaverNativeLibNames = { String platform ->
     if (platform.startsWith('macos-')) {
         return ['libweaver.dylib', 'libweaver_jni.dylib']
+    }
+    if (platform.startsWith('windows-')) {
+        return ['weaver.dll', 'weaver_jni.dll']
     }
     return ['libweaver.so', 'libweaver_jni.so']
 }
@@ -135,6 +140,7 @@ tasks.named('processResources').configure {
 tasks.named('jar', Jar).configure {
     exclude '**/*.so'
     exclude '**/*.dylib'
+    exclude '**/*.dll'
     exclude 'org/weaverdb/natives/VERSION'
 }
 

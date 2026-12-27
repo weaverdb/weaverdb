@@ -80,15 +80,15 @@ typedef int32 ((*func_ptr) ());
 #else
 
 typedef char* ((*func_ptr) (void));
-typedef char* ((*func_ptr_1) (long));
-typedef char* ((*func_ptr_2) (long,long));
-typedef char* ((*func_ptr_3) (long,long,long));
-typedef char* ((*func_ptr_4) (long,long,long,long));
-typedef char* ((*func_ptr_5) (long,long,long,long,long));
-typedef char* ((*func_ptr_6) (long,long,long,long,long,long));
-typedef char* ((*func_ptr_7) (long,long,long,long,long,long,long));
-typedef char* ((*func_ptr_8) (long,long,long,long,long,long,long,long));
-typedef char* ((*func_ptr_9) (long,long,long,long,long,long,long,long,long));
+typedef char* ((*func_ptr_1) (Datum));
+typedef char* ((*func_ptr_2) (Datum,Datum));
+typedef char* ((*func_ptr_3) (Datum,Datum,Datum));
+typedef char* ((*func_ptr_4) (Datum,Datum,Datum,Datum));
+typedef char* ((*func_ptr_5) (Datum,Datum,Datum,Datum,Datum));
+typedef char* ((*func_ptr_6) (Datum,Datum,Datum,Datum,Datum,Datum));
+typedef char* ((*func_ptr_7) (Datum,Datum,Datum,Datum,Datum,Datum,Datum));
+typedef char* ((*func_ptr_8) (Datum,Datum,Datum,Datum,Datum,Datum,Datum,Datum));
+typedef char* ((*func_ptr_9) (Datum,Datum,Datum,Datum,Datum,Datum,Datum,Datum,Datum));
 
 #endif
 

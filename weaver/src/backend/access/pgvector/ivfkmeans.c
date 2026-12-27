@@ -295,8 +295,9 @@ ElkanKmeans(Relation index, VectorArray samples, VectorArray centers, const Ivff
 	if (totalSize > (Size) maintenance_work_mem * 1024L)
 		ereport(ERROR,
 				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-				 errmsg("memory required is %zu MB, maintenance_work_mem is %d MB",
-						totalSize / (1024 * 1024) + 1, maintenance_work_mem / 1024)));
+				 errmsg("memory required is %" PRIu64 " MB, maintenance_work_mem is %d MB",
+						(uint64_t) (totalSize / (1024 * 1024) + 1),
+						(int) (maintenance_work_mem / 1024))));
 
 	/* Ensure indexing does not overflow */
 	if (numCenters * numCenters > INT_MAX)

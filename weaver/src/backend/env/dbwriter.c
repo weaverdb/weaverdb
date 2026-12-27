@@ -897,11 +897,11 @@ int MergeWriteGroups(WriteGroup target, WriteGroup src) {
                 target->descriptions[i].relId.relId != src->descriptions[i].relId.relId ||
                 target->descriptions[i].blockNum != src->descriptions[i].blockNum ) {
             elog(DEBUG, "investigate buffer write group merge");
-            elog(DEBUG, "dbid:%ld relid:%ld blk:%ld\n",
+            elog(DEBUG, "dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "\n",
                     target->descriptions[i].relId.dbId,
                     target->descriptions[i].relId.relId,
                     target->descriptions[i].blockNum);
-            elog(DEBUG, "dbid:%ld relid:%ld blk:%ld\n",
+            elog(DEBUG, "dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "\n",
                     src->descriptions[i].relId.dbId,
                     src->descriptions[i].relId.relId,
                     src->descriptions[i].blockNum);
@@ -1062,7 +1062,8 @@ long RegisterBufferWrite(BufferDesc * bufHdr, bool defer, bool release) {
             cart->release[bufHdr->buf_id]++;
             memcpy(&cart->descriptions[bufHdr->buf_id], &bufHdr->tag, sizeof(BufferTag));
         } else {
-            elog(FATAL, "Invalid buffer registered for write bufid:%d dbid:%ld relid:%ld blk:%ld\n",
+            UnlockWriteGroup(cart);
+            elog(FATAL, "Invalid buffer registered for write bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "\n",
                     bufHdr->buf_id,
                     bufHdr->tag.relId.dbId,
                     bufHdr->tag.relId.relId,
@@ -1074,8 +1075,9 @@ long RegisterBufferWrite(BufferDesc * bufHdr, bool defer, bool release) {
                 bufHdr->tag.relId.relId != cart->descriptions[bufHdr->buf_id].relId.relId ||
                 bufHdr->tag.blockNum != cart->descriptions[bufHdr->buf_id].blockNum
             ) {
+            UnlockWriteGroup(cart);
             elog(WARN, "register write should not happen");
-            elog(FATAL, "dbid:%ld relid:%ld blk:%ld\n",
+            elog(FATAL, "dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "\n",
                     bufHdr->tag.relId.dbId,
                     bufHdr->tag.relId.relId,
                     bufHdr->tag.blockNum);
@@ -1259,7 +1261,7 @@ int LogBuffers(WriteGroup list) {
                                         blk
                                         )
                     ) {
-                    elog(DEBUG, "DBWriter: buffer failed to log in smgr bufid:%d dbid:%ld relid:%ld blk:%ld",
+                    elog(DEBUG, "DBWriter: buffer failed to log in smgr bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         bufHdr->buf_id,
                         bufHdr->tag.relId.dbId,
                         bufHdr->tag.relId.relId,
@@ -1274,7 +1276,7 @@ int LogBuffers(WriteGroup list) {
                  * in BM_IO_ERROR. A page that is dirty again lost the race and
                  * still needs an error so the writer does not forget it.
                  */
-                elog(DEBUG, "DBWriter: dirty bufid:%d dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "DBWriter: dirty bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                     bufHdr->buf_id,
                     bufHdr->tag.relId.dbId,
                     bufHdr->tag.relId.relId,
@@ -1287,7 +1289,7 @@ int LogBuffers(WriteGroup list) {
                  * BM_IO_ERROR here poisons a good buffer: BufferAlloc then
                  * retries the same descriptor forever.
                  */
-                elog(DEBUG, "DBWriter: not dirty bufid:%d dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "DBWriter: not dirty bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                     bufHdr->buf_id,
                     bufHdr->tag.relId.dbId,
                     bufHdr->tag.relId.relId,
@@ -1298,18 +1300,18 @@ int LogBuffers(WriteGroup list) {
             
             if (iostatus == IO_SUCCESS) {
                 elog(DEBUG, "log buffers - this should not happen");
-                elog(DEBUG, "dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         list->descriptions[i].relId.dbId,
                         list->descriptions[i].relId.relId,
                         list->descriptions[i].blockNum);
-                elog(DEBUG, "dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         bufHdr->tag.relId.dbId,
                         bufHdr->tag.relId.relId,
                         bufHdr->tag.blockNum);
                 TerminateBufferIO(iostatus,bufHdr);
             } else {
                 if (IsDirtyBufferIO(bufHdr)) {
-                    elog(DEBUG, "DBWriter: bufferid dropped bufid:%d dbid:%ld relid:%ld blk:%ld",
+                    elog(DEBUG, "DBWriter: bufferid dropped bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         bufHdr->buf_id,
                         bufHdr->tag.relId.dbId,
                         bufHdr->tag.relId.relId,
@@ -1410,7 +1412,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     
                     if (status == SM_FAIL) {
                         ErrorBufferIO(iostatus, bufHdr);
-                        elog(FATAL, "BufferSync: cannot write %lu for %s-%s",
+                        elog(FATAL, "BufferSync: cannot write %" PRIu64 " for %s-%s",
                                 bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
                     } else {
                         buffer_hits++;
@@ -1419,7 +1421,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     
                     RelationClose(target);
                 } else {            
-                    elog(DEBUG, "DBWriter: buffer failed to in sync bufid:%d dbid:%ld relid:%ld blk:%ld",
+                    elog(DEBUG, "DBWriter: buffer failed to in sync bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                             bufHdr->buf_id,
                             bufHdr->tag.relId.dbId,
                             bufHdr->tag.relId.relId,
@@ -1471,13 +1473,13 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     
                     if ( status == SM_FAIL ) {
                         ErrorBufferIO(iostatus, bufHdr);
-                        elog(FATAL, "BufferSync: cannot write %lu for %s-%s",
+                        elog(FATAL, "BufferSync: cannot write %" PRIu64 " for %s-%s",
                                 bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
                     } else {
                         TerminateBufferIO(iostatus, bufHdr);
                     }
                 } else {
-                    elog(WARN, "DBWriter: buffer failed sync for writeio bufid:%d dbid:%ld relid:%ld blk:%ld",
+                    elog(WARN, "DBWriter: buffer failed sync for writeio bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         bufHdr->buf_id,
                         bufHdr->tag.relId.dbId,
                         bufHdr->tag.relId.relId,
@@ -1488,15 +1490,15 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
         } else {
             iostatus = WriteBufferIO(bufHdr, WRITE_FLUSH);
             if (iostatus == IO_SUCCESS) {
-                elog(DEBUG, "already out dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "already out dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         list->descriptions[i].relId.dbId,
                         list->descriptions[i].relId.relId,
                         list->descriptions[i].blockNum);
-                elog(DEBUG, "now dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "now dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                         bufHdr->tag.relId.dbId, bufHdr->tag.relId.relId, bufHdr->tag.blockNum);
                 TerminateBufferIO(iostatus, bufHdr);
             } else {
-                elog(DEBUG, "DBWriter: buffer failed to writeio2 bufid:%d dbid:%ld relid:%ld blk:%ld",
+                elog(DEBUG, "DBWriter: buffer failed to writeio2 bufid:%d dbid:%" PRIu64 " relid:%" PRIu64 " blk:%" PRIu64 "",
                     bufHdr->buf_id,
                     bufHdr->tag.relId.dbId,
                     bufHdr->tag.relId.relId,

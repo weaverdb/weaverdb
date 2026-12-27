@@ -2253,7 +2253,7 @@ SelectSortFunction(Oid sortOperator,
 						   ObjectIdGetDatum(sortOperator),
 						   0, 0, 0);
 	if (!HeapTupleIsValid(tuple))
-		elog(ERROR, "cache lookup failed for operator %lu", sortOperator);
+		elog(ERROR, "cache lookup failed for operator %" PRIu64 "", sortOperator);
 	optup = (Form_weaver_operator) GETSTRUCT(tuple);
 	if (strcmp(NameStr(optup->oprname), ">") == 0)
 		*kind = SORTFUNC_REVLT;

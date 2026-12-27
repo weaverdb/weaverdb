@@ -14,7 +14,11 @@
 #ifndef _OS_H_
 #define _OS_H_
  
+#ifdef _WIN32
+#include "port/win32.h"
+#else
 #include <pthread.h>
+#endif
 #ifdef SUNOS
 #include <sys/sdt.h>
 #endif

@@ -34,7 +34,7 @@ typedef sigjmp_buf ExcContext;
 #endif
 
 typedef Exception *ExcId;
-typedef long ExcDetail;
+typedef intptr_t ExcDetail;
 typedef char *ExcData;
 
 typedef struct ExcFrame

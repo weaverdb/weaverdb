@@ -229,7 +229,7 @@ CatalogHasIndex(char *catName, Oid catId)
 
 	if (!HeapTupleIsValid(htup))
 	{
-		elog(WARN, "CatalogHasIndex: no relation with oid %lu", catId);
+		elog(WARN, "CatalogHasIndex: no relation with oid %" PRIu64 "", catId);
 		return false;
 	}
 

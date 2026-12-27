@@ -62,7 +62,7 @@ getTypeOutAndElem(Oid type, Oid *typOutput, Oid *typElem)
 		return OidIsValid(*typOutput);
 	}
 
-	elog(ERROR, "getTypeOutAndElem: Cache lookup of type %lu failed", type);
+	elog(ERROR, "getTypeOutAndElem: Cache lookup of type %" PRIu64 " failed", type);
 
 	*typOutput = InvalidOid;
 	*typElem = InvalidOid;
