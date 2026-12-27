@@ -110,7 +110,17 @@ typedef struct Environment {
 	char			state[40];
 	int 			errorcode;
 	Size 			tupleSize;
+#ifdef _WIN32
+        /* Windows x64 setjmp requires 16-byte alignment. MinGW GCC ignores
+         * __declspec(align) here, so use the GNU attribute on that compiler. */
+#if defined(_MSC_VER)
+        __declspec(align(16)) jmp_buf errorContext;
+#else
+        jmp_buf			errorContext __attribute__((aligned(16)));
+#endif
+#else
         jmp_buf			errorContext;
+#endif
 	bool			canJump;		/* setjmp(errorContext) is live */
 /*  global sets  */
 	char* 			DatabaseName;  

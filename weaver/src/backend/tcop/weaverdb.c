@@ -120,6 +120,11 @@ static int	ShowStats;
 static bool IsEmptyQuery = false;
 
 /* note: these declarations had better match tcopprot.h */
+#if defined(_WIN32) && defined(_MSC_VER)
+__declspec(align(16))
+#elif defined(_WIN32)
+__attribute__((aligned(16)))
+#endif
 DLLIMPORT sigjmp_buf Warn_restart;
 
 bool		Warn_restart_ready = false;

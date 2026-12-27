@@ -1031,33 +1031,54 @@ memory_fail(void) {
     abort();
 }
 
+/*
+ * Linux/macOS keep the historical 8-byte size header. Windows x64 malloc is
+ * 16-byte aligned, but returning header+8 leaves only 8-byte alignment, and
+ * setjmp requires a 16-byte-aligned jmp_buf. Use a 16-byte header on Windows.
+ */
+#ifdef _WIN32
+#define WEAVER_ALLOC_HEADER 16
+#else
+#define WEAVER_ALLOC_HEADER sizeof(size_t)
+#endif
+
 void*
 base_mem_alloc(size_t size) {
 #ifdef SUNOS
     size_t* pointer = umem_alloc(size + sizeof(size_t), UMEM_NOFAIL);
-#else 
-    size_t* pointer = malloc(size + sizeof(size_t));
+#else
+    unsigned char *raw = malloc(size + WEAVER_ALLOC_HEADER);
 #endif
-    if ( pointer == NULL ) {
+#ifdef SUNOS
+    size_t *pointer_hdr = pointer;
+    if ( pointer_hdr == NULL ) {
         memory_fail();
-    } 
-    *pointer = size;
-    return (pointer + 1);
+    }
+    *pointer_hdr = size;
+    return (pointer_hdr + 1);
+#else
+    if ( raw == NULL ) {
+        memory_fail();
+    }
+    *(size_t *) raw = size;
+    return raw + WEAVER_ALLOC_HEADER;
+#endif
 }
 
 void
 base_mem_free(void * pointer) {
+#ifdef SUNOS
     size_t* mark = pointer;
     mark -= 1;
-#ifdef SUNOS
     umem_free(mark, *mark + sizeof(size_t));
 #else
+    unsigned char *raw = (unsigned char *) pointer - WEAVER_ALLOC_HEADER;
 #ifdef _GNU_SOURCE
-    enum mcheck_status status = mprobe(mark);
+    enum mcheck_status status = mprobe(raw);
     switch (status) {
         case MCHECK_DISABLED:
         case MCHECK_OK:
-            free(mark);
+            free(raw);
             break;
         case MCHECK_HEAD:
         case MCHECK_TAIL:
@@ -1065,7 +1086,7 @@ base_mem_free(void * pointer) {
             abort();
     }
 #else
-    free(mark);
+    free(raw);
 #endif
 #endif
 }
@@ -1073,24 +1094,20 @@ base_mem_free(void * pointer) {
 
 void*
 base_mem_realloc(void * pointer, size_t size) {
-    size_t* mark = pointer;
-#ifdef SUNOS
-    size_t*  moved = umem_alloc(size + sizeof(size_t), UMEM_NOFAIL);
-#else
-    size_t*  moved = malloc(size + sizeof(size_t));
-#endif
-    if ( moved == NULL ) {
-        memory_fail();
-    }
-    *moved = size;
+    void *moved = base_mem_alloc(size);
 
-    if ( mark != NULL ) {
-        size_t copy_len = *(mark - 1) < size ? *(mark - 1) : size;
-        memmove((moved + 1), mark, copy_len);
+    if ( pointer != NULL ) {
+#ifdef SUNOS
+        size_t old_size = *((size_t *) pointer - 1);
+#else
+        size_t old_size = *(size_t *) ((unsigned char *) pointer - WEAVER_ALLOC_HEADER);
+#endif
+        size_t copy_len = old_size < size ? old_size : size;
+        memmove(moved, pointer, copy_len);
         base_mem_free(pointer);
     }
 
-    return (moved + 1);
+    return moved;
 }
 
 void user_log(char* pattern, ...) {
