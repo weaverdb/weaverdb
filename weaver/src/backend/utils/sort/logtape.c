@@ -80,14 +80,14 @@
  * Block indexes are "long"s, so we can fit this many per indirect block.
  * NB: we assume this is an exact fit!
  */
-#define BLOCKS_PER_INDIR_BLOCK	((int) (BLCKSZ / sizeof(long)))
+#define BLOCKS_PER_INDIR_BLOCK	((int) (BLCKSZ / sizeof(int64_t)))
 
 /*
  * We use a struct like this for each active indirection level of each
  * logical tape.  If the indirect block is not the highest level of its
  * tape, the "nextup" link points to the next higher level.  Only the
  * "ptrs" array is written out if we have to dump the indirect block to
- * disk.  If "ptrs" is not completely full, we store -1L in the first
+ * disk.  If "ptrs" is not completely full, we store INT64_C(-1) in the first
  * unused slot at completion of the write phase for the logical tape.
  */
 typedef struct IndirectBlock
@@ -95,7 +95,7 @@ typedef struct IndirectBlock
 	int			nextSlot;		/* next pointer slot to write or read */
 	struct IndirectBlock *nextup;		/* parent indirect level, or NULL
 										 * if top */
-	long		ptrs[BLOCKS_PER_INDIR_BLOCK];	/* indexes of contained
+	int64_t		ptrs[BLOCKS_PER_INDIR_BLOCK];	/* indexes of contained
 												 * blocks */
 } IndirectBlock;
 
@@ -118,7 +118,7 @@ typedef struct LogicalTape
 	 * + lastBlockBytes.  BUT: we do not update lastBlockBytes during
 	 * writing, only at completion of a write phase.
 	 */
-	long		numFullBlocks;	/* number of complete blocks in log tape */
+	int64_t		numFullBlocks;	/* number of complete blocks in log tape */
 	int			lastBlockBytes; /* valid bytes in last (incomplete) block */
 
 	/*
@@ -128,7 +128,7 @@ typedef struct LogicalTape
 	 * anymore). But we do need the relative block number so we can detect
 	 * end-of-tape while reading.
 	 */
-	long		curBlockNumber; /* this block's logical blk# within tape */
+	int64_t		curBlockNumber; /* this block's logical blk# within tape */
 	int			pos;			/* next read/write position in buffer */
 	int			nbytes;			/* total # of valid bytes in buffer */
 	char		buffer[BLCKSZ];
@@ -143,7 +143,7 @@ typedef struct LogicalTape
 struct LogicalTapeSet
 {
 	BufFile    *pfile;			/* underlying file for whole tape set */
-	long		nFileBlocks;	/* # of blocks used in underlying file */
+	int64_t		nFileBlocks;	/* # of blocks used in underlying file */
 
 	/*
 	 * We store the numbers of recycled-and-available blocks in
@@ -152,7 +152,7 @@ struct LogicalTapeSet
 	 * always in *decreasing* order, so that removing the last entry gives
 	 * us the lowest free block.
 	 */
-	long	   *freeBlocks;		/* resizable array */
+	int64_t	   *freeBlocks;		/* resizable array */
 	int			nFreeBlocks;	/* # of currently free blocks */
 	int			freeBlocksLen;	/* current allocated length of
 								 * freeBlocks[] */
@@ -165,21 +165,21 @@ struct LogicalTapeSet
 	LogicalTape *tapes[1];		/* must be last in struct! */
 };
 
-static void ltsWriteBlock(LogicalTapeSet *lts, long blocknum, void *buffer);
-static void ltsReadBlock(LogicalTapeSet *lts, long blocknum, void *buffer);
-static long ltsGetFreeBlock(LogicalTapeSet *lts);
-static void ltsReleaseBlock(LogicalTapeSet *lts, long blocknum);
+static void ltsWriteBlock(LogicalTapeSet *lts, int64_t blocknum, void *buffer);
+static void ltsReadBlock(LogicalTapeSet *lts, int64_t blocknum, void *buffer);
+static int64_t ltsGetFreeBlock(LogicalTapeSet *lts);
+static void ltsReleaseBlock(LogicalTapeSet *lts, int64_t blocknum);
 static void ltsRecordBlockNum(LogicalTapeSet *lts, IndirectBlock *indirect,
-				  long blocknum);
-static long ltsRewindIndirectBlock(LogicalTapeSet *lts,
+				  int64_t blocknum);
+static int64_t ltsRewindIndirectBlock(LogicalTapeSet *lts,
 					   IndirectBlock *indirect,
 					   bool freezing);
-static long ltsRewindFrozenIndirectBlock(LogicalTapeSet *lts,
+static int64_t ltsRewindFrozenIndirectBlock(LogicalTapeSet *lts,
 							 IndirectBlock *indirect);
-static long ltsRecallNextBlockNum(LogicalTapeSet *lts,
+static int64_t ltsRecallNextBlockNum(LogicalTapeSet *lts,
 					  IndirectBlock *indirect,
 					  bool frozen);
-static long ltsRecallPrevBlockNum(LogicalTapeSet *lts,
+static int64_t ltsRecallPrevBlockNum(LogicalTapeSet *lts,
 					  IndirectBlock *indirect);
 static void ltsDumpBuffer(LogicalTapeSet *lts, LogicalTape *lt);
 
@@ -194,7 +194,7 @@ static void ltsDumpBuffer(LogicalTapeSet *lts, LogicalTape *lt);
  * No need for an error return convention; we elog() on any error.
  */
 static void
-ltsWriteBlock(LogicalTapeSet *lts, long blocknum, void *buffer)
+ltsWriteBlock(LogicalTapeSet *lts, int64_t blocknum, void *buffer)
 {
 	if (BufFileSeekBlock(lts->pfile, blocknum) != 0 ||
 		BufFileWrite(lts->pfile, buffer, BLCKSZ) != BLCKSZ)
@@ -209,7 +209,7 @@ ltsWriteBlock(LogicalTapeSet *lts, long blocknum, void *buffer)
  * module should never attempt to read a block it doesn't know is there.
  */
 static void
-ltsReadBlock(LogicalTapeSet *lts, long blocknum, void *buffer)
+ltsReadBlock(LogicalTapeSet *lts, int64_t blocknum, void *buffer)
 {
 	if (BufFileSeekBlock(lts->pfile, blocknum) != 0 ||
 		BufFileRead(lts->pfile, buffer, BLCKSZ) != BLCKSZ)
@@ -223,7 +223,7 @@ ltsReadBlock(LogicalTapeSet *lts, long blocknum, void *buffer)
  * NB: should only be called when writer is ready to write immediately,
  * to ensure that first write pass is sequential.
  */
-static long
+static int64_t
 ltsGetFreeBlock(LogicalTapeSet *lts)
 {
 
@@ -242,10 +242,10 @@ ltsGetFreeBlock(LogicalTapeSet *lts)
  * Return a block# to the freelist.
  */
 static void
-ltsReleaseBlock(LogicalTapeSet *lts, long blocknum)
+ltsReleaseBlock(LogicalTapeSet *lts, int64_t blocknum)
 {
 	int			ndx;
-	long	   *ptr;
+	int64_t	   *ptr;
 
 	/*
 	 * Enlarge freeBlocks array if full.
@@ -253,8 +253,8 @@ ltsReleaseBlock(LogicalTapeSet *lts, long blocknum)
 	if (lts->nFreeBlocks >= lts->freeBlocksLen)
 	{
 		lts->freeBlocksLen *= 2;
-		lts->freeBlocks = (long *) repalloc(lts->freeBlocks,
-									  lts->freeBlocksLen * sizeof(long));
+		lts->freeBlocks = (int64_t *) repalloc(lts->freeBlocks,
+									  lts->freeBlocksLen * sizeof(int64_t));
 	}
 
 	/*
@@ -284,7 +284,7 @@ ltsReleaseBlock(LogicalTapeSet *lts, long blocknum)
  */
 static void
 ltsRecordBlockNum(LogicalTapeSet *lts, IndirectBlock *indirect,
-				  long blocknum)
+				  int64_t blocknum)
 {
 	if (indirect->nextSlot >= BLOCKS_PER_INDIR_BLOCK)
 	{
@@ -294,7 +294,7 @@ ltsRecordBlockNum(LogicalTapeSet *lts, IndirectBlock *indirect,
 		 * save its address in the next indirection level.	Create a new
 		 * indirection level if there wasn't one before.
 		 */
-		long		indirblock = ltsGetFreeBlock(lts);
+		int64_t		indirblock = ltsGetFreeBlock(lts);
 
 		ltsWriteBlock(lts, indirblock, (void *) indirect->ptrs);
 		if (indirect->nextup == NULL)
@@ -317,20 +317,20 @@ ltsRecordBlockNum(LogicalTapeSet *lts, IndirectBlock *indirect,
  * Reset a logical tape's indirect-block hierarchy after a write pass
  * to prepare for reading.	We dump out partly-filled blocks except
  * at the top of the hierarchy, and we rewind each level to the start.
- * This call returns the first data block number, or -1L if the tape
+ * This call returns the first data block number, or INT64_C(-1) if the tape
  * is empty.
  *
  * Unless 'freezing' is true, release indirect blocks to the free pool after
  * reading them.
  */
-static long
+static int64_t
 ltsRewindIndirectBlock(LogicalTapeSet *lts,
 					   IndirectBlock *indirect,
 					   bool freezing)
 {
 	/* Insert sentinel if block is not full */
 	if (indirect->nextSlot < BLOCKS_PER_INDIR_BLOCK)
-		indirect->ptrs[indirect->nextSlot] = -1L;
+		indirect->ptrs[indirect->nextSlot] = INT64_C(-1);
 
 	/*
 	 * If block is not topmost, write it out, and recurse to obtain
@@ -338,12 +338,12 @@ ltsRewindIndirectBlock(LogicalTapeSet *lts,
 	 */
 	if (indirect->nextup != NULL)
 	{
-		long		indirblock = ltsGetFreeBlock(lts);
+		int64_t		indirblock = ltsGetFreeBlock(lts);
 
 		ltsWriteBlock(lts, indirblock, (void *) indirect->ptrs);
 		ltsRecordBlockNum(lts, indirect->nextup, indirblock);
 		indirblock = ltsRewindIndirectBlock(lts, indirect->nextup, freezing);
-		Assert(indirblock != -1L);
+		Assert(indirblock != INT64_C(-1));
 		ltsReadBlock(lts, indirblock, (void *) indirect->ptrs);
 		if (!freezing)
 			ltsReleaseBlock(lts, indirblock);
@@ -353,17 +353,17 @@ ltsRewindIndirectBlock(LogicalTapeSet *lts,
 	 * Reset my next-block pointer, and then fetch a block number if any.
 	 */
 	indirect->nextSlot = 0;
-	if (indirect->ptrs[0] == -1L)
-		return -1L;
+	if (indirect->ptrs[0] == INT64_C(-1))
+		return INT64_C(-1);
 	return indirect->ptrs[indirect->nextSlot++];
 }
 
 /*
  * Rewind a previously-frozen indirect-block hierarchy for another read pass.
- * This call returns the first data block number, or -1L if the tape
+ * This call returns the first data block number, or INT64_C(-1) if the tape
  * is empty.
  */
-static long
+static int64_t
 ltsRewindFrozenIndirectBlock(LogicalTapeSet *lts,
 							 IndirectBlock *indirect)
 {
@@ -374,10 +374,10 @@ ltsRewindFrozenIndirectBlock(LogicalTapeSet *lts,
 	 */
 	if (indirect->nextup != NULL)
 	{
-		long		indirblock;
+		int64_t		indirblock;
 
 		indirblock = ltsRewindFrozenIndirectBlock(lts, indirect->nextup);
-		Assert(indirblock != -1L);
+		Assert(indirblock != INT64_C(-1));
 		ltsReadBlock(lts, indirblock, (void *) indirect->ptrs);
 	}
 
@@ -385,44 +385,44 @@ ltsRewindFrozenIndirectBlock(LogicalTapeSet *lts,
 	 * Reset my next-block pointer, and then fetch a block number if any.
 	 */
 	indirect->nextSlot = 0;
-	if (indirect->ptrs[0] == -1L)
-		return -1L;
+	if (indirect->ptrs[0] == INT64_C(-1))
+		return INT64_C(-1);
 	return indirect->ptrs[indirect->nextSlot++];
 }
 
 /*
- * Obtain next data block number in the forward direction, or -1L if no more.
+ * Obtain next data block number in the forward direction, or INT64_C(-1) if no more.
  *
  * Unless 'frozen' is true, release indirect blocks to the free pool after
  * reading them.
  */
-static long
+static int64_t
 ltsRecallNextBlockNum(LogicalTapeSet *lts,
 					  IndirectBlock *indirect,
 					  bool frozen)
 {
 	if (indirect->nextSlot >= BLOCKS_PER_INDIR_BLOCK ||
-		indirect->ptrs[indirect->nextSlot] == -1L)
+		indirect->ptrs[indirect->nextSlot] == INT64_C(-1))
 	{
-		long		indirblock;
+		int64_t		indirblock;
 
 		if (indirect->nextup == NULL)
-			return -1L;			/* nothing left at this level */
+			return INT64_C(-1);			/* nothing left at this level */
 		indirblock = ltsRecallNextBlockNum(lts, indirect->nextup, frozen);
-		if (indirblock == -1L)
-			return -1L;			/* nothing left at this level */
+		if (indirblock == INT64_C(-1))
+			return INT64_C(-1);			/* nothing left at this level */
 		ltsReadBlock(lts, indirblock, (void *) indirect->ptrs);
 		if (!frozen)
 			ltsReleaseBlock(lts, indirblock);
 		indirect->nextSlot = 0;
 	}
-	if (indirect->ptrs[indirect->nextSlot] == -1L)
-		return -1L;
+	if (indirect->ptrs[indirect->nextSlot] == INT64_C(-1))
+		return INT64_C(-1);
 	return indirect->ptrs[indirect->nextSlot++];
 }
 
 /*
- * Obtain next data block number in the reverse direction, or -1L if no more.
+ * Obtain next data block number in the reverse direction, or INT64_C(-1) if no more.
  *
  * Note this fetches the block# before the one last returned, no matter which
  * direction of call returned that one.  If we fail, no change in state.
@@ -430,19 +430,19 @@ ltsRecallNextBlockNum(LogicalTapeSet *lts,
  * This routine can only be used in 'frozen' state, so there's no need to
  * pass a parameter telling whether to release blocks ... we never do.
  */
-static long
+static int64_t
 ltsRecallPrevBlockNum(LogicalTapeSet *lts,
 					  IndirectBlock *indirect)
 {
 	if (indirect->nextSlot <= 1)
 	{
-		long		indirblock;
+		int64_t		indirblock;
 
 		if (indirect->nextup == NULL)
-			return -1L;			/* nothing left at this level */
+			return INT64_C(-1);			/* nothing left at this level */
 		indirblock = ltsRecallPrevBlockNum(lts, indirect->nextup);
-		if (indirblock == -1L)
-			return -1L;			/* nothing left at this level */
+		if (indirblock == INT64_C(-1))
+			return INT64_C(-1);			/* nothing left at this level */
 		ltsReadBlock(lts, indirblock, (void *) indirect->ptrs);
 
 		/*
@@ -478,7 +478,7 @@ LogicalTapeSetCreate(int ntapes)
 	lts->pfile = BufFileCreateTemp();
 	lts->nFileBlocks = 0L;
 	lts->freeBlocksLen = 32;	/* reasonable initial guess */
-	lts->freeBlocks = (long *) palloc(lts->freeBlocksLen * sizeof(long));
+	lts->freeBlocks = (int64_t *) palloc(lts->freeBlocksLen * sizeof(int64_t));
 	lts->nFreeBlocks = 0;
 	lts->nTapes = ntapes;
 
@@ -536,7 +536,7 @@ LogicalTapeSetClose(LogicalTapeSet *lts)
 static void
 ltsDumpBuffer(LogicalTapeSet *lts, LogicalTape *lt)
 {
-	long		datablock = ltsGetFreeBlock(lts);
+	int64_t		datablock = ltsGetFreeBlock(lts);
 
 	Assert(lt->dirty);
 	ltsWriteBlock(lts, datablock, (void *) lt->buffer);
@@ -605,7 +605,7 @@ void
 LogicalTapeRewind(LogicalTapeSet *lts, int tapenum, bool forWrite)
 {
 	LogicalTape *lt;
-	long		datablocknum;
+	int64_t		datablocknum;
 
 	Assert(tapenum >= 0 && tapenum < lts->nTapes);
 	lt = lts->tapes[tapenum];
@@ -640,7 +640,7 @@ LogicalTapeRewind(LogicalTapeSet *lts, int tapenum, bool forWrite)
 		lt->curBlockNumber = 0L;
 		lt->pos = 0;
 		lt->nbytes = 0;
-		if (datablocknum != -1L)
+		if (datablocknum != INT64_C(-1))
 		{
 			ltsReadBlock(lts, datablocknum, (void *) lt->buffer);
 			if (!lt->frozen)
@@ -704,10 +704,10 @@ LogicalTapeRead(LogicalTapeSet *lts, int tapenum,
 		if (lt->pos >= lt->nbytes)
 		{
 			/* Try to load more data into buffer. */
-			long		datablocknum = ltsRecallNextBlockNum(lts, lt->indirect,
+			int64_t		datablocknum = ltsRecallNextBlockNum(lts, lt->indirect,
 															 lt->frozen);
 
-			if (datablocknum == -1L)
+			if (datablocknum == INT64_C(-1))
 				break;			/* EOF */
 			lt->curBlockNumber++;
 			lt->pos = 0;
@@ -751,7 +751,7 @@ void
 LogicalTapeFreeze(LogicalTapeSet *lts, int tapenum)
 {
 	LogicalTape *lt;
-	long		datablocknum;
+	int64_t		datablocknum;
 
 	Assert(tapenum >= 0 && tapenum < lts->nTapes);
 	lt = lts->tapes[tapenum];
@@ -771,7 +771,7 @@ LogicalTapeFreeze(LogicalTapeSet *lts, int tapenum)
 	lt->curBlockNumber = 0L;
 	lt->pos = 0;
 	lt->nbytes = 0;
-	if (datablocknum != -1L)
+	if (datablocknum != INT64_C(-1))
 	{
 		ltsReadBlock(lts, datablocknum, (void *) lt->buffer);
 		lt->nbytes = (lt->curBlockNumber < lt->numFullBlocks) ?
@@ -794,7 +794,7 @@ bool
 LogicalTapeBackspace(LogicalTapeSet *lts, int tapenum, size_t size)
 {
 	LogicalTape *lt;
-	long		nblocks;
+	int64_t		nblocks;
 	int			newpos;
 
 	Assert(tapenum >= 0 && tapenum < lts->nTapes);
@@ -833,9 +833,9 @@ LogicalTapeBackspace(LogicalTapeSet *lts, int tapenum, size_t size)
 	 */
 	while (nblocks-- > 0)
 	{
-		long		datablocknum = ltsRecallPrevBlockNum(lts, lt->indirect);
+		int64_t		datablocknum = ltsRecallPrevBlockNum(lts, lt->indirect);
 
-		if (datablocknum == -1L)
+		if (datablocknum == INT64_C(-1))
 			elog(ERROR, "LogicalTapeBackspace: unexpected end of tape");
 		lt->curBlockNumber--;
 		if (nblocks == 0)
@@ -858,7 +858,7 @@ LogicalTapeBackspace(LogicalTapeSet *lts, int tapenum, size_t size)
  */
 bool
 LogicalTapeSeek(LogicalTapeSet *lts, int tapenum,
-				long blocknum, int offset)
+				int64_t blocknum, int offset)
 {
 	LogicalTape *lt;
 
@@ -890,19 +890,19 @@ LogicalTapeSeek(LogicalTapeSet *lts, int tapenum,
 	 */
 	while (lt->curBlockNumber > blocknum)
 	{
-		long		datablocknum = ltsRecallPrevBlockNum(lts, lt->indirect);
+		int64_t		datablocknum = ltsRecallPrevBlockNum(lts, lt->indirect);
 
-		if (datablocknum == -1L)
+		if (datablocknum == INT64_C(-1))
 			elog(ERROR, "LogicalTapeSeek: unexpected end of tape");
 		if (--lt->curBlockNumber == blocknum)
 			ltsReadBlock(lts, datablocknum, (void *) lt->buffer);
 	}
 	while (lt->curBlockNumber < blocknum)
 	{
-		long		datablocknum = ltsRecallNextBlockNum(lts, lt->indirect,
+		int64_t		datablocknum = ltsRecallNextBlockNum(lts, lt->indirect,
 														 lt->frozen);
 
-		if (datablocknum == -1L)
+		if (datablocknum == INT64_C(-1))
 			elog(ERROR, "LogicalTapeSeek: unexpected end of tape");
 		if (++lt->curBlockNumber == blocknum)
 			ltsReadBlock(lts, datablocknum, (void *) lt->buffer);
@@ -921,7 +921,7 @@ LogicalTapeSeek(LogicalTapeSet *lts, int tapenum,
  */
 void
 LogicalTapeTell(LogicalTapeSet *lts, int tapenum,
-				long *blocknum, int *offset)
+				int64_t *blocknum, int *offset)
 {
 	LogicalTape *lt;
 

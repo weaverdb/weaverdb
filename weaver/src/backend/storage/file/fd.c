@@ -86,7 +86,7 @@ typedef struct vfd {
     long usage_count;
     time_t access_time;
     time_t newer_access_time;
-    long seekPos; /* current logical file position */
+    int64_t seekPos; /* current logical file position */
     char fileName[512]; /* name of file, or NULL for unused VFD */
     int fileFlags; /* open(2) flags for opening the file */
     int fileMode; /* mode to pass to open(2) */
@@ -270,7 +270,7 @@ RetireFile(Vfd* vfdP) {
     }
 
     /* save the seek position */
-    vfdP->seekPos = (long) lseek(vfdP->fd, 0L, SEEK_CUR);
+    vfdP->seekPos = (int64_t) lseek(vfdP->fd, 0, SEEK_CUR);
     vfdP->usage_count = 0;
     vfdP->sweep_valid = false;
     Assert(vfdP->seekPos != -1);
@@ -995,8 +995,8 @@ FileWrite(File file, char *buffer, int amount) {
     return request;
 }
 
-long
-FileSeek(File file, long offset, int whence) {
+int64_t
+FileSeek(File file, int64_t offset, int whence) {
     Vfd* target = GetVirtualFD(file);
     off_t blit = 0;
     int fails = 0;
@@ -1040,7 +1040,7 @@ FileSeek(File file, long offset, int whence) {
 }
 
 int
-FileTruncate(File file, long offset) {
+FileTruncate(File file, int64_t offset) {
     int returnCode;
     Vfd* target = GetVirtualFD(file);
 
@@ -1286,7 +1286,7 @@ FreeFile(FILE *file) {
  *  a base change made in the DB
  */
 int
-FileBaseSync(File file, long pos) {
+FileBaseSync(File file, int64_t pos) {
     int count = 0;
     Index i;
 

@@ -41,9 +41,9 @@ PG_EXTERN BufFile *BufFileCreate(File file);
 PG_EXTERN void BufFileClose(BufFile *file);
 PG_EXTERN size_t BufFileRead(BufFile *file, void *ptr, size_t size);
 PG_EXTERN size_t BufFileWrite(BufFile *file, void *ptr, size_t size);
-PG_EXTERN int	BufFileSeek(BufFile *file, long offset, int whence);
-PG_EXTERN void BufFileTell(BufFile *file, long *offset);
-PG_EXTERN int	BufFileSeekBlock(BufFile *file, long blknum);
-PG_EXTERN long BufFileTellBlock(BufFile *file);
+PG_EXTERN int	BufFileSeek(BufFile *file, int64_t offset, int whence);
+PG_EXTERN void BufFileTell(BufFile *file, int64_t *offset);
+PG_EXTERN int	BufFileSeekBlock(BufFile *file, int64_t blknum);
+PG_EXTERN int64_t BufFileTellBlock(BufFile *file);
 
 #endif	 /* BUFFILE_H */

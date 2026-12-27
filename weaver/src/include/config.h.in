@@ -102,7 +102,8 @@
  * CAUTION: you had best do an initdb if you change either BLCKSZ or
  * RELSEG_SIZE.
  */
-#ifdef _LP64
+#if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
 /*  this is the limit of the block number field of an item pointer  */
 #define RELSEG_SIZE	(0x800000000000)    
 #define LET_OS_MANAGE_FILESIZE
@@ -463,7 +464,9 @@ extern int  inet_aton(const char *cp, struct in_addr * addr);
 #define HAVE_MEMMOVE 1
 
 /* Set to 1 if you have sigsetjmp() */
+#ifndef _WIN32
 #define HAVE_SIGSETJMP 1
+#endif
 
 /*
  * When there is no sigsetjmp, its functionality is provided by plain
@@ -558,7 +561,13 @@ extern char *strdup(char const *);
  */
 #define ALIGNOF_SHORT 2
 #define ALIGNOF_INT 4
-#ifdef _LP64
+/*
+ * ALIGNOF_LONG is the alignment of the SQL "long" type (LONGSIZE), not
+ * necessarily C's long. On Windows LLP64, C long is 4 bytes / align 4,
+ * but WeaverDB's 64-bit "long" columns are 8 bytes and must be 8-aligned.
+ */
+#if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
 #define ALIGNOF_LONG 8
 #else
 #define ALIGNOF_LONG 4

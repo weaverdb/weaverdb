@@ -102,8 +102,8 @@ TLS BufferEnv* buffers_global = NULL;
 
 typedef struct bufenv {
     /*  buffer_init.c   */
-    long                       guard;
-    long	   *		PrivateRefCount;	/* also used in freelist.c */
+    intptr_t                   guard;
+    intptr_t   *		PrivateRefCount;	/* also used in freelist.c */
     int	   *		PinnedBufs;		/* dense list of pinned buf_ids */
     int	   *		PinnedPos;		/* index in PinnedBufs, or -1 */
     int                         num_pinned;
@@ -1590,13 +1590,13 @@ GetBufferCxt() {
         env = AllocateEnvSpace(buffer_section_id, sizeof(BufferEnv));
 
         oldcxt = MemoryContextSwitchTo(MemoryContextGetTopContext());
-#ifdef _LP64
-        env->guard = 0xCAFEBABECAFEBABEL;
+#ifdef WEAVER_64BIT
+        env->guard = (intptr_t) INT64_C(0xCAFEBABECAFEBABE);
 #else
         env->guard = 0xCAFEBABEL;
 #endif
-        env->PrivateRefCount = palloc(MaxBuffers*sizeof(long));
-        memset(env->PrivateRefCount, 0, MaxBuffers*sizeof(long));
+        env->PrivateRefCount = palloc(MaxBuffers*sizeof(intptr_t));
+        memset(env->PrivateRefCount, 0, MaxBuffers*sizeof(intptr_t));
         env->PinnedBufs = palloc(MaxBuffers*sizeof(int));
         env->PinnedPos = palloc(MaxBuffers*sizeof(int));
         for (int i = 0; i < MaxBuffers; i++) {

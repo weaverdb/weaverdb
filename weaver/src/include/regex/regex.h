@@ -45,7 +45,7 @@
  * regoff_t has to be large enough to hold either off_t or ssize_t,
  * and must be signed; it's only a guess that long is suitable.
  */
-typedef long regoff_t;
+typedef ptrdiff_t regoff_t;
 
 /*
  * other interface types

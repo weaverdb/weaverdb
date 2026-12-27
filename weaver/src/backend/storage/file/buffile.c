@@ -55,7 +55,7 @@
 struct BufFile
 {
 	File	   file;			/* palloc'd array with numFiles entries */
-	long	   offset;		/* palloc'd array with numFiles entries */
+	int64_t	   offset;		/* palloc'd array with numFiles entries */
 
 	/*
 	 * offsets[i] is the current seek position of files[i].  We use this
@@ -379,9 +379,9 @@ BufFileFlush(BufFile *file)
  * impossible seek is attempted.
  */
 int
-BufFileSeek(BufFile *file, long offset, int whence)
+BufFileSeek(BufFile *file, int64_t offset, int whence)
 {
-	long		newOffset;
+	int64_t		newOffset;
 
 	switch (whence)
 	{
@@ -427,7 +427,7 @@ BufFileSeek(BufFile *file, long offset, int whence)
 }
 
 void
-BufFileTell(BufFile *file, long *offset)
+BufFileTell(BufFile *file, int64_t *offset)
 {
 	*offset = file->curOffset + file->pos;
 }
@@ -444,7 +444,7 @@ BufFileTell(BufFile *file, long *offset)
  * impossible seek is attempted.
  */
 int
-BufFileSeekBlock(BufFile *file, long blknum)
+BufFileSeekBlock(BufFile *file, int64_t blknum)
 {
 	return BufFileSeek(file,
 					   blknum * BLCKSZ,
@@ -456,10 +456,10 @@ BufFileSeekBlock(BufFile *file, long blknum)
  *
  * Any fractional part of a block in the current seek position is ignored.
  */
-long
+int64_t
 BufFileTellBlock(BufFile *file)
 {
-	long		blknum;
+	int64_t		blknum;
 
 	blknum = (file->curOffset + file->pos) / BLCKSZ;
 	return blknum;

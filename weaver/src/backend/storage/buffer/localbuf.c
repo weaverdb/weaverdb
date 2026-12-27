@@ -44,7 +44,7 @@ const int			NLocBuffer = 64;
 typedef struct LoclBufferEnv {
 	int 			LocalBufferFlushCount;
 	BufferDesc *		LocalBufferDescriptors;
-	long	   *		LocalRefCount;
+	intptr_t   *		LocalRefCount;
 	int			nextFreeLocalBuf;
 } LocalBufferEnv;
 
@@ -384,8 +384,8 @@ GetLocalBufferEnv(void)
                     buf->buf_id = -i - 2;
             }
 
-            env->LocalRefCount = (long *) palloc(sizeof(long) * NLocBuffer);
-            MemSet(env->LocalRefCount, 0, sizeof(long) * NLocBuffer);
+            env->LocalRefCount = (intptr_t *) palloc(sizeof(intptr_t) * NLocBuffer);
+            MemSet(env->LocalRefCount, 0, sizeof(intptr_t) * NLocBuffer);
             MemoryContextSwitchTo(oldcxt);
 
             localbuffer_globals = env;
@@ -438,7 +438,7 @@ LocalBufferSync(void)
 		}
 	}
 
-	MemSet(env->LocalRefCount, 0, sizeof(long) * NLocBuffer);
+	MemSet(env->LocalRefCount, 0, sizeof(intptr_t) * NLocBuffer);
 	env->nextFreeLocalBuf = 1;
 }
 
@@ -457,6 +457,6 @@ ResetLocalBufferPool(void)
 		buf->buf_id = -i - 2;
 	}
 
-	MemSet(env->LocalRefCount, 0, sizeof(long) * NLocBuffer);
+	MemSet(env->LocalRefCount, 0, sizeof(intptr_t) * NLocBuffer);
 	env->nextFreeLocalBuf = 1;
 }

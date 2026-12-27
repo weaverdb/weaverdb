@@ -28,7 +28,21 @@
 #include "os.h"
 
 
+#include <stdint.h>
+
+/*
+ * Oid is 64-bit on 64-bit pointer platforms (including Windows LLP64,
+ * where unsigned long is only 32-bit). Catalog and item-pointer layouts
+ * depend on this width.
+ */
+#if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
+typedef uint64_t Oid;
+#define LONGSIZE 8
+#else
 typedef unsigned long Oid;
+#define LONGSIZE sizeof(long)
+#endif
 
 /* NAMEDATALEN is the max length for system identifiers (e.g. table names,
  * attribute names, function names, etc.)
@@ -37,5 +51,4 @@ typedef unsigned long Oid;
  */
 #define NAMEDATALEN 64
 #define OIDSIZE sizeof(Oid)
-#define LONGSIZE sizeof(long)
 #endif

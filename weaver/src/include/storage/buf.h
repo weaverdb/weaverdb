@@ -18,7 +18,7 @@
 #define InvalidBuffer	(0)
 #define UnknownBuffer	(-99999)
 
-typedef long Buffer;
+typedef intptr_t Buffer;
 
 /*
  * BufferIsInvalid

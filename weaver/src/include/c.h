@@ -53,7 +53,18 @@
 #include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdarg.h>
+#endif
+
+/*
+ * 64-bit pointer platforms: LP64 (Linux/macOS) and LLP64 (Windows x64).
+ * Do not use _LP64 alone: Windows is LLP64, so long is 32-bit while
+ * pointers and the on-disk 64-bit ABI are 64-bit.
+ */
+#if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
+#define WEAVER_64BIT 1
 #endif
 
 #ifdef __CYGWIN32__
@@ -264,7 +275,7 @@ typedef signed int Offset;
  * Port Notes:
  *	WeaverDB makes the following assumption about machines:
  *
- *	sizeof(Datum) == sizeof(long) >= sizeof(void *) >= 4
+ *	sizeof(Datum) == sizeof(uintptr_t) >= sizeof(void *) >= 4
  *
  *	WeaverDB also assumes that
  *
@@ -278,11 +289,11 @@ typedef signed int Offset;
  *	to see if the positioning is correct.
  */
  
-typedef unsigned long Datum;	/* XXX sizeof(long) >= sizeof(void *) */
+typedef uintptr_t Datum;	/* pointer-sized; 64-bit on LP64 and LLP64 */
 typedef Datum TupleCount;
 typedef Datum *DatumPtr;
 
-#ifdef _LP64
+#ifdef WEAVER_64BIT
 #define GET_1_BYTE(datum)	(((Datum) (datum)) & 0x00000000000000ff)
 #define GET_2_BYTES(datum)	(((Datum) (datum)) & 0x000000000000ffff)
 #define GET_4_BYTES(datum)	(((Datum) (datum)) & 0x00000000ffffffff)
@@ -391,32 +402,32 @@ typedef Datum *DatumPtr;
 
 #define UInt32GetDatum(X) ((Datum) SET_4_BYTES(X))
 
-#ifdef _LP64
+#ifdef WEAVER_64BIT
 /*
- * DatumGetInt32
- *		Returns 32-bit integer value of a datum.
+ * DatumGetInt64
+ *		Returns 64-bit integer value of a datum.
  */
 
-#define DatumGetInt64(X) ((long) GET_8_BYTES(X))
+#define DatumGetInt64(X) ((int64) GET_8_BYTES(X))
 
 /*
- * Int32GetDatum
- *		Returns datum representation for a 32-bit integer.
+ * Int64GetDatum
+ *		Returns datum representation for a 64-bit integer.
  */
 
 #define Int64GetDatum(X) ((Datum) SET_8_BYTES(X))
 
 /*
- * DatumGetUInt32
- *		Returns 32-bit unsigned integer value of a datum.
+ * DatumGetUInt64
+ *		Returns 64-bit unsigned integer value of a datum.
  */
 
-#define DatumGetUInt64(X) ((unsigned long) GET_8_BYTES(X))
+#define DatumGetUInt64(X) ((uint64) GET_8_BYTES(X))
 
 
 /*
- * UInt32GetDatum
- *		Returns datum representation for a 32-bit unsigned integer.
+ * UInt64GetDatum
+ *		Returns datum representation for a 64-bit unsigned integer.
  */
 
 #define UInt64GetDatum(X) ((Datum) SET_8_BYTES(X))
@@ -543,7 +554,7 @@ typedef Datum *DatumPtr;
  *		True iff pointer is properly aligned to point to the given type.
  */
 #define PointerIsAligned(pointer, type) \
-		(((long)(pointer) % (sizeof (type))) == 0)
+		(((uintptr_t)(pointer) % (sizeof (type))) == 0)
 
 /* ----------------------------------------------------------------
  *				Section 6:	offsetof, lengthof, endof
@@ -557,7 +568,7 @@ typedef Datum *DatumPtr;
  *		some systems (like SunOS 4).
  */
 #ifndef offsetof
-#define offsetof(type, field)	((long) &((type *)0)->field)
+#define offsetof(type, field)	((uintptr_t) &((type *)0)->field)
 #endif	 /* offsetof */
 
 /*
@@ -764,7 +775,7 @@ extern int	assertTest(int val);
 		int		_val = (val); \
 		Size	_len = (len); \
 \
-		if ((((long) _start) & INT_ALIGN_MASK) == 0 && \
+		if ((((uintptr_t) _start) & INT_ALIGN_MASK) == 0 && \
 			(_len & INT_ALIGN_MASK) == 0 && \
 			_val == 0 && \
 			_len <= MEMSET_LOOP_LIMIT) \

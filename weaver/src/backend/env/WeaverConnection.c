@@ -361,7 +361,7 @@ WCreateSubConnection(OpaqueWConn parent) {
     return (OpaqueWConn) connection;
 }
 
-long
+int64_t
 WDestroyConnection(OpaqueWConn conn) {
     if ( conn == NULL ) return 0;
 
@@ -449,8 +449,8 @@ WDestroyConnection(OpaqueWConn conn) {
     return 0;
 }
 
-long
-WBegin(OpaqueWConn conn, long trans) {
+int64_t
+WBegin(OpaqueWConn conn, int64_t trans) {
     long err = 0;
     WConn connection = SETUP(conn);
 
@@ -561,7 +561,7 @@ WPrepareStatement(OpaqueWConn conn, const char *smt) {
     return plan;
 }
 
-long
+int64_t
 WDestroyPreparedStatement(OpaquePreparedStatement stmt) {
     WConn connection = SETUP(stmt->owner);
     long err;
@@ -589,7 +589,7 @@ WDestroyPreparedStatement(OpaquePreparedStatement stmt) {
     return err;
 }
 
-long
+int64_t
 WOutputTransfer(OpaquePreparedStatement plan, short pos, int type, void* userenv, transferfunc func) {
     WConn connection = SETUP(plan->owner);
     long err;
@@ -742,7 +742,7 @@ FinishCancelledStatement(WConn connection)
     cancelAbortStarted = 0;
 }
 
-long
+int64_t
 WExec(OpaquePreparedStatement plan) {
     WConn connection = SETUP(plan->owner);
     long err = 0;
@@ -933,7 +933,7 @@ WExec(OpaquePreparedStatement plan) {
     return err;
 }
 
-long
+int64_t
 WFetch(OpaquePreparedStatement plan) {
     WConn connection = SETUP(plan->owner);
     long err;
@@ -1051,13 +1051,13 @@ fetch_done:
     return err;
 }
 
-long
+int64_t
 WFetchIsComplete(OpaquePreparedStatement stmt) {
     if (stmt->stage == STMT_EOD) return TRUE;
     else return FALSE;
 }
 
-long
+int64_t
 WPrepare(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
@@ -1083,7 +1083,7 @@ WPrepare(OpaqueWConn conn) {
     return err;
 }
 
-long
+int64_t
 WCommit(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err;
@@ -1115,7 +1115,7 @@ WCommit(OpaqueWConn conn) {
     return err;
 }
 
-long
+int64_t
 WRollback(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err;
@@ -1158,7 +1158,7 @@ ExpandSlots(PreparedPlan* plan, TransferType type) {
     return plan->slots;
 }
 
-long
+int64_t
 WBindTransfer(OpaquePreparedStatement plan, const char* var, int type, void* userenv, transferfunc func) {
     WConn connection = SETUP(plan->owner);
     long err = 0;
@@ -1204,12 +1204,12 @@ WBindTransfer(OpaquePreparedStatement plan, const char* var, int type, void* use
     return err;
 }
 
-long
+int64_t
 WExecCount(OpaquePreparedStatement stmt) {
     return stmt->processed;
 }
 
-long
+int64_t
 WCancel(OpaqueWConn conn) {
     WConn connection = (WConn) conn;
     int sqlError = 0;
@@ -1233,7 +1233,7 @@ WCancel(OpaqueWConn conn) {
     return sqlError;
 }
 
-long
+int64_t
 WCancelAndJoin(OpaqueWConn conn) {
     WConn connection = (WConn) conn;
     int sqlError = 0;
@@ -1299,7 +1299,7 @@ WDisposeConnection(OpaqueWConn conn) {
     return sqlError;
 }
 
-long
+int64_t
 WGetTransactionId(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
@@ -1321,7 +1321,7 @@ WGetTransactionId(OpaqueWConn conn) {
     return xid;
 }
 
-long
+int64_t
 WGetCommandId(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
@@ -1343,7 +1343,7 @@ WGetCommandId(OpaqueWConn conn) {
     return cid;
 }
 
-long
+int64_t
 WBeginProcedure(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
@@ -1365,7 +1365,7 @@ WBeginProcedure(OpaqueWConn conn) {
     return err;
 }
 
-long
+int64_t
 WEndProcedure(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
@@ -1471,7 +1471,7 @@ WCheckMemory(OpaqueWConn conn) {
     RELEASE(connection, false);
 }
 
-long
+int64_t
 WUserLock(OpaqueWConn conn, const char *group, uint32_t val, char lockit) {
     WConn connection = SETUP(conn);
     Oid grouplockid = (Oid) - 3;
@@ -1537,7 +1537,7 @@ WUserLock(OpaqueWConn conn, const char *group, uint32_t val, char lockit) {
     return err;
 }
 
-long
+int64_t
 WIsValidConnection(OpaqueWConn conn) {
     WConn connection = (WConn) conn;
     if ( connection == NULL ) return 0;
@@ -1547,7 +1547,7 @@ WIsValidConnection(OpaqueWConn conn) {
     return 0;
 }
 
-long
+int64_t
 WGetErrorCode(OpaqueWConn conn) {
     WConn connection = (WConn) conn;
     if (connection == NULL)
@@ -1598,7 +1598,7 @@ WDisconnectStdIO(OpaqueWConn conn) {
     return args;
 }
 
-long
+int64_t
 WStreamExec(OpaqueWConn conn, const char *statement) {
     WConn connection = SETUP(conn);
     long err = 0;

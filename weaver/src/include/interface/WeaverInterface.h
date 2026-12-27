@@ -67,26 +67,26 @@ typedef struct preparedplan* OpaquePreparedStatement;
 
 LIB_EXTERN OpaqueWConn WCreateConnection(const char* name, const char * paslong, const char* connect);
 LIB_EXTERN OpaqueWConn WCreateSubConnection(OpaqueWConn  conn);
-LIB_EXTERN long WDestroyConnection(OpaqueWConn  conn);
-LIB_EXTERN long WBegin(OpaqueWConn conn,long trans);
+LIB_EXTERN int64_t WDestroyConnection(OpaqueWConn  conn);
+LIB_EXTERN int64_t WBegin(OpaqueWConn conn,int64_t trans);
 LIB_EXTERN OpaquePreparedStatement WPrepareStatement(OpaqueWConn conn,const char* Statement);
-LIB_EXTERN long WDestroyPreparedStatement(OpaquePreparedStatement stmt);
+LIB_EXTERN int64_t WDestroyPreparedStatement(OpaquePreparedStatement stmt);
 LIB_EXTERN char* WStatement(OpaquePreparedStatement stmt);
-LIB_EXTERN long WBindTransfer(OpaquePreparedStatement stmt, const char* var, int type, void* userenv, transferfunc func); 
-LIB_EXTERN long WOutputTransfer(OpaquePreparedStatement stmt, short pos, int type, void* userenv, transferfunc func);
-LIB_EXTERN long WExec(OpaquePreparedStatement conn );
-LIB_EXTERN long WFetch( OpaquePreparedStatement conn );
-LIB_EXTERN long WPrepare(OpaqueWConn conn );
-LIB_EXTERN long WCommit( OpaqueWConn conn );
-LIB_EXTERN long WRollback(OpaqueWConn conn );
-LIB_EXTERN long WCancel( OpaqueWConn conn );
-LIB_EXTERN long WCancelAndJoin(OpaqueWConn conn);
-LIB_EXTERN long WBeginProcedure(OpaqueWConn conn );
-LIB_EXTERN long WEndProcedure( OpaqueWConn conn );
-LIB_EXTERN long WUserLock(OpaqueWConn conn, const char* group,uint32_t val,char lockit);
-LIB_EXTERN long WIsValidConnection(OpaqueWConn conn);
-LIB_EXTERN long WGetTransactionId(OpaqueWConn conn);
-LIB_EXTERN long WGetCommandId(OpaqueWConn conn);
+LIB_EXTERN int64_t WBindTransfer(OpaquePreparedStatement stmt, const char* var, int type, void* userenv, transferfunc func); 
+LIB_EXTERN int64_t WOutputTransfer(OpaquePreparedStatement stmt, short pos, int type, void* userenv, transferfunc func);
+LIB_EXTERN int64_t WExec(OpaquePreparedStatement conn );
+LIB_EXTERN int64_t WFetch( OpaquePreparedStatement conn );
+LIB_EXTERN int64_t WPrepare(OpaqueWConn conn );
+LIB_EXTERN int64_t WCommit( OpaqueWConn conn );
+LIB_EXTERN int64_t WRollback(OpaqueWConn conn );
+LIB_EXTERN int64_t WCancel( OpaqueWConn conn );
+LIB_EXTERN int64_t WCancelAndJoin(OpaqueWConn conn);
+LIB_EXTERN int64_t WBeginProcedure(OpaqueWConn conn );
+LIB_EXTERN int64_t WEndProcedure( OpaqueWConn conn );
+LIB_EXTERN int64_t WUserLock(OpaqueWConn conn, const char* group,uint32_t val,char lockit);
+LIB_EXTERN int64_t WIsValidConnection(OpaqueWConn conn);
+LIB_EXTERN int64_t WGetTransactionId(OpaqueWConn conn);
+LIB_EXTERN int64_t WGetCommandId(OpaqueWConn conn);
 
 LIB_EXTERN void* WAllocConnectionMemory(OpaqueWConn conn, size_t size);
 LIB_EXTERN void* WAllocTransactionMemory(OpaqueWConn conn, size_t size);
@@ -94,13 +94,13 @@ LIB_EXTERN void* WAllocStatementMemory(OpaquePreparedStatement conn, size_t size
 LIB_EXTERN void WFreeMemory(OpaqueWConn conn, void* pointer);
 LIB_EXTERN void WCheckMemory(OpaqueWConn conn);
 
-LIB_EXTERN long WExecCount(OpaquePreparedStatement conn);
-LIB_EXTERN long WFetchIsComplete(OpaquePreparedStatement conn);
-LIB_EXTERN long WGetErrorCode(OpaqueWConn conn);
+LIB_EXTERN int64_t WExecCount(OpaquePreparedStatement conn);
+LIB_EXTERN int64_t WFetchIsComplete(OpaquePreparedStatement conn);
+LIB_EXTERN int64_t WGetErrorCode(OpaqueWConn conn);
 LIB_EXTERN const char* WGetErrorText(OpaqueWConn conn);
 LIB_EXTERN const char* WGetErrorState(OpaqueWConn conn);
 
-LIB_EXTERN long WStreamExec(OpaqueWConn conn,const char* statement);
+LIB_EXTERN int64_t WStreamExec(OpaqueWConn conn,const char* statement);
 
 LIB_EXTERN void WConnectStdIO(OpaqueWConn conn,void* pipeargs,transferfunc in,transferfunc out);
 LIB_EXTERN void* WDisconnectStdIO(OpaqueWConn conn);

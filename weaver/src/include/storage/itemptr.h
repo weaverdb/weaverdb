@@ -27,7 +27,8 @@
 /*  endian and 64-bit hacks MKS  7.12.2002  
     BlockNumber is 32bits for 32bit machines and 64bits for 64bit machines
 */
- #ifdef _LP64
+ #if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
 typedef union ItemPointerData
 {
 	BlockIdData ip_blkid;
@@ -35,7 +36,7 @@ typedef union ItemPointerData
 } ItemPointerData;
 
 #define OffsetNumberMask		(0xffff)		/* valid uint16 bits */
-#define BlockNumberMask		(0x0000ffffffffffffL)
+#define BlockNumberMask		(UINT64_C(0x0000ffffffffffff))
 	
 #if BYTE_ORDER == LITTLE_ENDIAN  
 
@@ -80,7 +81,7 @@ typedef ItemPointerData *ItemPointer;
  */
 #define ItemPointerGetBlockNumber(pointer) \
 ( \
-	((BlockIdGetBlockNumber(&(pointer)->ip_blkid)*1L) >> BlockNumberShift) & BlockNumberMask \
+	((BlockIdGetBlockNumber(&(pointer)->ip_blkid)*INT64_C(1)) >> BlockNumberShift) & BlockNumberMask \
 )
 
 /*
@@ -104,7 +105,7 @@ typedef ItemPointerData *ItemPointer;
 #define ItemPointerSet(pointer, blockNumber, offNum) \
 ( \
 	AssertMacro(PointerIsValid(pointer)), \
-	BlockIdSet(&((pointer)->ip_blkid), (1L*blockNumber) << BlockNumberShift), \
+	BlockIdSet(&((pointer)->ip_blkid), (INT64_C(1)*blockNumber) << BlockNumberShift), \
 	(pointer)->ip_posid = offNum \
 )
 /* set item pointer but don't check from validity so offset can be set to zero
@@ -112,7 +113,7 @@ typedef ItemPointerData *ItemPointer;
 */
 #define ItemPointerSetUnchecked(pointer, blockNumber, offNum) \
 ( \
-	BlockIdSet(&((pointer)->ip_blkid), (1L*blockNumber) << BlockNumberShift), \
+	BlockIdSet(&((pointer)->ip_blkid), (INT64_C(1)*blockNumber) << BlockNumberShift), \
 	(pointer)->ip_posid = offNum \
 )
 /*

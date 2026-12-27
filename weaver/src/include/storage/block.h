@@ -14,6 +14,8 @@
 #ifndef BLOCK_H
 #define BLOCK_H
 
+#include <stdint.h>
+
 /*
  * BlockNumber:
  *
@@ -28,9 +30,15 @@
  * more or less the only pieces of code that should be accessing disk
  * blocks directly.
  */
+#if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
+typedef uint64_t BlockNumber;
+#else
 typedef unsigned long  BlockNumber;
+#endif
 
-#ifdef _LP64
+#if defined(_WIN64) || defined(_LP64) || defined(__LP64__) || \
+	(defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8)
 #define InvalidBlockNumber		((BlockNumber) 0x0000FFFFFFFFFFFF)
 #define EndBlockNumber			((BlockNumber) 0x0000FFFFFFFFFFFE)
 #else

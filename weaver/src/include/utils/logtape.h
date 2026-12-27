@@ -36,8 +36,8 @@ PG_EXTERN void LogicalTapeFreeze(LogicalTapeSet *lts, int tapenum);
 PG_EXTERN bool LogicalTapeBackspace(LogicalTapeSet *lts, int tapenum,
 					 size_t size);
 PG_EXTERN bool LogicalTapeSeek(LogicalTapeSet *lts, int tapenum,
-				long blocknum, int offset);
+				int64_t blocknum, int offset);
 PG_EXTERN void LogicalTapeTell(LogicalTapeSet *lts, int tapenum,
-				long *blocknum, int *offset);
+				int64_t *blocknum, int *offset);
 
 #endif	 /* LOGTAPE_H */

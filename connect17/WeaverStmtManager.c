@@ -27,7 +27,7 @@ struct bound {
 
 typedef struct outputObj {
     struct bound base;
-    long index;
+    int64_t index;
 } outputDef;
 
 typedef struct bindObj {
@@ -37,17 +37,17 @@ typedef struct bindObj {
 
 typedef struct WeaverConnectionManager {
     OpaqueWConn theConn;
-    long transactionId;
+    int64_t transactionId;
     int refCount;
     StmtMgr statements;
     pthread_mutex_t control;
 } WeaverConnectionManager;
 
 typedef struct WeaverStmtManager {
-    long commandId;
+    int64_t commandId;
 
     Error errordelegate;
-    long errorlevel;
+    int64_t errorlevel;
 
     OpaquePreparedStatement statement;
 
@@ -236,7 +236,7 @@ short Fetch(ConnMgr conn, StmtMgr mgr) {
     return CheckForErrors(conn, mgr);
 }
 
-long Count(StmtMgr mgr) {
+int64_t Count(StmtMgr mgr) {
     if (mgr == NULL || mgr->statement == NULL) return 0;
     return WExecCount(mgr->statement);
 }
@@ -286,12 +286,12 @@ short Exec(ConnMgr conn, StmtMgr mgr) {
     return err;
 }
 
-long GetTransactionId(ConnMgr conn) {
+int64_t GetTransactionId(ConnMgr conn) {
     if (!IsValid(conn)) return -1L;
     return conn->transactionId;
 }
 
-long GetCommandId(StmtMgr mgr) {
+int64_t GetCommandId(StmtMgr mgr) {
     if (mgr == NULL) return -1L;
     return mgr->commandId;
 }
@@ -312,7 +312,7 @@ short Rollback(ConnMgr conn) {
     return WGetErrorCode(conn->theConn) == 0 ? 0 : 1; 
 }
 
-long ReportError(ConnMgr conn, StmtMgr mgr, const char** text, const char** state) {
+int64_t ReportError(ConnMgr conn, StmtMgr mgr, const char** text, const char** state) {
     if (mgr != NULL && mgr->errorlevel == 2) {
         *text = mgr->errordelegate.text;
         *state = mgr->errordelegate.text;

@@ -276,9 +276,9 @@ extern char *pgvector_pnstrdup(const char *in, size_t len);
 static inline Datum
 pgvector_direct_call1(void *fn, Datum arg1)
 {
-	typedef char *(*pgvector_fn1) (long);
+	typedef Datum (*pgvector_fn1) (Datum);
 
-	return (Datum) (long) ((pgvector_fn1) fn)((long) arg1);
+	return ((pgvector_fn1) fn)(arg1);
 }
 
 #define DirectFunctionCall1(func, arg1) \
