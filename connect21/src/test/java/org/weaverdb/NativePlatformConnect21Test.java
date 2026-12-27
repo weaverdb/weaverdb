@@ -27,11 +27,16 @@ public class NativePlatformConnect21Test {
     }
 
     @Test
+    public void windowsX86_64Aliases() {
+        Assertions.assertEquals("windows-x86_64", NativeLoader.platformId("Windows 11", "amd64"));
+    }
+
+    @Test
     public void unsupportedPlatformNamesOsAndArch() {
         UnsatisfiedLinkError error = Assertions.assertThrows(UnsatisfiedLinkError.class,
-                () -> NativeLoader.platformId("Windows 11", "amd64"));
+                () -> NativeLoader.platformId("Windows 11", "aarch64"));
         Assertions.assertTrue(error.getMessage().contains("Windows 11"), error.getMessage());
-        Assertions.assertTrue(error.getMessage().contains("linux-x86_64"), error.getMessage());
+        Assertions.assertTrue(error.getMessage().contains("windows-x86_64"), error.getMessage());
     }
 
     @Test
