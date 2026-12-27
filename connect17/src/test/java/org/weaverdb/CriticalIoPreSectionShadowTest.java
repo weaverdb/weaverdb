@@ -36,6 +36,12 @@ public class CriticalIoPreSectionShadowTest {
         runCase("advance_buffer_locking");
     }
 
+    @Test
+    @Timeout(value = 1, unit = TimeUnit.MINUTES)
+    public void softwareCowFreezesOnWriteLock() throws Exception {
+        runCase("software_cow_read_vs_write");
+    }
+
     private static void runCase(String testCase) throws Exception {
         Path repoRoot = Path.of(System.getProperty("weaver.repo.root",
                 Path.of(System.getProperty("user.dir")).toAbsolutePath().getParent().toString()));
