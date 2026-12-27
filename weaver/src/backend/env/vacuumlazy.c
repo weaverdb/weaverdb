@@ -852,20 +852,14 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
 
 		if (PageIsNew(page)) {
 			/* Not sure we still need to handle this case, but... */
-			bool		own_section = (GetCriticalIODepth() == 0);
-
 			LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
 			LockBuffer((onerel), buf, BUFFER_LOCK_EXCLUSIVE);
 			vacuum_log(onerel, "Uninitialized page %u - fixing", blkno);
-			if (own_section)
-				BeginCriticalIO();
 			PageInit(page, BufferGetPageSize(buf), 0);
 			lazy_record_free_space(vacrelstats, blkno,
 						 PageGetFreeSpace(page), 0);
 			LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
 			WriteBuffer(onerel, buf);
-			if (own_section)
-				EndCriticalIO();
 			continue;
 		}
 		if (!BufferHasError(buf) && PageIsEmpty(page)) {
@@ -878,10 +872,6 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
 		}
 
                 if ( !vacrelstats->freespace_scan ) {
-                    bool	own_section = (GetCriticalIODepth() == 0);
-
-                    if (own_section)
-                        BeginCriticalIO();
                     changed = lazy_scan_heap_page(onerel,buf,vacrelstats);
                     /*
                      * If we remembered any tuples for deletion, then the page
@@ -897,8 +887,6 @@ lazy_scan_heap(Relation onerel, LVRelStats * vacrelstats,
                     } else {
                         ReleaseBuffer(onerel, buf);
                     }
-                    if (own_section)
-                        EndCriticalIO();
                 } else {
                      TupleCount unused = 0;
                      OffsetNumber offnum,maxoff;
@@ -1035,17 +1023,12 @@ lazy_vacuum_heap(Relation onerel, LVRelStats * vacrelstats)
 			elog(ERROR, "bad buffer read in garbage collection");
 
 		LockBuffer((onerel), buf, BUFFER_LOCK_REF_EXCLUSIVE);
-		{
-			bool		own_section = (GetCriticalIODepth() == 0);
-
-			if (own_section)
-				BeginCriticalIO();
-			tupindex = lazy_vacuum_page(onerel, tblk, buf, tupindex, vacrelstats);
-			/*
-			 * Now that we've compacted the page, record its available
-			 * space
-			 */
-			page = BufferGetPage(buf);
+		tupindex = lazy_vacuum_page(onerel, tblk, buf, tupindex, vacrelstats);
+		/*
+		 * Now that we've compacted the page, record its available
+		 * space
+		 */
+		page = BufferGetPage(buf);
  /*  ok, vacuum_page marks the line pointer as
   *  unused, PageRepairFragmentation deallocates the 
   *  pointer.  Only if end pointers are deallocated
@@ -1060,17 +1043,14 @@ lazy_vacuum_heap(Relation onerel, LVRelStats * vacrelstats)
   *  barrier.  Recovery-time index validation remains a
   *  backstop for incomplete cycles.
   */
-			PageCompactPage(page);
-			unused_p = PageRepairFragmentation(page);
+		PageCompactPage(page);
+		unused_p = PageRepairFragmentation(page);
 
-			freespace = PageGetFreeSpace(page);
+		freespace = PageGetFreeSpace(page);
 
-			LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
+		LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
 
-			WriteBuffer(onerel, buf);
-			if (own_section)
-				EndCriticalIO();
-		}
+		WriteBuffer(onerel, buf);
                 lazy_record_free_space(vacrelstats, tblk,
 				       freespace, unused_p);
 
@@ -1590,21 +1570,15 @@ lazy_respan_blobs(Relation onerel, bool exclude_self, FragRepairInfo* repair_inf
                                     bool own_section;
 
                                     /*
-                                     * Mark the source tuple in a tight 1-page section
-                                     * before unlocking buf for vacuum_respan_tuple_blob(),
-                                     * which takes relation locks and may stream many blob
-                                     * segment pages and must run outside CriticalIO.
+                                     * Mark the source tuple before unlocking buf for
+                                     * vacuum_respan_tuple_blob(), which takes relation
+                                     * locks and may stream many blob segment pages.
                                      */
-                                    own_section = (GetCriticalIODepth() == 0);
-                                    if (own_section)
-                                        BeginCriticalIO();
                                     tuple.t_data->t_xmax = GetCurrentTransactionId();
                                     tuple.t_data->t_infomask &= ~(HEAP_XMAX_COMMITTED | HEAP_XMAX_INVALID);
                                     tuple.t_data->t_infomask |= HEAP_MARKED_FOR_UPDATE;
                                     LockBuffer((onerel), buf, BUFFER_LOCK_UNLOCK);
                                     WriteNoReleaseBuffer(onerel, buf);
-                                    if (own_section)
-                                        EndCriticalIO();
 
                                     newtup = vacuum_respan_tuple_blob(onerel,&tuple,exclude_self);
                                     if ( newtup != NULL ) {
@@ -2313,35 +2287,27 @@ vac_update_relstats(Oid relid, BlockNumber num_pages, TupleCount num_tuples,
 	/* get the buffer cache tuple */
 	rtup.t_self = ctup->t_self;
 	heap_freetuple(ctup);
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
+	heap_fetch(rd, SnapshotNow, &rtup, &buffer);
 
-		if (own_section)
-			BeginCriticalIO();
-		heap_fetch(rd, SnapshotNow, &rtup, &buffer);
+	/* overwrite the existing statistics in the tuple */
+	pgcform = (Form_weaver_class) GETSTRUCT(&rtup);
+	pgcform->relpages = (long) num_pages;
+	pgcform->reltuples = num_tuples;
+	pgcform->relhasindex = hasindex;
 
-		/* overwrite the existing statistics in the tuple */
-		pgcform = (Form_weaver_class) GETSTRUCT(&rtup);
-		pgcform->relpages = (long) num_pages;
-		pgcform->reltuples = num_tuples;
-		pgcform->relhasindex = hasindex;
+	/*
+	 * If we have discovered that there are no indexes, then there's no
+	 * primary key either.	This could be done more thoroughly...
+	 */
+	if (!hasindex)
+		pgcform->relhaspkey = false;
 
-		/*
-		 * If we have discovered that there are no indexes, then there's no
-		 * primary key either.	This could be done more thoroughly...
-		 */
-		if (!hasindex)
-			pgcform->relhaspkey = false;
-
-		/* invalidate the tuple in the cache and write the buffer */
-		/*
-		 * This info is not vital so let the poolsweep reset all caches at the
-		 * time of pause  */
-		RelationInvalidateHeapTuple(rd, &rtup);
-		WriteBuffer(rd, buffer);
-		if (own_section)
-			EndCriticalIO();
-	}
+	/* invalidate the tuple in the cache and write the buffer */
+	/*
+	 * This info is not vital so let the poolsweep reset all caches at the
+	 * time of pause  */
+	RelationInvalidateHeapTuple(rd, &rtup);
+	WriteBuffer(rd, buffer);
 
 	heap_close(rd, RowExclusiveLock);
 }

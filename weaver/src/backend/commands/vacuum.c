@@ -774,12 +774,8 @@ vc_scanheap(VRelStats *vacrelstats, Relation onerel,
 
 		if (PageIsNew(page))
 		{
-			bool		own_section = (GetCriticalIODepth() == 0);
-
 			elog(NOTICE, "Rel %s: Uninitialized page %ld - fixing",
 				 relname, blkno);
-			if (own_section)
-				BeginCriticalIO();
 			PageInit(page, BufferGetPageSize(buf), 0);
 			vpc->vpd_free = ((PageHeader) page)->pd_upper - ((PageHeader) page)->pd_lower;
 			free_size += (vpc->vpd_free - sizeof(ItemIdData));
@@ -787,8 +783,6 @@ vc_scanheap(VRelStats *vacrelstats, Relation onerel,
 			empty_end_pages++;
 			vc_reappage(vacuum_pages, vpc);
 			WriteBuffer(onerel,buf);
-			if (own_section)
-				EndCriticalIO();
 			continue;
 		}
 
@@ -804,279 +798,236 @@ vc_scanheap(VRelStats *vacrelstats, Relation onerel,
 		}
 
 		pgchanged = false;
+		notup = true;
+		maxoff = PageGetMaxOffsetNumber(page);
+		for (offnum = FirstOffsetNumber;
+			 offnum <= maxoff;
+			 offnum = OffsetNumberNext(offnum))
 		{
-			bool		own_section = false;
+			itemid = PageGetItemId(page, offnum);
 
-			notup = true;
-			maxoff = PageGetMaxOffsetNumber(page);
-			for (offnum = FirstOffsetNumber;
-				 offnum <= maxoff;
-				 offnum = OffsetNumberNext(offnum))
+			/*
+			 * Collect un-used items too - it's possible to have indices
+			 * pointing here after crash.
+			 */
+			if (!ItemIdIsUsed(itemid))
 			{
-				itemid = PageGetItemId(page, offnum);
+				vpc->vpd_offsets[vpc->vpd_offsets_free++] = offnum;
+				nunused++;
+				continue;
+			}
 
-				/*
-				 * Collect un-used items too - it's possible to have indices
-				 * pointing here after crash.
-				 */
-				if (!ItemIdIsUsed(itemid))
-				{
-					vpc->vpd_offsets[vpc->vpd_offsets_free++] = offnum;
-					nunused++;
-					continue;
-				}
+			tuple.t_datamcxt = NULL;
+			tuple.t_data = (HeapTupleHeader) PageGetItem(page, itemid);
+			tuple.t_len = ItemIdGetLength(itemid);
+			ItemPointerSet(&(tuple.t_self), blkno, offnum);
+			tupgone = false;
 
-				tuple.t_datamcxt = NULL;
-				tuple.t_data = (HeapTupleHeader) PageGetItem(page, itemid);
-				tuple.t_len = ItemIdGetLength(itemid);
-				ItemPointerSet(&(tuple.t_self), blkno, offnum);
-				tupgone = false;
-
-				if ( vacrelstats->fixflags ) {
-					if ( tuple.t_data->t_infomask & HEAP_XMIN_COMMITTED ) {
-						if ( tuple.t_data->t_xmin != InvalidTransactionId && !TransactionIdDidHardCommit(tuple.t_data->t_xmin) ) {
-							elog(vacrelstats->MESSAGE_LEVEL,
-							"fixing mismarked xmin commit tuple %s - blk:%d off:%d",
-							RelationGetRelationName(onerel),blkno,offnum);
-							if (!pgchanged && GetCriticalIODepth() == 0) {
-								BeginCriticalIO();
-								own_section = true;
-							}
-							tuple.t_data->t_infomask &= ~HEAP_XMIN_COMMITTED;
-							pgchanged = true;
-						}
-					}
-					if ( tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED ) {
-						if ( tuple.t_data->t_xmax != InvalidTransactionId && !TransactionIdDidHardCommit(tuple.t_data->t_xmax) ) {
-							elog(vacrelstats->MESSAGE_LEVEL,
-							"fixing mismarked xmax commit tuple %s - blk:%d off:%d",
-							RelationGetRelationName(onerel),blkno,offnum);
-							if (!pgchanged && GetCriticalIODepth() == 0) {
-								BeginCriticalIO();
-								own_section = true;
-							}
-							tuple.t_data->t_infomask &= ~HEAP_XMAX_COMMITTED;
-							pgchanged = true;
-						}
-					}
-				}
-
-				if (!(tuple.t_data->t_infomask & HEAP_XMIN_COMMITTED))
-				{
-					if (tuple.t_data->t_infomask & HEAP_XMIN_INVALID)
-						tupgone = true;
-
-					else if (TransactionIdDidAbort(tuple.t_data->t_xmin))
-						tupgone = true;
-					else if (TransactionIdDidCommit(tuple.t_data->t_xmin))
-					{
-						if ( TransactionIdDidSoftCommit(tuple.t_data->t_xmin ) ) 
-							elog(ERROR,"soft committed transaction during vacuum");
-						else {
-							if (!pgchanged && GetCriticalIODepth() == 0) {
-								BeginCriticalIO();
-								own_section = true;
-							}
-							tuple.t_data->t_infomask |= HEAP_XMIN_COMMITTED;
-						}
+			if ( vacrelstats->fixflags ) {
+				if ( tuple.t_data->t_infomask & HEAP_XMIN_COMMITTED ) {
+					if ( tuple.t_data->t_xmin != InvalidTransactionId && !TransactionIdDidHardCommit(tuple.t_data->t_xmin) ) {
+						elog(vacrelstats->MESSAGE_LEVEL,
+						"fixing mismarked xmin commit tuple %s - blk:%d off:%d",
+						RelationGetRelationName(onerel),blkno,offnum);
+						tuple.t_data->t_infomask &= ~HEAP_XMIN_COMMITTED;
 						pgchanged = true;
 					}
-					else if (!TransactionIdIsInProgress(tuple.t_data->t_xmin))
-					{
-							/*
-							 * Not Aborted, Not Committed, Not in Progress -
-							 * so it's from crashed process. - vadim 11/26/96
-							 */
-	                   ncrash++;
-	                   tupgone = true;
-					}
-					else if (!TransactionIdIsCurrentTransactionId(tuple.t_data->t_xmin))
-					{
-						elog(NOTICE, "Rel %s: TID %ld/%ld: InsertTransactionInProgress %ld - can't shrink relation",
-						   relname, blkno, offnum, tuple.t_data->t_xmin);
-						do_shrinking = false;
-					}
 				}
-
-				/*
-				 * here we are concerned about tuples with xmin committed and
-				 * xmax unknown or committed
-				 */
-				if (tuple.t_data->t_infomask & HEAP_XMIN_COMMITTED &&
-					!(tuple.t_data->t_infomask & HEAP_XMAX_INVALID))
-				{
-					if ((tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED) &&
-						!TransactionIdDidHardCommit(tuple.t_data->t_xmax))
-					{
-						if (!pgchanged && GetCriticalIODepth() == 0) {
-							BeginCriticalIO();
-							own_section = true;
-						}
+				if ( tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED ) {
+					if ( tuple.t_data->t_xmax != InvalidTransactionId && !TransactionIdDidHardCommit(tuple.t_data->t_xmax) ) {
+						elog(vacrelstats->MESSAGE_LEVEL,
+						"fixing mismarked xmax commit tuple %s - blk:%d off:%d",
+						RelationGetRelationName(onerel),blkno,offnum);
 						tuple.t_data->t_infomask &= ~HEAP_XMAX_COMMITTED;
 						pgchanged = true;
 					}
-					if (tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED)
-					{
-						if (tuple.t_data->t_infomask & HEAP_MARKED_FOR_UPDATE)
-						{
-							if (!pgchanged && GetCriticalIODepth() == 0) {
-								BeginCriticalIO();
-								own_section = true;
-							}
-							pgchanged = true;
-							tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
-						}
-						else
-							tupgone = true;
-					}
-					else if (TransactionIdDidAbort(tuple.t_data->t_xmax))
-					{
-						if (!pgchanged && GetCriticalIODepth() == 0) {
-							BeginCriticalIO();
-							own_section = true;
-						}
-						tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
-						pgchanged = true;
-					}
-					else if (TransactionIdDidSoftCommit(tuple.t_data->t_xmax))
-					{
-						/*
-						 * Delete is not durable. Crash recovery would abort
-						 * this xmax; do not collect the TID for index cleanup.
-						 */
-						do_shrinking = false;
-					}
-					else if (TransactionIdDidHardCommit(tuple.t_data->t_xmax))
-					{
-						if (tuple.t_data->t_infomask & HEAP_MARKED_FOR_UPDATE)
-						{
-							if (!pgchanged && GetCriticalIODepth() == 0) {
-								BeginCriticalIO();
-								own_section = true;
-							}
-							tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
-							pgchanged = true;
-						}
-						else
-							tupgone = true;
-					}
-					else if (!TransactionIdIsInProgress(tuple.t_data->t_xmax))
-					{
+				}
+			}
 
+			if (!(tuple.t_data->t_infomask & HEAP_XMIN_COMMITTED))
+			{
+				if (tuple.t_data->t_infomask & HEAP_XMIN_INVALID)
+					tupgone = true;
+
+				else if (TransactionIdDidAbort(tuple.t_data->t_xmin))
+					tupgone = true;
+				else if (TransactionIdDidCommit(tuple.t_data->t_xmin))
+				{
+					if ( TransactionIdDidSoftCommit(tuple.t_data->t_xmin ) )
+						elog(ERROR,"soft committed transaction during vacuum");
+					else
+						tuple.t_data->t_infomask |= HEAP_XMIN_COMMITTED;
+					pgchanged = true;
+				}
+				else if (!TransactionIdIsInProgress(tuple.t_data->t_xmin))
+				{
 						/*
-						 * Not Aborted, Not Committed, Not in Progress - so it
-						 * from crashed process. - vadim 06/02/97
+						 * Not Aborted, Not Committed, Not in Progress -
+						 * so it's from crashed process. - vadim 11/26/96
 						 */
-						if (!pgchanged && GetCriticalIODepth() == 0) {
-							BeginCriticalIO();
-							own_section = true;
-						}
+                   ncrash++;
+                   tupgone = true;
+				}
+				else if (!TransactionIdIsCurrentTransactionId(tuple.t_data->t_xmin))
+				{
+					elog(NOTICE, "Rel %s: TID %ld/%ld: InsertTransactionInProgress %ld - can't shrink relation",
+					   relname, blkno, offnum, tuple.t_data->t_xmin);
+					do_shrinking = false;
+				}
+			}
+
+			/*
+			 * here we are concerned about tuples with xmin committed and
+			 * xmax unknown or committed
+			 */
+			if (tuple.t_data->t_infomask & HEAP_XMIN_COMMITTED &&
+				!(tuple.t_data->t_infomask & HEAP_XMAX_INVALID))
+			{
+				if ((tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED) &&
+					!TransactionIdDidHardCommit(tuple.t_data->t_xmax))
+				{
+					tuple.t_data->t_infomask &= ~HEAP_XMAX_COMMITTED;
+					pgchanged = true;
+				}
+				if (tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED)
+				{
+					if (tuple.t_data->t_infomask & HEAP_MARKED_FOR_UPDATE)
+					{
+						pgchanged = true;
+						tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
+					}
+					else
+						tupgone = true;
+				}
+				else if (TransactionIdDidAbort(tuple.t_data->t_xmax))
+				{
+					tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
+					pgchanged = true;
+				}
+				else if (TransactionIdDidSoftCommit(tuple.t_data->t_xmax))
+				{
+					/*
+					 * Delete is not durable. Crash recovery would abort
+					 * this xmax; do not collect the TID for index cleanup.
+					 */
+					do_shrinking = false;
+				}
+				else if (TransactionIdDidHardCommit(tuple.t_data->t_xmax))
+				{
+					if (tuple.t_data->t_infomask & HEAP_MARKED_FOR_UPDATE)
+					{
 						tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
 						pgchanged = true;
 					}
-					else if (!TransactionIdIsCurrentTransactionId(tuple.t_data->t_xmax))
-					{
-						elog(NOTICE, "Rel %s: TID %ld/%ld: DeleteTransactionInProgress %ld - can't shrink relation",
-							 relname, blkno, offnum, tuple.t_data->t_xmax);
-						do_shrinking = false;
-	                                }
+					else
+						tupgone = true;
+				}
+				else if (!TransactionIdIsInProgress(tuple.t_data->t_xmax))
+				{
 
 					/*
-					 * If tuple is recently deleted then we must not remove it
-					 * from relation.
+					 * Not Aborted, Not Committed, Not in Progress - so it
+					 * from crashed process. - vadim 06/02/97
 					 */
-					if (tupgone && (tuple.t_data->t_infomask & HEAP_XMIN_INVALID) == 0 && tuple.t_data->t_xmax >= vacrelstats->xmax_recent)
-					{
-						tupgone = false;
-						nkeep++;
-						if (!(tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED) &&
-							TransactionIdDidHardCommit(tuple.t_data->t_xmax))
-						{
-							if (!pgchanged && GetCriticalIODepth() == 0) {
-								BeginCriticalIO();
-								own_section = true;
-							}
-							tuple.t_data->t_infomask |= HEAP_XMAX_COMMITTED;
-							pgchanged = true;
-						}
-
-						/*
-						 * If we do shrinking and this tuple is updated one
-						 * then remember it to construct updated tuple
-						 * dependencies.
-						 */
-						if (do_shrinking && !(ItemPointerEquals(&(tuple.t_self),
-												   (ItemPointer)&(tuple.t_data->t_ctid))))
-						{
-							if (free_vtlinks == 0)
-							{
-								free_vtlinks = 1000;
-								vtlinks = (VTupleLink) repalloc(vtlinks,
-											   (free_vtlinks + num_vtlinks) *
-													 sizeof(VTupleLinkData));
-							}
-							vtlinks[num_vtlinks].new_tid = tuple.t_data->t_ctid;
-							vtlinks[num_vtlinks].this_tid = tuple.t_self;
-							free_vtlinks--;
-							num_vtlinks++;
-						}
-					}
+					tuple.t_data->t_infomask |= HEAP_XMAX_INVALID;
+					pgchanged = true;
 				}
+				else if (!TransactionIdIsCurrentTransactionId(tuple.t_data->t_xmax))
+				{
+					elog(NOTICE, "Rel %s: TID %ld/%ld: DeleteTransactionInProgress %ld - can't shrink relation",
+						 relname, blkno, offnum, tuple.t_data->t_xmax);
+					do_shrinking = false;
+                                }
 
 				/*
-				 * Other checks...
+				 * If tuple is recently deleted then we must not remove it
+				 * from relation.
 				 */
-				if (!OidIsValid(tuple.t_data->t_oid))
+				if (tupgone && (tuple.t_data->t_infomask & HEAP_XMIN_INVALID) == 0 && tuple.t_data->t_xmax >= vacrelstats->xmax_recent)
 				{
-					elog(NOTICE, "Rel %s: TID %ld/%ld: OID IS INVALID. TUPGONE %d.",
-						 relname, blkno, offnum, tupgone);
-				}
-
-				if (tupgone)
-				{
-					ItemId		lpp;
-
-					if (tempPage == (Page) NULL)
+					tupgone = false;
+					nkeep++;
+					if (!(tuple.t_data->t_infomask & HEAP_XMAX_COMMITTED) &&
+						TransactionIdDidHardCommit(tuple.t_data->t_xmax))
 					{
-						Size		pageSize;
-
-						pageSize = PageGetPageSize(page);
-						tempPage = (Page) palloc(pageSize);
-						memmove(tempPage, page, pageSize);
+						tuple.t_data->t_infomask |= HEAP_XMAX_COMMITTED;
+						pgchanged = true;
 					}
 
-					lpp = &(((PageHeader) tempPage)->pd_linp[offnum - 1]);
-
-					/* mark it unused */
-					lpp->lp_flags &= ~LP_USED;
-
-					vpc->vpd_offsets[vpc->vpd_offsets_free++] = offnum;
-					tups_vacuumed++;
-
-				}
-				else
-				{
-					num_tuples++;
-					notup = false;
-					if (tuple.t_len < min_tlen)
-						min_tlen = tuple.t_len;
-					if (tuple.t_len > max_tlen)
-						max_tlen = tuple.t_len;
-					vc_attrstats(onerel, vacrelstats, &tuple);
+					/*
+					 * If we do shrinking and this tuple is updated one
+					 * then remember it to construct updated tuple
+					 * dependencies.
+					 */
+					if (do_shrinking && !(ItemPointerEquals(&(tuple.t_self),
+											   (ItemPointer)&(tuple.t_data->t_ctid))))
+					{
+						if (free_vtlinks == 0)
+						{
+							free_vtlinks = 1000;
+							vtlinks = (VTupleLink) repalloc(vtlinks,
+										   (free_vtlinks + num_vtlinks) *
+												 sizeof(VTupleLinkData));
+						}
+						vtlinks[num_vtlinks].new_tid = tuple.t_data->t_ctid;
+						vtlinks[num_vtlinks].this_tid = tuple.t_self;
+						free_vtlinks--;
+						num_vtlinks++;
+					}
 				}
 			}
 
-			if (pgchanged)
+			/*
+			 * Other checks...
+			 */
+			if (!OidIsValid(tuple.t_data->t_oid))
 			{
-				WriteBuffer(onerel, buf);
-				if (own_section)
-					EndCriticalIO();
-				dobufrel = false;
-				changed_pages++;
+				elog(NOTICE, "Rel %s: TID %ld/%ld: OID IS INVALID. TUPGONE %d.",
+					 relname, blkno, offnum, tupgone);
+			}
+
+			if (tupgone)
+			{
+				ItemId		lpp;
+
+				if (tempPage == (Page) NULL)
+				{
+					Size		pageSize;
+
+					pageSize = PageGetPageSize(page);
+					tempPage = (Page) palloc(pageSize);
+					memmove(tempPage, page, pageSize);
+				}
+
+				lpp = &(((PageHeader) tempPage)->pd_linp[offnum - 1]);
+
+				/* mark it unused */
+				lpp->lp_flags &= ~LP_USED;
+
+				vpc->vpd_offsets[vpc->vpd_offsets_free++] = offnum;
+				tups_vacuumed++;
+
 			}
 			else
-				dobufrel = true;
+			{
+				num_tuples++;
+				notup = false;
+				if (tuple.t_len < min_tlen)
+					min_tlen = tuple.t_len;
+				if (tuple.t_len > max_tlen)
+					max_tlen = tuple.t_len;
+				vc_attrstats(onerel, vacrelstats, &tuple);
+			}
 		}
+
+		if (pgchanged)
+		{
+			WriteBuffer(onerel, buf);
+			dobufrel = false;
+			changed_pages++;
+		}
+		else
+			dobufrel = true;
 
 		if (tempPage != (Page) NULL)
 		{						/* Some tuples are gone */
@@ -1268,15 +1219,9 @@ vc_repair_frag(VRelStats *vacrelstats, Relation onerel,
 		{
 			if (last_vacuum_page->vpd_offsets_free > 0) /* there are dead tuples */
 			{					/* on this page - clean */
-				bool		own_section = (GetCriticalIODepth() == 0);
-
 				Assert(!isempty);
-				if (own_section)
-					BeginCriticalIO();
 				vc_vacpage(page, last_vacuum_page);
 				WriteNoReleaseBuffer(onerel, buf);
-				if (own_section)
-					EndCriticalIO();
 			}
 			else
 				Assert(isempty);
@@ -1346,8 +1291,8 @@ vc_repair_frag(VRelStats *vacrelstats, Relation onerel,
 				if (cur_buffer != InvalidBuffer)
 				{
 					/*
-					 * Every mutation to cur_buffer was already scheduled via
-					 * WriteNoReleaseBuffer inside its CriticalIO unit.
+					 * Destination-page mutations were already scheduled via
+					 * WriteNoReleaseBuffer.
 					 */
 					ReleaseBuffer(onerel, cur_buffer);
 					cur_buffer = InvalidBuffer;
@@ -1380,14 +1325,8 @@ vc_repair_frag(VRelStats *vacrelstats, Relation onerel,
 				/* if this page was not used before - clean it */
 				if (!PageIsEmpty(ToPage) && cur_page->vpd_offsets_used == 0)
 				{
-					bool		vac_section = (GetCriticalIODepth() == 0);
-
-					if (vac_section)
-						BeginCriticalIO();
 					vc_vacpage(ToPage, cur_page);
 					WriteNoReleaseBuffer(onerel, cur_buffer);
-					if (vac_section)
-						EndCriticalIO();
 				}
 			}
 
@@ -1482,8 +1421,7 @@ failed to add item with len = %u to page %ld (free space %u, nusd %u, noff %u)",
 		}						/* walk along page */
 
 		/*
-		 * Every mutation to buf was already scheduled via WriteNoReleaseBuffer
-		 * inside its CriticalIO unit above.
+		 * Every mutation to buf was already scheduled via WriteNoReleaseBuffer.
 		 */
 		ReleaseBuffer(onerel, buf);
 
@@ -1586,17 +1524,11 @@ vc_vacheap(VRelStats *vacrelstats, Relation onerel, VPageList vacuum_pages)
 	{
 		if ((*vpp)->vpd_offsets_free > 0)
 		{
-			bool		own_section = (GetCriticalIODepth() == 0);
-
 			buf = ReadBuffer(onerel, (*vpp)->vpd_blkno);
                         if (!BufferIsValid(buf) ) elog(ERROR,"bad buffer read in vaccuum full");
-			if (own_section)
-				BeginCriticalIO();
 			page = BufferGetPage(buf);
 			vc_vacpage(page, *vpp);
 			WriteBuffer(onerel, buf);
-			if (own_section)
-				EndCriticalIO();
 		}
 	}
 
@@ -2003,24 +1935,15 @@ vc_updstats(Oid relid, long num_pages, long num_tuples, bool hasindex,
 	heap_fetch(rd, SnapshotNow, &rtup, &buffer);
 	heap_freetuple(ctup);
 
-	{
-		bool		own_section = (GetCriticalIODepth() == 0);
+	/* overwrite the existing statistics in the tuple */
+	pgcform = (Form_weaver_class) GETSTRUCT(&rtup);
+	pgcform->reltuples = num_tuples;
+	pgcform->relpages = num_pages;
+	pgcform->relhasindex = hasindex;
 
-		if (own_section)
-			BeginCriticalIO();
-
-		/* overwrite the existing statistics in the tuple */
-		pgcform = (Form_weaver_class) GETSTRUCT(&rtup);
-		pgcform->reltuples = num_tuples;
-		pgcform->relpages = num_pages;
-		pgcform->relhasindex = hasindex;
-
-		/* invalidate the tuple in the cache and write the buffer */
-		RelationInvalidateHeapTuple(rd, &rtup);
-		WriteBuffer(rd, buffer);
-		if (own_section)
-			EndCriticalIO();
-	}
+	/* invalidate the tuple in the cache and write the buffer */
+	RelationInvalidateHeapTuple(rd, &rtup);
+	WriteBuffer(rd, buffer);
 
 	heap_close(rd, RowExclusiveLock);
 
@@ -2121,21 +2044,12 @@ vc_updstats(Oid relid, long num_pages, long num_tuples, bool hasindex,
 						selratio = 1.0;
 				}
 
-				{
-					bool		own_section = (GetCriticalIODepth() == 0);
+				/* overwrite the existing statistics in the tuple */
+				attp->attdisbursion = selratio;
 
-					if (own_section)
-						BeginCriticalIO();
-
-					/* overwrite the existing statistics in the tuple */
-					attp->attdisbursion = selratio;
-
-					/* invalidate the tuple in the cache and write the buffer */
-					RelationInvalidateHeapTuple(ad, atup);
-					WriteNoReleaseBuffer(scan->rs_rd, scan->rs_cbuf);
-					if (own_section)
-						EndCriticalIO();
-				}
+				/* invalidate the tuple in the cache and write the buffer */
+				RelationInvalidateHeapTuple(ad, atup);
+				WriteNoReleaseBuffer(scan->rs_rd, scan->rs_cbuf);
 
 				/*
 				 * Create weaver_statistic tuples for the relation, if we have

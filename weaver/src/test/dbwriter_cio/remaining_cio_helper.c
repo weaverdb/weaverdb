@@ -4,8 +4,8 @@
  *	  Backend-internal helper for weaver_dbwriter_cio_test to exercise:
  *	    - write_pipeline_segment_blob() multi-chunk streaming at depth 0
  *	      (issue #38)
- *	    - full VACUUM (vacuum.c: vc_scanheap, vc_repair_frag, vc_vacheap,
- *	      vc_updstats) under trace_index=true and buffers=64 (issue #39)
+ *	    - vacuum heap cleanup, tuple movement, and stats updates under
+ *	      trace_index=true and buffers=64 (issue #39)
  *
  *-------------------------------------------------------------------------
  */

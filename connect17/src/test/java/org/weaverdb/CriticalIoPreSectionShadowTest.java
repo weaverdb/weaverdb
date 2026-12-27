@@ -3,8 +3,8 @@
  * Regression test for CriticalIO pre-section buffer mutations (issue #34).
  *
  * Drives weaver_dbwriter_cio_test pre_section_shadow_capture to verify that
- * heap_mark4update, heap_update, heap_delete, lazy vacuum heap cleanup, and
- * sequence updates capture the unmodified pre-image in bufHdr->shadow at
+ * heap_mark4update, heap_update, heap_delete, sequence updates, and
+ * catalog in-place updates capture the unmodified pre-image in bufHdr->shadow at
  * pinned_generation before mutating bufHdr->data, and that AdvanceBufferIO
  * produces a valid checksummed shadow page.
  *
