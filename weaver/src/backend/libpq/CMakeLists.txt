@@ -12,6 +12,8 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # glibc moved crypt() to libcrypt; networking auth is largely unused here.
     target_compile_definitions(libpq PRIVATE NOCRYPT)
+elseif (WIN32)
+    target_compile_definitions(libpq PRIVATE NOCRYPT NOCUSERID)
 endif()
 
 add_dependencies(libpq fmgrtab)

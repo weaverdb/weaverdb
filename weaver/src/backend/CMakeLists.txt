@@ -1,4 +1,3 @@
-
 add_subdirectory(utils/simd)
 add_subdirectory(access)
 add_subdirectory(bootstrap)
@@ -71,6 +70,10 @@ add_library(weaver_engine STATIC
     $<TARGET_OBJECTS:version>  
 )
 
+if (WIN32)
+    target_sources(weaver_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/port/win32.c)
+endif()
+
 add_library(weaver SHARED empty.c)
 
 # WCancel -> JavaInterruptRunningThread -> JNI_GetCreatedJavaVMs (java.c).
@@ -78,21 +81,40 @@ add_library(weaver SHARED empty.c)
 # --whole-archive, and both need libjvm for that symbol.
 if (APPLE)
     target_link_libraries(weaver PRIVATE weaver_engine JNI::JVM)
+elseif (WIN32)
+    target_link_libraries(weaver PRIVATE
+        -Wl,--whole-archive weaver_engine -Wl,--no-whole-archive
+        JNI::JVM ws2_32)
 else()
     target_link_libraries(weaver PRIVATE
         -Wl,--whole-archive weaver_engine -Wl,--no-whole-archive
         JNI::JVM)
 endif()
 
-target_link_libraries(weaver PUBLIC Threads::Threads m)
+target_link_libraries(weaver PUBLIC Threads::Threads)
+if (NOT WIN32)
+    target_link_libraries(weaver PUBLIC m)
+endif()
 
 # Export maps differ by object format: Mach-O uses -exported_symbols_list with
-# underscored names; ELF uses a GNU version script.
+# underscored names; ELF uses a GNU version script; PE uses a .def file.
 target_compile_definitions(weaver PRIVATE LIB_EXTERN=extern)
 if (APPLE)
     target_link_options(weaver PRIVATE
         -fvisibility=hidden
         -exported_symbols_list ${CMAKE_CURRENT_SOURCE_DIR}/clang_mapfile.txt)
+elseif (WIN32)
+    target_link_options(weaver PRIVATE
+        -fvisibility=hidden
+        -static-libgcc
+        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    set_target_properties(weaver PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "weaver"
+        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib
+        LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib
+        ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/weaver/lib)
+    target_sources(weaver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/weaver.def)
 else()
     # ELF-like toolchains: use a GNU version script.
     target_link_options(weaver PRIVATE
@@ -109,7 +131,12 @@ add_executable(weaverdb
     $<TARGET_OBJECTS:postmaster>
 )
 
-target_link_libraries(weaverdb PRIVATE weaver_engine Threads::Threads m JNI::JVM)
+if (WIN32)
+    target_link_libraries(weaverdb PRIVATE weaver_engine Threads::Threads JNI::JVM ws2_32)
+    target_link_options(weaverdb PRIVATE -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+else()
+    target_link_libraries(weaverdb PRIVATE weaver_engine Threads::Threads m JNI::JVM)
+endif()
 
 add_custom_command(
     TARGET weaver_engine POST_BUILD
@@ -126,5 +153,3 @@ set_target_properties(weaver_engine PROPERTIES
     OUTPUT_NAME "weaver_engine"
     XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY ""
 )
-
-
