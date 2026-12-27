@@ -13,6 +13,7 @@
  *     primed_preserves_state_and_signals
  *     flush_while_waiting_cio
  *     primed_synctimeout_zero
+ *     software_cow_read_vs_write
  *
  *-------------------------------------------------------------------------
  */
@@ -49,6 +50,7 @@ extern int probe_list_buffers(const char *relname, int *buf_ids, int max_ids);
 extern long probe_copy_buffer_images(int buf_id, void *data_out, void *shadow_out);
 extern int probe_verify_advance_shadow_crc(int buf_id, long gen);
 extern int probe_test_advance_locking(int buf_id);
+extern int probe_test_software_cow(const char *dbname, unsigned long dbid, const char *relname);
 
 /* Internal B-tree helpers from btree_reap_helper.c. */
 extern int test_btree_reap_empty_leaf(const char *dbname, unsigned long dbid, const char *indexname);
@@ -1699,6 +1701,58 @@ case_advance_buffer_locking(const char *datadir)
 	return rc;
 }
 
+/*
+ * Case 18: a share-locked BufferGetBlock stays unfrozen, and the pre-image
+ * is frozen when the backend takes a write lock.
+ */
+static int
+case_software_cow_read_vs_write(const char *datadir)
+{
+	char		vars[4096];
+	OpaqueWConn conn;
+	char		out[64];
+	unsigned long dbid;
+	int			rc;
+
+	if (snprintf(vars, sizeof(vars),
+				 "datadir=%s;allow_anonymous=true;disable_crc=FALSE;"
+				 "stdlog=FALSE;waittime=100;synctimeout=200;transcareful=false;",
+				 datadir) >= (int) sizeof(vars)) {
+		fprintf(stderr, "datadir too long\n");
+		return 1;
+	}
+	if (!initweaverbackend(vars)) {
+		fprintf(stderr, "initweaverbackend failed for %s\n", datadir);
+		return 1;
+	}
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "set XactCommitType to 'FAST_DURABLE'") != 0 ||
+		exec_sql(conn, "create table cio_bump (id int4)") != 0 ||
+		exec_sql(conn, "create table cio_cow_t (id int4, val varchar(64))") != 0 ||
+		exec_sql(conn, "insert into cio_cow_t values (1, 'cow')") != 0 ||
+		exec_sql(conn, "insert into cio_cow_t values (2, 'cow2')") != 0 ||
+		exec_sql(conn, "insert into cio_bump values (1)") != 0 ||
+		exec_sql(conn, "insert into cio_bump values (2)") != 0 ||
+		exec_sql(conn, "select count(*) from cio_cow_t") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select oid from weaver_database where datname = 'template1'",
+					 out, sizeof(out)) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	dbid = strtoul(out, NULL, 10);
+	rc = probe_test_software_cow("template1", dbid, "cio_cow_t");
+	WDestroyConnection(conn);
+	return rc;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1768,6 +1822,8 @@ main(int argc, char **argv)
 		rc = case_catalog_schema_inherit_cluster(datadir);
 	else if (strcmp(test_case, "advance_buffer_locking") == 0)
 		rc = case_advance_buffer_locking(datadir);
+	else if (strcmp(test_case, "software_cow_read_vs_write") == 0)
+		rc = case_software_cow_read_vs_write(datadir);
 	else {
 		fprintf(stderr, "unknown test case: %s\n", test_case);
 		return 2;

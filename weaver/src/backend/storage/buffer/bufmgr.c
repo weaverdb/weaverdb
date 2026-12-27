@@ -90,6 +90,7 @@ static bool DirtyBufferIO(BufferDesc* header);
 static bool WaitBufferIO(bool write_mode, BufferDesc *buf);
 
 static bool ShadowBufferIfNeeded(long gen, BufferDesc* buf);
+static void ShadowBufferForMutation(Buffer buffer);
 
 static SectionId   buffer_section_id = SECTIONID("BMGR");
 
@@ -415,6 +416,7 @@ bool BufferPrivateCheck(Relation relation, Buffer buffer,buffer_check check) {
     pthread_mutex_unlock(&(buf->cntx_lock.guard));
 
     if ( priv ) {
+        ShadowBufferForMutation(buffer);
         priv = check(relation,buffer);
         LockBuffer(relation, buffer, BUFFER_LOCK_UNLOCK);
     }
@@ -1145,6 +1147,14 @@ LockBuffer(Relation rel, Buffer buffer, int mode) {
     if ( rel != NULL ) {
         RelationGetBufferCxt(rel)->BufferLocks[buffer-1] = buflock;
     }
+
+    /*
+     * Freeze the pre-image when this backend takes a write lock during a
+     * loggable CriticalIO hold.  Mutations happen after the lock and before
+     * WriteBuffer, so the freeze cannot wait for dirtying.
+     */
+    if (buflock & BL_W_LOCK)
+        ShadowBufferForMutation(buffer);
     
     return locking_error;
     
@@ -1497,9 +1507,11 @@ Block BufferGetBlock(Buffer buffer) {
         return (Block) (GetLocalBufferDescriptor((-buffer) - 1)->data);
     } else {
         BufferDesc* bufHdr = &BufferDescriptors[buffer - 1];
-        if (bufHdr->kind != RELKIND_SPECIAL) {
-            ShadowBufferIfNeeded(GetBufferCxt()->pinned_generation, bufHdr);
-        }
+        /*
+         * Return the live page without freezing it.  Software copy-on-write
+         * copies to shadow when this backend takes a write lock, or when
+         * BeginCriticalIO finds a pin this backend already write-locks.
+         */
         return bufHdr->data;
     }
 }
@@ -1620,13 +1632,16 @@ BeginCriticalIO(void) {
         env->pinned_generation = CriticalIOHold();
         if (env->pinned_generation > 0) {
             /*
-             * Shadow any shared buffers this backend already holds pinned
-             * so mutations through pre-fetched Page/tuple pointers cannot
-             * leak into the prior write group (issue #34).
+             * Freeze pins this backend already write-locks so mutations
+             * through pre-fetched Page/tuple pointers cannot leak into the
+             * prior write group (issue #34).  Share-locked read pins stay
+             * unfrozen until a later write lock.
              */
             for (int i = 0; i < env->num_pinned; i++) {
-                BufferDesc *bufHdr = &BufferDescriptors[env->PinnedBufs[i]];
-                if (bufHdr->kind != RELKIND_SPECIAL) {
+                int buf_id = env->PinnedBufs[i];
+                BufferDesc *bufHdr = &BufferDescriptors[buf_id];
+                if (bufHdr->kind != RELKIND_SPECIAL &&
+                    (env->BufferLocks[buf_id] & BL_W_LOCK)) {
                     ShadowBufferIfNeeded(env->pinned_generation, bufHdr);
                 }
             }
@@ -1760,4 +1775,22 @@ GetPinnedBufferGeneration(void) {
 int
 GetCriticalIODepth(void) {
     return GetBufferCxt()->critical_io_depth;
+}
+
+static void
+ShadowBufferForMutation(Buffer buffer)
+{
+    BufferEnv  *env;
+    BufferDesc *bufHdr;
+
+    if (BufferIsLocal(buffer) || BAD_BUFFER_ID(buffer))
+        return;
+
+    env = GetBufferCxt();
+    if (env->critical_io_depth <= 0 || env->pinned_generation <= 0)
+        return;
+
+    bufHdr = &BufferDescriptors[buffer - 1];
+    if (bufHdr->kind != RELKIND_SPECIAL)
+        ShadowBufferIfNeeded(env->pinned_generation, bufHdr);
 }

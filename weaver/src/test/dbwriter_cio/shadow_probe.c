@@ -10,9 +10,22 @@
  */
 
 #include "weaverdb.h"
+#include "env/env.h"
+#include "access/heapam.h"
+#include "access/xact.h"
+#include "miscadmin.h"
 #include "storage/buf_internals.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
+#include "storage/multithread.h"
+#include "storage/sinval.h"
+#include "utils/catcache.h"
+#include "utils/mcxt.h"
+#include "utils/rel.h"
+#include "utils/relcache.h"
+#include "utils/syscache.h"
+
+extern bool CallableInitInvalidationState(void);
 
 #include <pthread.h>
 #include <stdio.h>
@@ -231,4 +244,186 @@ probe_test_advance_locking(int buf_id)
 
 	ManualUnpin(buf, true);
 	return rc;
+}
+
+typedef struct {
+	const char *dbname;
+	Oid			dbid;
+	const char *relname;
+	int			rc;
+} CowProbeArgs;
+
+static int
+run_software_cow(const char *relname)
+{
+	Relation	rel;
+	Buffer		buffer;
+	BufferDesc *buf;
+	long		gen_before;
+	long		pinned_gen;
+	Block		page;
+
+	if (relname == NULL)
+		return 1;
+
+	StartTransactionCommand();
+	rel = heap_openr((char *) relname, AccessShareLock);
+	buffer = ReadBuffer(rel, 0);
+	if (!BufferIsValid(buffer))
+	{
+		fprintf(stderr, "software_cow: ReadBuffer failed for %s\n", relname);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+
+	buf = &BufferDescriptors[buffer - 1];
+	gen_before = buf->generation;
+
+	BeginCriticalIO();
+	pinned_gen = GetPinnedBufferGeneration();
+	if (pinned_gen <= 0)
+	{
+		fprintf(stderr, "software_cow: expected pinned generation > 0, got %ld\n",
+				pinned_gen);
+		EndCriticalIO();
+		ReleaseBuffer(rel, buffer);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+
+	if (gen_before >= pinned_gen)
+	{
+		fprintf(stderr,
+				"software_cow: buffer generation %ld is not stale relative to pinned %ld\n",
+				gen_before, pinned_gen);
+		EndCriticalIO();
+		ReleaseBuffer(rel, buffer);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+
+	LockBuffer(rel, buffer, BUFFER_LOCK_SHARE);
+	page = BufferGetBlock(buffer);
+	if (page == NULL)
+	{
+		fprintf(stderr, "software_cow: BufferGetBlock returned NULL\n");
+		LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+		EndCriticalIO();
+		ReleaseBuffer(rel, buffer);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+	if (buf->generation != gen_before)
+	{
+		fprintf(stderr,
+				"software_cow: share-locked read froze buffer gen %ld -> %ld\n",
+				gen_before, buf->generation);
+		LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+		EndCriticalIO();
+		ReleaseBuffer(rel, buffer);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+	LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+
+	{
+		char		pre_lock[BLCKSZ];
+
+		memcpy(pre_lock, buf->data, BLCKSZ);
+		LockBuffer(rel, buffer, BUFFER_LOCK_EXCLUSIVE);
+		if (buf->generation != pinned_gen)
+		{
+			fprintf(stderr,
+					"software_cow: write lock did not freeze buffer (gen=%ld pinned=%ld)\n",
+					buf->generation, pinned_gen);
+			LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+			EndCriticalIO();
+			ReleaseBuffer(rel, buffer);
+			heap_close(rel, AccessShareLock);
+			CommitTransactionCommand();
+			return 1;
+		}
+		if (memcmp(buf->shadow, pre_lock, BLCKSZ) != 0)
+		{
+			fprintf(stderr, "software_cow: shadow does not match pre-lock live page\n");
+			LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+			EndCriticalIO();
+			ReleaseBuffer(rel, buffer);
+			heap_close(rel, AccessShareLock);
+			CommitTransactionCommand();
+			return 1;
+		}
+	}
+
+	LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+	EndCriticalIO();
+	ReleaseBuffer(rel, buffer);
+	heap_close(rel, AccessShareLock);
+	CommitTransactionCommand();
+	return 0;
+}
+
+static void *
+cow_probe_thread_main(void *arg)
+{
+	CowProbeArgs *h = (CowProbeArgs *) arg;
+	Env		   *env = CreateEnv(NULL);
+
+	SetEnv(env);
+	SetProcessingMode(InitProcessing);
+	MemoryContextInit();
+	SetDatabaseName((char *) h->dbname);
+	env->DatabaseId = h->dbid;
+	InitThread(NORMAL_THREAD);
+	if (!CallableInitInvalidationState())
+	{
+		h->rc = 1;
+		DestroyThread();
+		SetEnv(NULL);
+		DestroyEnv(env);
+		return NULL;
+	}
+	RelationInitialize();
+	InitCatalogCache();
+	SetProcessingMode(NormalProcessing);
+	SetTransactionCommitType(TRANSACTION_CAREFUL_COMMIT);
+
+	if (setjmp(env->errorContext))
+	{
+		fprintf(stderr, "software_cow: elog(ERROR) caught: %s\n",
+				env->errortext[0] ? env->errortext : "unknown");
+		if (CurrentXactInProgress())
+			AbortTransaction();
+		h->rc = 1;
+	}
+	else
+		h->rc = run_software_cow(h->relname);
+
+	DestroyThread();
+	SetEnv(NULL);
+	DestroyEnv(env);
+	return NULL;
+}
+
+int
+probe_test_software_cow(const char *dbname, unsigned long dbid, const char *relname)
+{
+	CowProbeArgs args;
+	pthread_t	tid;
+
+	memset(&args, 0, sizeof(args));
+	args.dbname = dbname;
+	args.dbid = (Oid) dbid;
+	args.relname = relname;
+	args.rc = 1;
+
+	if (pthread_create(&tid, NULL, cow_probe_thread_main, &args) != 0)
+		return 1;
+	pthread_join(tid, NULL);
+	return args.rc;
 }
