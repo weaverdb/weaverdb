@@ -197,6 +197,8 @@ static int MergeWriteGroups(WriteGroup target, WriteGroup src);
 static int ResetThreadState(THREAD*  t);
 static void ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
                                     int *freecount, int *releasecount);
+static int ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
+                                    const bool *synced_ok, int *releasecount);
 
 static int TakeFileSystemSnapshot(char* cmd);
 
@@ -871,10 +873,9 @@ void CommitPackage(WriteGroup cart) {
 
 /*
  * Drop this cart's claim on a buffer and release only the pins that claim
- * transferred to the write group. Caller must hold list->checkpoint across
- * the whole release pass so a concurrent RegisterBufferWrite cannot reuse
- * the slot until these pins are dropped. The write-group pin is what keeps
- * the descriptor in cache until the cart is actually done with it.
+ * transferred to the write group. The write-group pin is what keeps the
+ * descriptor in cache until the cart is actually done with it.
+ * ReleaseWriteGroupBuffers holds list->checkpoint while this runs.
  */
 static void
 ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
@@ -894,6 +895,37 @@ ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
         if (releasecount != NULL)
             (*releasecount)++;
     }
+}
+
+/*
+ * Release every buffer named by release_slot. synced_ok may be NULL; when it
+ * is set and the page is dirty again, a write landed after the sync and the
+ * cart keeps that buffer. The checkpoint lock is taken and released here.
+ */
+static int
+ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
+                         const bool *synced_ok, int *releasecount)
+{
+    int i;
+    int freecount = 0;
+    BufferDesc *bufHdr;
+
+    pthread_mutex_lock(&list->checkpoint);
+    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
+        if (!release_slot[i])
+            continue;
+        if (synced_ok != NULL && synced_ok[i] &&
+            CheckBufferId(bufHdr,
+                          list->descriptions[i].blockNum,
+                          list->descriptions[i].relId.relId,
+                          list->descriptions[i].relId.dbId) &&
+            (bufHdr->ioflags & BM_DIRTY))
+            continue;
+        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, releasecount);
+    }
+    pthread_mutex_unlock(&list->checkpoint);
+
+    return freecount;
 }
 
 void ResetWriteGroup(WriteGroup cart) {
@@ -1373,12 +1405,7 @@ int LogBuffers(WriteGroup list) {
         }
     }
 
-    pthread_mutex_lock(&list->checkpoint);
-    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
-        if (release_slot[i])
-            ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
-    }
-    pthread_mutex_unlock(&list->checkpoint);
+    freecount = ReleaseWriteGroupBuffers(list, release_slot, NULL, &releasecount);
 
     if (TraceBufferFlushEnabled()) {
         fprintf(stderr, "FLUSH: LogBuffers end gen=%ld pages=%d release=%d free=%d defer=%d\n",
@@ -1564,24 +1591,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
         release_slot[i] = true;
     }
 
-    pthread_mutex_lock(&list->checkpoint);
-    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
-        if (!release_slot[i])
-            continue;
-        /*
-         * A write that landed after this flush synced the page leaves it
-         * dirty again. Keep the cart pin so that write stays owned.
-         */
-        if (synced_ok[i] &&
-            CheckBufferId(bufHdr,
-                          list->descriptions[i].blockNum,
-                          list->descriptions[i].relId.relId,
-                          list->descriptions[i].relId.dbId) &&
-            (bufHdr->ioflags & BM_DIRTY))
-            continue;
-        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
-    }
-    pthread_mutex_unlock(&list->checkpoint);
+    freecount = ReleaseWriteGroupBuffers(list, release_slot, synced_ok, &releasecount);
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
     return freecount;
