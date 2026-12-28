@@ -244,7 +244,7 @@ run_sql() {
     echo "$out" >&2
     fail "weaver_embed_sql exited $rc running: ${sql:0:80}"
   fi
-  if echo "$out" | grep -qiE 'ERROR:|FATAL|syntax error'; then
+  if grep -qiE 'ERROR:|FATAL|syntax error' <<<"$out"; then
     echo "$out" >&2
     fail "SQL error: ${sql:0:80}"
   fi
@@ -401,16 +401,31 @@ launch_and_crash() {
 
 index_exists() {
   local name="$1"
-  local out
-  out="$(run_sql persistcrash "select relname from weaver_class where relname = '$name';")"
-  echo "$out" | grep -qE "relname = \"${name}\""
+  local out rc
+  # Callers use this in `if index_exists ...`, which disables errexit.
+  # run_sql's fail() would only exit the $(...) subshell, so a real SQL
+  # or process failure would look like "index absent". Check status here
+  # and fail in this shell. grep without -q so pipefail cannot trip SIGPIPE.
+  set +e
+  out="$(run_sql_raw persistcrash "select relname from weaver_class where relname = '$name';")"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then
+    echo "$out" >&2
+    fail "weaver_embed_sql exited $rc checking index $name"
+  fi
+  if grep -qiE 'ERROR:|FATAL|syntax error' <<<"$out"; then
+    echo "$out" >&2
+    fail "SQL error checking index $name"
+  fi
+  grep -F "relname = \"${name}\"" >/dev/null <<<"$out"
 }
 
 # Recover FATAL "this should not be happening" means AmiTransactionId is
 # not committed. That bit is written by a successful initdb and must not
 # be overwritten with 0. After initdb has been checked, this is fatal.
 is_missing_bootstrap_xid() {
-  echo "$1" | grep -qE "this should not be happening|Ami xid 512"
+  grep -qE "this should not be happening|Ami xid 512" <<<"$1"
 }
 
 assert_consistent() {
@@ -422,7 +437,7 @@ assert_consistent() {
     echo "$out" >&2
     fail "Ami xid 512 was committed after initdb but missing after crash"
   fi
-  if echo "$out" | grep -qiE 'ERROR:|FATAL'; then
+  if grep -qiE 'ERROR:|FATAL' <<<"$out"; then
     echo "$out" >&2
     fail "post-crash vacuum failed"
   fi
@@ -470,7 +485,7 @@ select id from ihc_t order by id;
     if [[ "$(set_count "$present")" -gt 0 ]]; then
       probe="$(set_pick "$present")"
       out="$(sql_may_error persistcrash "insert into ihc_t values ($probe, 'dup', '$(vec_for "$probe")');")"
-      if ! echo "$out" | grep -qiE 'ERROR:|duplicate|already exists|Cannot insert'; then
+      if ! grep -qiE 'ERROR:|duplicate|already exists|Cannot insert' <<<"$out"; then
         echo "$out" >&2
         fail "unique index accepted duplicate id=$probe"
       fi
@@ -480,7 +495,7 @@ select id from ihc_t order by id;
     if [[ "$(set_count "$missing")" -gt 0 ]]; then
       probe="$(set_pick "$missing")"
       out="$(sql_may_error persistcrash "insert into ihc_t values ($probe, 're', '$(vec_for "$probe")');")"
-      if echo "$out" | grep -qiE 'ERROR:|FATAL'; then
+      if grep -qiE 'ERROR:|FATAL' <<<"$out"; then
         echo "$out" >&2
         fail "stale unique TID blocked insert of absent id=$probe"
       fi
@@ -515,7 +530,7 @@ select id from ihc_t order by emb <-> '[1,0,0]' limit 8;
     echo "$out" >&2
     fail "Ami xid 512 was committed after initdb but missing after crash"
   fi
-  if echo "$out" | grep -qiE 'ERROR:|FATAL'; then
+  if grep -qiE 'ERROR:|FATAL' <<<"$out"; then
     echo "$out" >&2
     fail "second vacuum failed"
   fi

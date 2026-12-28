@@ -195,6 +195,10 @@ static int ForgetPathCache(Oid relid, Oid dbid);
 
 static int MergeWriteGroups(WriteGroup target, WriteGroup src);
 static int ResetThreadState(THREAD*  t);
+static void ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
+                                    int *freecount, int *releasecount);
+static int ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
+                                    const bool *synced_ok, int *releasecount);
 
 static int TakeFileSystemSnapshot(char* cmd);
 
@@ -447,6 +451,15 @@ void DBCreateWriterThread(DBMode mode) {
 
 void* SyncWriter(void *jones) {    
     Env            *env = CreateEnv(NULL);
+
+    /*
+     * ShutdownProcessing can be published before this thread finishes
+     * starting. CreateEnv returns NULL in that window; exit so
+     * ShutdownDBWriter can join instead of faulting in MemoryContextInit.
+     */
+    if (env == NULL) {
+        return NULL;
+    }
     
     SetEnv(env);
     SetProcessingMode(InitProcessing);
@@ -543,6 +556,14 @@ void* DBWriter(void *jones) {
     char            dbuser[255];
     WriteGroup     cart = NULL;
     Env            *env = CreateEnv(NULL);
+
+    /*
+     * Same shutdown race as SyncWriter/Poolsweep: CreateEnv returns NULL
+     * once ShutdownProcessing is set. Leave without touching GetEnv().
+     */
+    if (env == NULL) {
+        return NULL;
+    }
     
     SetEnv(env);
     SetProcessingMode(InitProcessing);
@@ -848,6 +869,63 @@ int FinishWriteGroup(WriteGroup cart) {
 
 void CommitPackage(WriteGroup cart) {
     HashTableWalk(db_table, (HashtFunc)PathCacheCompleteWalker, 0);
+}
+
+/*
+ * Drop this cart's claim on a buffer and release only the pins that claim
+ * transferred to the write group. The write-group pin is what keeps the
+ * descriptor in cache until the cart is actually done with it.
+ * ReleaseWriteGroupBuffers holds list->checkpoint while this runs.
+ */
+static void
+ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
+                        int *freecount, int *releasecount)
+{
+    int n;
+
+    n = list->release[i];
+    list->release[i] = 0;
+    list->buffers[i] = false;
+
+    while (n-- > 0) {
+        if (ManualUnpin(bufHdr, false)) {
+            if (freecount != NULL)
+                (*freecount)++;
+        }
+        if (releasecount != NULL)
+            (*releasecount)++;
+    }
+}
+
+/*
+ * Release every buffer named by release_slot. synced_ok may be NULL; when it
+ * is set and the page is dirty again, a write landed after the sync and the
+ * cart keeps that buffer. The checkpoint lock is taken and released here.
+ */
+static int
+ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
+                         const bool *synced_ok, int *releasecount)
+{
+    int i;
+    int freecount = 0;
+    BufferDesc *bufHdr;
+
+    pthread_mutex_lock(&list->checkpoint);
+    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
+        if (!release_slot[i])
+            continue;
+        if (synced_ok != NULL && synced_ok[i] &&
+            CheckBufferId(bufHdr,
+                          list->descriptions[i].blockNum,
+                          list->descriptions[i].relId.relId,
+                          list->descriptions[i].relId.dbId) &&
+            (bufHdr->ioflags & BM_DIRTY))
+            continue;
+        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, releasecount);
+    }
+    pthread_mutex_unlock(&list->checkpoint);
+
+    return freecount;
 }
 
 void ResetWriteGroup(WriteGroup cart) {
@@ -1194,6 +1272,9 @@ int LogBuffers(WriteGroup list) {
     int             buffer_hits = 0;
     int defer_count = 0;
     IOStatus        iostatus;
+    bool            release_slot[MaxBuffers];
+
+    memset(release_slot, 0, sizeof(release_slot));
 
     smgrbeginlog();
 
@@ -1319,17 +1400,12 @@ int LogBuffers(WriteGroup list) {
                 /* releasing because this is no longer part of the write group
                    it has been flushed out for reuse due to buffer exhaustion
                 */
-                list->buffers[i] = false;
-                while (list->release[i] > 0) {
-                    if ( ManualUnpin(bufHdr, false)) {
-                        freecount++;
-                    }
-                    list->release[i]--;
-                    releasecount++;
-                }
+                release_slot[i] = true;
             }
         }
     }
+
+    freecount = ReleaseWriteGroupBuffers(list, release_slot, NULL, &releasecount);
 
     if (TraceBufferFlushEnabled()) {
         fprintf(stderr, "FLUSH: LogBuffers end gen=%ld pages=%d release=%d free=%d defer=%d\n",
@@ -1362,6 +1438,11 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
     IOStatus        iostatus;
     int status = STATUS_OK;
     int iomode = WRITE_NORMAL;
+    bool            release_slot[MaxBuffers];
+    bool            synced_ok[MaxBuffers];
+
+    memset(release_slot, 0, sizeof(release_slot));
+    memset(synced_ok, 0, sizeof(synced_ok));
 
 
     if (TraceBufferFlushEnabled()) {
@@ -1415,6 +1496,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     } else {
                         buffer_hits++;
                         TerminateBufferIO(iostatus, bufHdr);
+                        synced_ok[i] = true;
                     }
                     
                     RelationClose(target);
@@ -1475,6 +1557,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                                 bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
                     } else {
                         TerminateBufferIO(iostatus, bufHdr);
+                        synced_ok[i] = true;
                     }
                 } else {
                     elog(WARN, "DBWriter: buffer failed sync for writeio bufid:%d dbid:%ld relid:%ld blk:%ld",
@@ -1505,15 +1588,10 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
             }
         }
 
-        list->buffers[i] = false;
-        while(list->release[i] > 0) {
-            if ( ManualUnpin(bufHdr, false) ) {
-                freecount++;
-            }
-            list->release[i]--;
-            releasecount++;
-        }
+        release_slot[i] = true;
     }
+
+    freecount = ReleaseWriteGroupBuffers(list, release_slot, synced_ok, &releasecount);
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
     return freecount;

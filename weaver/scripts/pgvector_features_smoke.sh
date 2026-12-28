@@ -24,7 +24,21 @@ run_session() {
 }
 
 ids_from_output() {
-  echo "$1" | grep -oE 'id = "[0-9]+"' | sed 's/id = "//;s/"//' || true
+  grep -oE 'id = "[0-9]+"' <<<"$1" | sed 's/id = "//;s/"//' || true
+}
+
+# pipefail + grep -q is a SIGPIPE trap: grep exits on the first match and
+# echo can die with 141 even when the SQL output is correct.
+output_has() {
+  grep -F -- "$2" >/dev/null <<<"$1"
+}
+
+output_has_ere() {
+  grep -E -- "$2" >/dev/null <<<"$1"
+}
+
+output_has_iere() {
+  grep -qiE -- "$2" >/dev/null <<<"$1"
 }
 
 failures=0
@@ -61,7 +75,7 @@ assert_scalar() {
   local out="$2"
   local col="$3"
   local want="$4"
-  if echo "$out" | grep -Fq "${col} = \"${want}\""; then
+  if output_has "$out" "${col} = \"${want}\""; then
     echo "OK: $desc"
   else
     echo "FAIL: $desc (want ${col} = \"${want}\")" >&2
@@ -73,7 +87,7 @@ assert_scalar() {
 assert_no_error() {
   local desc="$1"
   local out="$2"
-  if echo "$out" | grep -qiE 'ERROR:|syntax error'; then
+  if output_has_iere "$out" 'ERROR:|syntax error'; then
     echo "FAIL: $desc" >&2
     echo "$out" >&2
     failures=$((failures + 1))
@@ -93,7 +107,7 @@ out=$(run_session \
 assert_scalar "vector_l2_squared_distance" "$out" "vector_l2_squared_distance" "2"
 assert_scalar "vector_negative_inner_product" "$out" "vector_negative_inner_product" "-1"
 assert_scalar "cosine_distance orthogonal" "$out" "cosine_distance" "1"
-if echo "$out" | grep -Fq 'l2_normalize = "[0.6,0.8,0]"'; then
+if output_has "$out" 'l2_normalize = "[0.6,0.8,0]"'; then
   echo "OK: l2_normalize"
 else
   echo "FAIL: l2_normalize" >&2
@@ -301,7 +315,7 @@ out=$(run_session \
   "delete from pv_feat_sv where id = 3;" \
   "select count(*) from pv_feat_sv;")
 assert_no_error "sparsevec delete" "$out"
-if echo "$out" | grep -Fq 'count = "2"'; then
+if output_has "$out" 'count = "2"'; then
   echo "OK: sparsevec delete count"
 else
   echo "FAIL: sparsevec delete count" >&2
@@ -323,7 +337,7 @@ assert_ids "bit post-index insert ORDER BY <~>" "$out" 4
 
 out=$(run_session "select halfvec_l2_normalize('[3,4,0]'::halfvec);")
 assert_no_error "halfvec_l2_normalize" "$out"
-if echo "$out" | grep -q 'halfvec_l2_normalize = "\[0\.6'; then
+if output_has "$out" 'halfvec_l2_normalize = "[0.6'; then
   echo "OK: halfvec_l2_normalize magnitude"
 else
   echo "FAIL: halfvec_l2_normalize output" >&2
@@ -339,14 +353,14 @@ out=$(run_session \
   "select sparsevec_negative_inner_product('{1:1}/2'::sparsevec, '{1:1}/2'::sparsevec);")
 assert_no_error "l2_distance family" "$out"
 assert_scalar "sparsevec_negative_inner_product" "$out" "sparsevec_negative_inner_product" "-1"
-if echo "$out" | grep -Fq 'l2_distance = "1.4142135623731"'; then
+if output_has "$out" 'l2_distance = "1.4142135623731"'; then
   echo "OK: l2_distance"
 else
   echo "FAIL: l2_distance (expected sqrt(2))" >&2
   echo "$out" >&2
   failures=$((failures + 1))
 fi
-if echo "$out" | grep -Fq 'halfvec_l2_distance = "1.4142135623731"'; then
+if output_has "$out" 'halfvec_l2_distance = "1.4142135623731"'; then
   echo "OK: halfvec_l2_distance"
 else
   echo "FAIL: halfvec_l2_distance" >&2
@@ -464,7 +478,7 @@ out=$(run_session \
   "insert into pv_feat_ba_storage values (1, vector_to_bytea('[1,0,0]'));" \
   "select attstorage from weaver_attribute a, weaver_class c where c.relname = 'pv_feat_ba_storage' and a.attrelid = c.oid and a.attname = 'emb';")
 assert_no_error "bytea attstorage probe" "$out"
-if echo "$out" | grep -Fq 'attstorage = "p"'; then
+if output_has "$out" 'attstorage = "p"'; then
   echo "OK: bytea attstorage is plain"
 else
   echo "FAIL: expected bytea attstorage='p'" >&2
@@ -573,8 +587,8 @@ out=$(run_session \
   "reset hnsw.ef_search;" \
   "show hnsw.ef_search;")
 assert_no_error "hnsw.ef_search SET/SHOW/RESET" "$out"
-if echo "$out" | grep -Fq 'hnsw.ef_search is 40' && \
-   echo "$out" | grep -Fq 'hnsw.ef_search is 80'; then
+if output_has "$out" 'hnsw.ef_search is 40' && \
+   output_has "$out" 'hnsw.ef_search is 80'; then
   echo "OK: hnsw.ef_search defaults and SET"
 else
   echo "FAIL: hnsw.ef_search SHOW values" >&2
@@ -591,9 +605,9 @@ out=$(run_session \
   "reset ivfflat.probes;" \
   "show ivfflat.probes;")
 assert_no_error "ivfflat.probes SET/SHOW/RESET" "$out"
-if echo "$out" | grep -Fq 'ivfflat.probes is 1' && \
-   echo "$out" | grep -Fq 'ivfflat.probes is 5' && \
-   echo "$out" | grep -Fq 'ivfflat.probes is 3'; then
+if output_has "$out" 'ivfflat.probes is 1' && \
+   output_has "$out" 'ivfflat.probes is 5' && \
+   output_has "$out" 'ivfflat.probes is 3'; then
   echo "OK: ivfflat.probes dotted and underscore aliases"
 else
   echo "FAIL: ivfflat.probes SHOW values" >&2
@@ -619,12 +633,12 @@ out=$(run_session \
   "reset hnsw.build_workers;" \
   "show hnsw.build_workers;")
 assert_no_error "remaining pgvector search knobs" "$out"
-if echo "$out" | grep -Fq 'hnsw.iterative_scan is relaxed_order' && \
-   echo "$out" | grep -Fq 'hnsw.max_scan_tuples is 1000' && \
-   echo "$out" | grep -Fq 'ivfflat.max_probes is 50' && \
-   echo "$out" | grep -Fq 'hnsw.build_workers is 2' && \
-   echo "$out" | grep -Fq 'ivfflat.assign_workers is 2' && \
-   echo "$out" | grep -Fq 'hnsw.build_workers is 1'; then
+if output_has "$out" 'hnsw.iterative_scan is relaxed_order' && \
+   output_has "$out" 'hnsw.max_scan_tuples is 1000' && \
+   output_has "$out" 'ivfflat.max_probes is 50' && \
+   output_has "$out" 'hnsw.build_workers is 2' && \
+   output_has "$out" 'ivfflat.assign_workers is 2' && \
+   output_has "$out" 'hnsw.build_workers is 1'; then
   echo "OK: iterative_scan / max_scan_tuples / max_probes / build workers"
 else
   echo "FAIL: remaining search knob SHOW values" >&2
@@ -718,7 +732,7 @@ assert_ids "sparsevec_l1_ops nearest" "$out" 1
 out=$(run_session \
   "create table pv_feat_l1_ivf (id int, emb vector);" \
   "create index pv_feat_l1_ivf_idx on pv_feat_l1_ivf using ivfflat (emb vector_l1_ops) with (lists = 2);")
-if echo "$out" | grep -qi ERROR; then
+if output_has_iere "$out" 'ERROR'; then
   echo "OK: ivfflat vector_l1_ops rejected (HNSW-only, matches upstream)"
 else
   echo "FAIL: expected ivfflat vector_l1_ops to fail" >&2
@@ -750,7 +764,7 @@ out=$(run_session \
   "set enable_seqscan = off;" \
   "select id from pv_feat_vac_ivf order by emb <-> '[1,0,0]' limit 5;")
 assert_no_error "ivfflat vacuum post-delete scan" "$out"
-if echo "$out" | grep -qE 'id = "4"'; then
+if output_has_ere "$out" 'id = "4"'; then
   echo "FAIL: deleted id=4 still visible via IVFFlat after VACUUM" >&2
   echo "$out" >&2
   failures=$((failures + 1))
