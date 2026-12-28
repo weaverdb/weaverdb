@@ -871,10 +871,10 @@ void CommitPackage(WriteGroup cart) {
 
 /*
  * Drop this cart's claim on a buffer and release only the pins that claim
- * transferred to the write group. Snapshot the release count under the cart
- * lock so a concurrent RegisterBufferWrite that reuses the slot cannot add a
- * new pin that this flush would then drop. The write-group pin is what keeps
- * the descriptor in cache until the cart is actually done with it.
+ * transferred to the write group. Caller must hold list->checkpoint so a
+ * concurrent RegisterBufferWrite cannot reuse the slot until these pins are
+ * dropped. The write-group pin is what keeps the descriptor in cache until
+ * the cart is actually done with it.
  */
 static void
 ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
@@ -882,11 +882,9 @@ ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
 {
     int n;
 
-    pthread_mutex_lock(&list->checkpoint);
     n = list->release[i];
     list->release[i] = 0;
     list->buffers[i] = false;
-    pthread_mutex_unlock(&list->checkpoint);
 
     while (n-- > 0) {
         if (ManualUnpin(bufHdr, false)) {
@@ -1367,7 +1365,9 @@ int LogBuffers(WriteGroup list) {
                 /* releasing because this is no longer part of the write group
                    it has been flushed out for reuse due to buffer exhaustion
                 */
+                pthread_mutex_lock(&list->checkpoint);
                 ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
+                pthread_mutex_unlock(&list->checkpoint);
             }
         }
     }
@@ -1546,7 +1546,9 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
             }
         }
 
+        pthread_mutex_lock(&list->checkpoint);
         ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
+        pthread_mutex_unlock(&list->checkpoint);
     }
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
