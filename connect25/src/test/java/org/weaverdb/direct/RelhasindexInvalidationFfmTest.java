@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.weaverdb.RelhasindexInvalidationHarness;
 import org.weaverdb.RelhasindexInvalidationTest;
+import org.weaverdb.WeaverInitializer;
 
 public class RelhasindexInvalidationFfmTest {
 
@@ -35,12 +36,12 @@ public class RelhasindexInvalidationFfmTest {
                 new RelhasindexInvalidationHarness.Engine() {
                     @Override
                     public void initialize(Properties props) {
-                        DirectWeaverInitializer.initialize(props);
+                        WeaverInitializer.initialize(props);
                     }
 
                     @Override
                     public void shutdown() throws Exception {
-                        DirectWeaverInitializer.shutdown(Duration.ofSeconds(30));
+                        WeaverInitializer.shutdown(Duration.ofSeconds(30));
                     }
                 });
         System.exit(rc);
