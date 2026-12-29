@@ -161,6 +161,7 @@ static  PathCache* GetPathCache(HASHACTION mode, char *relname , char *dbname, O
 static void CommitPackage(WriteGroup  cart);
 static int SignalDBWriter(WriteGroup  cart);
 static WriteGroup GetCurrentWriteGroup(bool forcommit);
+static int LockWriteGroup(WriteGroup  cart);
 static int UnlockWriteGroup(WriteGroup  cart);
 static WriteGroup GetNextTarget(WriteGroup last);
 static void* DBWriter(void* arg);
@@ -516,7 +517,7 @@ int FlushWriteGroup(WriteGroup cart) {
 
     cart->currstate = FLUSHING;
     cart->flush_requested = false;
-    pthread_mutex_unlock(&cart->checkpoint);
+    UnlockWriteGroup(cart);
 
     /*
      * Idle the background syncer before touching sync_group or logging.
@@ -545,7 +546,7 @@ int FlushWriteGroup(WriteGroup cart) {
     
     flush_time = elapsed;   
     
-    pthread_mutex_lock(&cart->checkpoint);
+    LockWriteGroup(cart);
     if (prev == NOT_READY || prev == WAITING || prev == COMPLETED || prev == FLUSHING) {
         cart->currstate = READY;
     } else {
@@ -1595,13 +1596,11 @@ bool FlushAllDirtyBuffers(bool wait) {
         if (cart == NULL) {
             return false;
         }
-        pthread_mutex_lock(&cart->checkpoint);
+        LockWriteGroup(cart);
         if (cart->currstate == FLUSHING) {
-            pthread_mutex_unlock(&cart->checkpoint);
+            UnlockWriteGroup(cart);
             return false;
         }
-        cart->owner = pthread_self();
-        cart->locked = true;
         while ((releasecount = FlushWriteGroup(cart)) == 0) {
             WriteGroup next = cart->next;
             UnlockWriteGroup(cart);
@@ -1872,6 +1871,17 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
     }
 
     return cart;
+}
+
+static int LockWriteGroup(WriteGroup  cart) {
+    int             err;
+
+    if ((err = pthread_mutex_lock(&cart->checkpoint))) {
+        elog(FATAL, "[DBWriter]error locking cart");
+    }
+    cart->owner = pthread_self();
+    cart->locked = true;
+    return err;
 }
 
 int UnlockWriteGroup(WriteGroup  cart) {
