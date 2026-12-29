@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.weaverdb.RelhasindexInvalidationHarness;
 import org.weaverdb.RelhasindexInvalidationTest;
+import org.weaverdb.WeaverInitializer;
+import org.weaverdb.WeaverRuntime;
 
 public class RelhasindexInvalidationFfmTest {
 
@@ -29,18 +31,21 @@ public class RelhasindexInvalidationFfmTest {
             System.err.println("usage: RelhasindexInvalidationFfmTest <datadir> <trials>");
             System.exit(2);
         }
+        if (!(WeaverRuntime.factory() instanceof WeaverRuntime25)) {
+            throw new IllegalStateException("Expected WeaverRuntime25 FFM binding, got " + WeaverRuntime.factory());
+        }
         int rc = RelhasindexInvalidationHarness.run(
                 java.nio.file.Path.of(args[0]),
                 Integer.parseInt(args[1]),
                 new RelhasindexInvalidationHarness.Engine() {
                     @Override
                     public void initialize(Properties props) {
-                        DirectWeaverInitializer.initialize(props);
+                        WeaverInitializer.initialize(props);
                     }
 
                     @Override
                     public void shutdown() throws Exception {
-                        DirectWeaverInitializer.shutdown(Duration.ofSeconds(30));
+                        WeaverInitializer.shutdown(Duration.ofSeconds(30));
                     }
                 });
         System.exit(rc);

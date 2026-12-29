@@ -28,7 +28,7 @@ public class RelhasindexInvalidationTest {
     public static int runChild(String mainClass) throws Exception {
         Path repo = repoRoot();
         NativeBuild.assertCurrent(repo);
-        Path home = repo.resolve("build_test/mtpg");
+        Path home = repo.resolve("build_test/weaver");
         Assertions.assertTrue(Files.isExecutable(home.resolve("bin/initdb")),
                 "missing initdb under " + home);
 
@@ -89,7 +89,7 @@ public class RelhasindexInvalidationTest {
         }
         Path user = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         String name = user.getFileName().toString();
-        if (name.equals("pgjava_c") || name.equals("connect25") || name.equals("connect21")) {
+        if (name.equals("connect17") || name.equals("pgjava_c") || name.equals("connect25") || name.equals("connect21")) {
             return user.getParent();
         }
         return user;
