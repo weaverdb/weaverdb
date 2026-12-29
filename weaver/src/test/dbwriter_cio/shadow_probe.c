@@ -427,3 +427,200 @@ probe_test_software_cow(const char *dbname, unsigned long dbid, const char *reln
 	pthread_join(tid, NULL);
 	return args.rc;
 }
+
+extern bool FlushAllDirtyBuffers(bool wait);
+
+typedef struct {
+	int			iterations;
+	volatile int stop;
+	int			flushes;
+} FlushHammerArgs;
+
+static void *
+flush_hammer_thread_main(void *arg)
+{
+	FlushHammerArgs *a = (FlushHammerArgs *) arg;
+	Env		   *env = CreateEnv(NULL);
+
+	SetEnv(env);
+	while (!a->stop)
+	{
+		FlushAllDirtyBuffers(true);
+		a->flushes++;
+		usleep(1000);
+	}
+	SetEnv(NULL);
+	DestroyEnv(env);
+	return NULL;
+}
+
+static int
+run_flush_writelock_no_deadlock(const char *relname)
+{
+	Relation	rel;
+	Buffer		buffer;
+	BufferDesc *buf;
+	FlushHammerArgs hammer;
+	pthread_t	ftid;
+	int			i;
+
+	StartTransactionCommand();
+	rel = heap_openr((char *) relname, AccessShareLock);
+	if (rel == NULL)
+	{
+		fprintf(stderr, "flush_writelock: heap_openr(%s) failed\n", relname);
+		CommitTransactionCommand();
+		return 1;
+	}
+
+	buffer = ReadBuffer(rel, 0);
+	if (!BufferIsValid(buffer))
+	{
+		fprintf(stderr, "flush_writelock: ReadBuffer(%s, 0) failed\n", relname);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+	buf = &BufferDescriptors[buffer - 1];
+
+	memset(&hammer, 0, sizeof(hammer));
+	if (pthread_create(&ftid, NULL, flush_hammer_thread_main, &hammer) != 0)
+	{
+		ReleaseBuffer(rel, buffer);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+
+	/*
+	 * Hold BM_WRITELOCK on a dirty buffer in the active cart while a
+	 * concurrent thread continuously runs FlushAllDirtyBuffers(true), then
+	 * call WriteNoReleaseBuffer / BeginCriticalIO / EndCriticalIO while
+	 * still holding BM_WRITELOCK.  If LogBuffers blocked on BM_WRITELOCK
+	 * during FLUSHING while GetCurrentWriteGroup blocked on FLUSHING, this
+	 * would AB-BA deadlock immediately.
+	 */
+	for (i = 0; i < 40; i++)
+	{
+		WriteNoReleaseBuffer(rel, buffer);
+		LockBuffer(rel, buffer, BUFFER_LOCK_EXCLUSIVE);
+		buf->generation = -1;
+		usleep(2000);
+		WriteNoReleaseBuffer(rel, buffer);
+		BeginCriticalIO();
+		WriteNoReleaseBuffer(rel, buffer);
+		EndCriticalIO();
+		LockBuffer(rel, buffer, BUFFER_LOCK_UNLOCK);
+	}
+
+	hammer.stop = 1;
+	pthread_join(ftid, NULL);
+
+	if (hammer.flushes <= 0)
+	{
+		fprintf(stderr, "flush_writelock: expected at least 1 completed flush\n");
+		ReleaseBuffer(rel, buffer);
+		heap_close(rel, AccessShareLock);
+		CommitTransactionCommand();
+		return 1;
+	}
+
+	/* Final flush after unlocking must succeed and leave no errors. */
+	FlushAllDirtyBuffers(true);
+
+	ReleaseBuffer(rel, buffer);
+	heap_close(rel, AccessShareLock);
+	CommitTransactionCommand();
+	return 0;
+}
+
+static void *
+flush_writelock_thread_main(void *arg)
+{
+	CowProbeArgs *h = (CowProbeArgs *) arg;
+	Env		   *env = CreateEnv(NULL);
+
+	SetEnv(env);
+	SetProcessingMode(InitProcessing);
+	MemoryContextInit();
+	SetDatabaseName((char *) h->dbname);
+	env->DatabaseId = h->dbid;
+	InitThread(NORMAL_THREAD);
+	if (!CallableInitInvalidationState())
+	{
+		h->rc = 1;
+		DestroyThread();
+		SetEnv(NULL);
+		DestroyEnv(env);
+		return NULL;
+	}
+	RelationInitialize();
+	InitCatalogCache();
+	SetProcessingMode(NormalProcessing);
+	SetTransactionCommitType(TRANSACTION_CAREFUL_COMMIT);
+
+	if (setjmp(env->errorContext))
+	{
+		fprintf(stderr, "flush_writelock: elog(ERROR) caught: %s\n",
+				env->errortext[0] ? env->errortext : "unknown");
+		if (CurrentXactInProgress())
+			AbortTransaction();
+		h->rc = 1;
+	}
+	else
+		h->rc = run_flush_writelock_no_deadlock(h->relname);
+
+	DestroyThread();
+	SetEnv(NULL);
+	DestroyEnv(env);
+	return NULL;
+}
+
+int
+probe_test_flush_writelock_no_deadlock(const char *dbname, unsigned long dbid, const char *relname)
+{
+	CowProbeArgs args;
+	pthread_t	tid;
+
+	memset(&args, 0, sizeof(args));
+	args.dbname = dbname;
+	args.dbid = (Oid) dbid;
+	args.relname = relname;
+	args.rc = 1;
+
+	if (pthread_create(&tid, NULL, flush_writelock_thread_main, &args) != 0)
+		return 1;
+	pthread_join(tid, NULL);
+	return args.rc;
+}
+
+int
+probe_verify_shadow_contains(const char *relname, const char *needle)
+{
+	int			buf_ids[32];
+	int			n;
+	int			i;
+	size_t		nlen;
+	unsigned char shadow[BLCKSZ];
+
+	if (relname == NULL || needle == NULL)
+		return 0;
+	nlen = strlen(needle);
+	if (nlen == 0)
+		return 0;
+
+	n = probe_list_buffers(relname, buf_ids, 32);
+	for (i = 0; i < n; i++)
+	{
+		size_t		off;
+
+		if (probe_copy_buffer_images(buf_ids[i], NULL, shadow) < 0)
+			continue;
+		for (off = 0; off + nlen <= BLCKSZ; off++)
+		{
+			if (memcmp(shadow + off, needle, nlen) == 0)
+				return 1;
+		}
+	}
+	return 0;
+}

@@ -121,6 +121,7 @@ struct writegroups {
     bool                                loggable;
     bool                                log_started;
     bool                                waiting_cio;
+    bool                                flush_requested;
     
     bool				isTransFriendly;
     bool				locked;
@@ -160,6 +161,7 @@ static  PathCache* GetPathCache(HASHACTION mode, char *relname , char *dbname, O
 static void CommitPackage(WriteGroup  cart);
 static int SignalDBWriter(WriteGroup  cart);
 static WriteGroup GetCurrentWriteGroup(bool forcommit);
+static int LockWriteGroup(WriteGroup  cart);
 static int UnlockWriteGroup(WriteGroup  cart);
 static WriteGroup GetNextTarget(WriteGroup last);
 static void* DBWriter(void* arg);
@@ -195,10 +197,6 @@ static int ForgetPathCache(Oid relid, Oid dbid);
 
 static int MergeWriteGroups(WriteGroup target, WriteGroup src);
 static int ResetThreadState(THREAD*  t);
-static void ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
-                                    int *freecount, int *releasecount);
-static int ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
-                                    const bool *synced_ok, int *releasecount);
 
 static int TakeFileSystemSnapshot(char* cmd);
 
@@ -515,11 +513,14 @@ int FlushWriteGroup(WriteGroup cart) {
     int release = 0;
     struct timeval t1,t2;
     long elapsed;
-    
-    pthread_mutex_unlock(&cart->checkpoint);
+    WriterState prev = cart->currstate;
+
+    cart->currstate = FLUSHING;
+    cart->flush_requested = false;
+    UnlockWriteGroup(cart);
 
     /*
-     * Idle the background syncer before taking the generation wrlock.
+     * Idle the background syncer before touching sync_group or logging.
      * SyncBuffers can read catalog pages, and those reads take the rdlock.
      */
     WriteGroup sync = GetSyncGroup();
@@ -545,8 +546,12 @@ int FlushWriteGroup(WriteGroup cart) {
     
     flush_time = elapsed;   
     
-    pthread_mutex_lock(&cart->checkpoint);
-    cart->currstate = READY;
+    LockWriteGroup(cart);
+    if (prev == NOT_READY || prev == WAITING || prev == COMPLETED || prev == FLUSHING) {
+        cart->currstate = READY;
+    } else {
+        cart->currstate = prev;
+    }
     pthread_cond_broadcast(&cart->broadcaster);
     
     return release;
@@ -604,7 +609,7 @@ void* DBWriter(void *jones) {
         }
         
         while (CheckWriteGroupState(cart, (sync_buffers > 0))) {
-            if ( cart->currstate == FLUSHING ) {
+            if ( cart->flush_requested ) {
                 FlushWriteGroup(cart);
             }
             if ( stopped ) break;
@@ -720,6 +725,10 @@ static bool WaitOnWriteGroup(WriteGroup cart, int timeout_ms, bool for_cio) {
 bool CheckWriteGroupState(WriteGroup cart, bool timed) {
     bool timed_out;
 
+    if (cart->flush_requested) {
+        return true;
+    }
+
     switch (cart->currstate) {
         case COMPLETED:
             cart->currstate = NOT_READY;
@@ -737,7 +746,7 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
              * then sync buffers; otherwise wait for a write signal
              */
             timed_out = WaitOnWriteGroup(cart, timed ? sync_timeout : -1, false);
-            if (cart->currstate == FLUSHING) {
+            if (cart->flush_requested) {
                 return true;
             }
             if (timed_out || (!timed && sync_timeout == 0)) {
@@ -752,7 +761,7 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
                 !(stopped) &&
                 cart->numberOfTrans < maxtrans) {
                 timed_out = WaitOnWriteGroup(cart, wait_timeout, false);
-                if (cart->currstate == FLUSHING) {
+                if (cart->flush_requested) {
                     return true;
                 }
                 if (!timed_out) {
@@ -774,7 +783,8 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
         WriterState prev = cart->currstate;
 
         WaitOnWriteGroup(cart, (wait_timeout > 0) ? wait_timeout : 10, true);
-        if (cart->currstate == FLUSHING) {
+        if (cart->flush_requested) {
+            cart->currstate = prev;
             return true;
         }
         cart->currstate = prev;
@@ -859,6 +869,7 @@ int FinishWriteGroup(WriteGroup cart) {
 
     pthread_mutex_lock(&cart->checkpoint);
     cart->currstate = COMPLETED;
+    cart->flush_requested = false;
     pthread_cond_broadcast(&cart->broadcaster);
     pthread_mutex_unlock(&cart->checkpoint);
     
@@ -869,63 +880,6 @@ int FinishWriteGroup(WriteGroup cart) {
 
 void CommitPackage(WriteGroup cart) {
     HashTableWalk(db_table, (HashtFunc)PathCacheCompleteWalker, 0);
-}
-
-/*
- * Drop this cart's claim on a buffer and release only the pins that claim
- * transferred to the write group. The write-group pin is what keeps the
- * descriptor in cache until the cart is actually done with it.
- * ReleaseWriteGroupBuffers holds list->checkpoint while this runs.
- */
-static void
-ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
-                        int *freecount, int *releasecount)
-{
-    int n;
-
-    n = list->release[i];
-    list->release[i] = 0;
-    list->buffers[i] = false;
-
-    while (n-- > 0) {
-        if (ManualUnpin(bufHdr, false)) {
-            if (freecount != NULL)
-                (*freecount)++;
-        }
-        if (releasecount != NULL)
-            (*releasecount)++;
-    }
-}
-
-/*
- * Release every buffer named by release_slot. synced_ok may be NULL; when it
- * is set and the page is dirty again, a write landed after the sync and the
- * cart keeps that buffer. The checkpoint lock is taken and released here.
- */
-static int
-ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
-                         const bool *synced_ok, int *releasecount)
-{
-    int i;
-    int freecount = 0;
-    BufferDesc *bufHdr;
-
-    pthread_mutex_lock(&list->checkpoint);
-    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
-        if (!release_slot[i])
-            continue;
-        if (synced_ok != NULL && synced_ok[i] &&
-            CheckBufferId(bufHdr,
-                          list->descriptions[i].blockNum,
-                          list->descriptions[i].relId.relId,
-                          list->descriptions[i].relId.dbId) &&
-            (bufHdr->ioflags & BM_DIRTY))
-            continue;
-        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, releasecount);
-    }
-    pthread_mutex_unlock(&list->checkpoint);
-
-    return freecount;
 }
 
 void ResetWriteGroup(WriteGroup cart) {
@@ -949,6 +903,7 @@ void ResetWriteGroup(WriteGroup cart) {
     cart->loggable = logging;
     cart->log_started = false;
     cart->waiting_cio = false;
+    cart->flush_requested = false;
     cart->snapshot = NULL;
 }
 
@@ -1272,9 +1227,6 @@ int LogBuffers(WriteGroup list) {
     int             buffer_hits = 0;
     int defer_count = 0;
     IOStatus        iostatus;
-    bool            release_slot[MaxBuffers];
-
-    memset(release_slot, 0, sizeof(release_slot));
 
     smgrbeginlog();
 
@@ -1308,8 +1260,34 @@ int LogBuffers(WriteGroup list) {
             iostatus = LogBufferIO(bufHdr);
             if ( iostatus == IO_SUCCESS ) {
                 long shadow_before = bufHdr->generation;
-                Block blk = AdvanceBufferIO(list->generation, bufHdr, false);
-                int copied = bufHdr->generation != shadow_before;
+                Block blk;
+                int copied;
+                bool io_locked = false;
+
+                if (list->currstate == FLUSHING) {
+                    if (list->generation > 0 && bufHdr->generation >= list->generation) {
+                        blk = AdvanceBufferIO(list->generation, bufHdr, false);
+                        copied = 0;
+                    } else {
+                        if (!LockBufferForIO(bufHdr, false)) {
+                            CancelLogBufferIO(bufHdr);
+                            defer_count++;
+                            continue;
+                        }
+                        if (list->generation > 0 && bufHdr->generation >= list->generation) {
+                            UnlockBufferForIO(bufHdr);
+                            blk = AdvanceBufferIO(list->generation, bufHdr, false);
+                            copied = 0;
+                        } else {
+                            io_locked = true;
+                            blk = AdvanceBufferIO(list->generation, bufHdr, true);
+                            copied = 0;
+                        }
+                    }
+                } else {
+                    blk = AdvanceBufferIO(list->generation, bufHdr, false);
+                    copied = bufHdr->generation != shadow_before;
+                }
                 buffer_hits++;
                 if (TraceBufferFlushEnabled()) {
                     fprintf(stderr,
@@ -1329,7 +1307,7 @@ int LogBuffers(WriteGroup list) {
                                              list->generation,
                                              bufHdr->generation);
                 }
-                if ( SM_FAIL == smgrlog(
+                int log_rc = smgrlog(
                                         DEFAULT_SMGR,
                                         bufHdr->blind.dbname,
                                         bufHdr->blind.relname,
@@ -1338,8 +1316,11 @@ int LogBuffers(WriteGroup list) {
                                         bufHdr->tag.blockNum,
                                         bufHdr->kind,
                                         blk
-                                        )
-                    ) {
+                                        );
+                if (io_locked) {
+                    UnlockBufferForIO(bufHdr);
+                }
+                if ( SM_FAIL == log_rc ) {
                     elog(DEBUG, "DBWriter: buffer failed to log in smgr bufid:%d dbid:%ld relid:%ld blk:%ld",
                         bufHdr->buf_id,
                         bufHdr->tag.relId.dbId,
@@ -1400,12 +1381,17 @@ int LogBuffers(WriteGroup list) {
                 /* releasing because this is no longer part of the write group
                    it has been flushed out for reuse due to buffer exhaustion
                 */
-                release_slot[i] = true;
+                list->buffers[i] = false;
+                while (list->release[i] > 0) {
+                    if ( ManualUnpin(bufHdr, false)) {
+                        freecount++;
+                    }
+                    list->release[i]--;
+                    releasecount++;
+                }
             }
         }
     }
-
-    freecount = ReleaseWriteGroupBuffers(list, release_slot, NULL, &releasecount);
 
     if (TraceBufferFlushEnabled()) {
         fprintf(stderr, "FLUSH: LogBuffers end gen=%ld pages=%d release=%d free=%d defer=%d\n",
@@ -1438,11 +1424,9 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
     IOStatus        iostatus;
     int status = STATUS_OK;
     int iomode = WRITE_NORMAL;
-    bool            release_slot[MaxBuffers];
-    bool            synced_ok[MaxBuffers];
-
-    memset(release_slot, 0, sizeof(release_slot));
-    memset(synced_ok, 0, sizeof(synced_ok));
+    bool            mid_flush = (list != sync_group && list->currstate == FLUSHING);
+    bool            wait_for_lock = false;
+    bool            retry_locked = false;
 
 
     if (TraceBufferFlushEnabled()) {
@@ -1450,117 +1434,158 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                 list->generation, forcommit ? 1 : 0);
         fflush(stderr);
     }
-    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
-      /* Ignore buffers that were not dirtied by me */
-        if (!list->buffers[i] || list->defers[i] > 0)
-            continue;
+    do {
+        retry_locked = false;
+        for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
+          /* Ignore buffers that were not dirtied by me */
+            if (!list->buffers[i] || list->defers[i] > 0)
+                continue;
 
-        if ( !forcommit ) {
-            bool   exit = false;
-            pthread_mutex_lock(&list->checkpoint);
-            exit = (list->currstate == COMPLETED);
-            iomode = WRITE_NORMAL; /* just in case, piggyback on this mutex */
-            pthread_mutex_unlock(&list->checkpoint);
-            if ( exit ) break;
-        }
+            if ( !forcommit ) {
+                bool   exit = false;
+                pthread_mutex_lock(&list->checkpoint);
+                exit = (list->currstate == COMPLETED);
+                iomode = WRITE_NORMAL; /* just in case, piggyback on this mutex */
+                pthread_mutex_unlock(&list->checkpoint);
+                if ( exit ) {
+                    retry_locked = false;
+                    break;
+                }
+            }
 
-        /* no need to lock mutex, buffer is referenced by sync grp */
-        if ( CheckBufferId(bufHdr, 
-                list->descriptions[i].blockNum, 
-                list->descriptions[i].relId.relId, 
-                list->descriptions[i].relId.dbId) ) {
-            /*
-             * skip over any log relation
-             * buffer
-             */
-            if (
-                bufHdr->tag.relId.relId == list->LogId ||
-                bufHdr->tag.relId.relId == list->VarId
-                ) {
-                /* VarRel should always be flushing out writes */
-                /* LogRel should only get here due to soft commits holding
-                 * a reference to the buffer though actually write to
-                 * disk of the sync group
+            /* no need to lock mutex, buffer is referenced by sync grp */
+            if ( CheckBufferId(bufHdr, 
+                    list->descriptions[i].blockNum, 
+                    list->descriptions[i].relId.relId, 
+                    list->descriptions[i].relId.dbId) ) {
+                /*
+                 * skip over any log relation
+                 * buffer
                  */
-                if ( !forcommit ) continue;
-                iostatus = WriteBufferIO(bufHdr, WRITE_FLUSH);
-                if (iostatus == IO_SUCCESS) {
-                    Relation target = RelationIdGetRelation(bufHdr->tag.relId.relId,DEFAULTDBOID);
-                    Block blk = AdvanceBufferIO(list->generation, bufHdr, true);
-                    status = smgrflush(target->rd_smgr, bufHdr->tag.blockNum, blk);
-                    
-                    if (status == SM_FAIL) {
+                if (
+                    bufHdr->tag.relId.relId == list->LogId ||
+                    bufHdr->tag.relId.relId == list->VarId
+                    ) {
+                    /* VarRel should always be flushing out writes */
+                    /* LogRel should only get here due to soft commits holding
+                     * a reference to the buffer though actually write to
+                     * disk of the sync group
+                     */
+                    if ( !forcommit ) continue;
+                    iostatus = WriteBufferIO(bufHdr, WRITE_FLUSH);
+                    if (iostatus == IO_SUCCESS) {
+                        Relation target = RelationIdGetRelation(bufHdr->tag.relId.relId,DEFAULTDBOID);
+                        Block blk = AdvanceBufferIO(list->generation, bufHdr, true);
+                        status = smgrflush(target->rd_smgr, bufHdr->tag.blockNum, blk);
+                        
+                        if (status == SM_FAIL) {
+                            ErrorBufferIO(iostatus, bufHdr);
+                            elog(FATAL, "BufferSync: cannot write %lu for %s-%s",
+                                    bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
+                        } else {
+                            buffer_hits++;
+                            TerminateBufferIO(iostatus, bufHdr);
+                        }
+                        
+                        RelationClose(target);
+                    } else {            
+                        elog(DEBUG, "DBWriter: buffer failed to in sync bufid:%d dbid:%ld relid:%ld blk:%ld",
+                                bufHdr->buf_id,
+                                bufHdr->tag.relId.dbId,
+                                bufHdr->tag.relId.relId,
+                                bufHdr->tag.blockNum);
                         ErrorBufferIO(iostatus, bufHdr);
-                        elog(FATAL, "BufferSync: cannot write %lu for %s-%s",
-                                bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
-                    } else {
-                        buffer_hits++;
-                        TerminateBufferIO(iostatus, bufHdr);
-                        synced_ok[i] = true;
                     }
+                } else {
+                    /*
+                     * In loggable mode during a mid-cart flush, a page that still
+                     * has BM_DIRTY set was skipped by LogBuffers (for example
+                     * because it was write-locked). Keep it in the cart until it
+                     * can be logged and synced together.
+                     */
+                    if (mid_flush && list->loggable && IsDirtyBufferIO(bufHdr)) {
+                        continue;
+                    }
+                    PathCache*   cache = NULL;
+
+                    cache = GetPathCache((forcommit) ?  HASH_ENTER : HASH_FIND, bufHdr->blind.relname, bufHdr->blind.dbname, bufHdr->tag.relId.relId, bufHdr->tag.relId.dbId);
+                    if ( !cache ) continue;
                     
-                    RelationClose(target);
-                } else {            
-                    elog(DEBUG, "DBWriter: buffer failed to in sync bufid:%d dbid:%ld relid:%ld blk:%ld",
+                    if (cache->keepstats && cache->tolerance > 0.0) {
+                        /*
+                         * use the release count as
+                         * approximate number of writes to
+                         * this page and factor it with the
+                         * tolerance MKS  02.16.2003
+                         */
+                        cache->accesses += ((list->release[i] * cache->tolerance) * (hgc_update / hgc_factor));
+                    }
+
+                    iostatus = WriteBufferIO(bufHdr, iomode);
+                    if (iostatus == IO_CLEAN) {
+                        /* Not logged. The shadow log has no image of this page. */
+                    } else if ( iostatus == IO_SUCCESS) {                    
+                        if (!LockBufferForIO(bufHdr, wait_for_lock)) {
+                            CancelWriteBufferIO(bufHdr, list->loggable ? BM_LOGGED : 0);
+                            if (!mid_flush)
+                                retry_locked = true;
+                            continue;
+                        }
+                        buffer_hits++;
+                        cache->commit = true;
+                        Block blk = AdvanceBufferIO(list->generation, bufHdr, true);
+                        
+                        if (blk == 0) {
+                            UnlockBufferForIO(bufHdr);
+                            elog(FATAL, "[DBWriter]bad buffer block in buffer sync");
+                        }
+                        
+                        if ( cache == NULL ) {
+                            UnlockBufferForIO(bufHdr);
+                            elog(FATAL, "NULL PathCache");
+                        }
+
+                        if (TraceBufferFlushEnabled()) {
+                            fprintf(stderr,
+                                    "FLUSH: sync-write %s blk=%lu cart_gen=%ld shadow_gen=%ld\n",
+                                    bufHdr->blind.relname,
+                                    (unsigned long) bufHdr->tag.blockNum,
+                                    list->generation,
+                                    bufHdr->generation);
+                            fflush(stderr);
+                        }
+                        status = smgrwrite(cache->smgrinfo, bufHdr->tag.blockNum,
+                                blk);
+                        UnlockBufferForIO(bufHdr);
+                        
+                        if ( status == SM_FAIL ) {
+                            ErrorBufferIO(iostatus, bufHdr);
+                            elog(FATAL, "BufferSync: cannot write %lu for %s-%s",
+                                    bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
+                        } else {
+                            TerminateBufferIO(iostatus, bufHdr);
+                        }
+                    } else {
+                        elog(WARN, "DBWriter: buffer failed sync for writeio bufid:%d dbid:%ld relid:%ld blk:%ld",
                             bufHdr->buf_id,
                             bufHdr->tag.relId.dbId,
                             bufHdr->tag.relId.relId,
                             bufHdr->tag.blockNum);
-                    ErrorBufferIO(iostatus, bufHdr);
+                        ErrorBufferIO(iostatus, bufHdr);
+                    }
                 }
             } else {
-                PathCache*   cache = NULL;
-
-                cache = GetPathCache((forcommit) ?  HASH_ENTER : HASH_FIND, bufHdr->blind.relname, bufHdr->blind.dbname, bufHdr->tag.relId.relId, bufHdr->tag.relId.dbId);
-                if ( !cache ) continue;
-                
-                if (cache->keepstats && cache->tolerance > 0.0) {
-                    /*
-                     * use the release count as
-                     * approximate number of writes to
-                     * this page and factor it with the
-                     * tolerance MKS  02.16.2003
-                     */
-                    cache->accesses += ((list->release[i] * cache->tolerance) * (hgc_update / hgc_factor));
-                }
-
-                iostatus = WriteBufferIO(bufHdr, iomode);
-                if (iostatus == IO_CLEAN) {
-                    /* Not logged. The shadow log has no image of this page. */
-                } else if ( iostatus == IO_SUCCESS) {                    
-                    buffer_hits++;
-                    cache->commit = true;
-                    Block blk = AdvanceBufferIO(list->generation, bufHdr, true);
-                    
-                    if (blk == 0)
-                        elog(FATAL, "[DBWriter]bad buffer block in buffer sync");
-                    
-                    if ( cache == NULL ) {
-                        elog(FATAL, "NULL PathCache");
-                    }
-
-                    if (TraceBufferFlushEnabled()) {
-                        fprintf(stderr,
-                                "FLUSH: sync-write %s blk=%lu cart_gen=%ld shadow_gen=%ld\n",
-                                bufHdr->blind.relname,
-                                (unsigned long) bufHdr->tag.blockNum,
-                                list->generation,
-                                bufHdr->generation);
-                        fflush(stderr);
-                    }
-                    status = smgrwrite(cache->smgrinfo, bufHdr->tag.blockNum,
-                            blk);
-                    
-                    if ( status == SM_FAIL ) {
-                        ErrorBufferIO(iostatus, bufHdr);
-                        elog(FATAL, "BufferSync: cannot write %lu for %s-%s",
-                                bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
-                    } else {
-                        TerminateBufferIO(iostatus, bufHdr);
-                        synced_ok[i] = true;
-                    }
+                iostatus = WriteBufferIO(bufHdr, WRITE_FLUSH);
+                if (iostatus == IO_SUCCESS) {
+                    elog(DEBUG, "already out dbid:%ld relid:%ld blk:%ld",
+                            list->descriptions[i].relId.dbId,
+                            list->descriptions[i].relId.relId,
+                            list->descriptions[i].blockNum);
+                    elog(DEBUG, "now dbid:%ld relid:%ld blk:%ld",
+                            bufHdr->tag.relId.dbId, bufHdr->tag.relId.relId, bufHdr->tag.blockNum);
+                    TerminateBufferIO(iostatus, bufHdr);
                 } else {
-                    elog(WARN, "DBWriter: buffer failed sync for writeio bufid:%d dbid:%ld relid:%ld blk:%ld",
+                    elog(DEBUG, "DBWriter: buffer failed to writeio2 bufid:%d dbid:%ld relid:%ld blk:%ld",
                         bufHdr->buf_id,
                         bufHdr->tag.relId.dbId,
                         bufHdr->tag.relId.relId,
@@ -1568,30 +1593,18 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     ErrorBufferIO(iostatus, bufHdr);
                 }
             }
-        } else {
-            iostatus = WriteBufferIO(bufHdr, WRITE_FLUSH);
-            if (iostatus == IO_SUCCESS) {
-                elog(DEBUG, "already out dbid:%ld relid:%ld blk:%ld",
-                        list->descriptions[i].relId.dbId,
-                        list->descriptions[i].relId.relId,
-                        list->descriptions[i].blockNum);
-                elog(DEBUG, "now dbid:%ld relid:%ld blk:%ld",
-                        bufHdr->tag.relId.dbId, bufHdr->tag.relId.relId, bufHdr->tag.blockNum);
-                TerminateBufferIO(iostatus, bufHdr);
-            } else {
-                elog(DEBUG, "DBWriter: buffer failed to writeio2 bufid:%d dbid:%ld relid:%ld blk:%ld",
-                    bufHdr->buf_id,
-                    bufHdr->tag.relId.dbId,
-                    bufHdr->tag.relId.relId,
-                    bufHdr->tag.blockNum);
-                ErrorBufferIO(iostatus, bufHdr);
+
+            list->buffers[i] = false;
+            while(list->release[i] > 0) {
+                if ( ManualUnpin(bufHdr, false) ) {
+                    freecount++;
+                }
+                list->release[i]--;
+                releasecount++;
             }
         }
-
-        release_slot[i] = true;
-    }
-
-    freecount = ReleaseWriteGroupBuffers(list, release_slot, synced_ok, &releasecount);
+        wait_for_lock = true;
+    } while (retry_locked);
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
     return freecount;
@@ -1602,8 +1615,37 @@ bool FlushAllDirtyBuffers(bool wait) {
         return false;
     }
 
+    if (IsDBWriter()) {
+        WriteGroup cart = log_group;
+        int releasecount = 0;
+
+        if (cart == NULL) {
+            return false;
+        }
+        LockWriteGroup(cart);
+        if (cart->currstate == FLUSHING) {
+            UnlockWriteGroup(cart);
+            return false;
+        }
+        while ((releasecount = FlushWriteGroup(cart)) == 0) {
+            WriteGroup next = cart->next;
+            UnlockWriteGroup(cart);
+            if (next == log_group) {
+                return false;
+            }
+            cart = GetNextTarget(cart);
+            if (cart->currstate == FLUSHING) {
+                UnlockWriteGroup(cart);
+                return false;
+            }
+        }
+        UnlockWriteGroup(cart);
+        DTRACE_PROBE2(weaver_engine, dbwriter__circularflush, sync_buffers, releasecount);
+        elog(DEBUG, "released %d", releasecount);
+        return false;
+    }
+
     WriteGroup          cart =  GetCurrentWriteGroup(false);
-    int                 releasecount = 0;
     bool iflushed = false;
         
     if (TraceBufferFlushEnabled()) {
@@ -1613,22 +1655,17 @@ bool FlushAllDirtyBuffers(bool wait) {
         fflush(stderr);
     }
 
-    if (IsDBWriter()) {
-        while ( FlushWriteGroup(cart) == 0 ) {
-            UnlockWriteGroup(cart);
-            cart = GetNextTarget(cart);
-        }
-        DTRACE_PROBE2(weaver_engine, dbwriter__circularflush, sync_buffers, releasecount);
-        elog(DEBUG, "released %d", releasecount);
-    } else {      
-        if ( cart->currstate != FLUSHING ) {
-            SignalDBWriter(cart);
-            cart->currstate = FLUSHING;
-            iflushed = true;
-        }
-        while ( wait && cart->currstate == FLUSHING ) {
-            pthread_cond_wait(&cart->broadcaster, &cart->checkpoint);
-        }
+    if (!cart->flush_requested) {
+        cart->flush_requested = true;
+        SignalDBWriter(cart);
+        iflushed = true;
+    }
+    while (wait && (cart->flush_requested || cart->currstate == FLUSHING)) {
+        cart->owner = 0;
+        cart->locked = false;
+        pthread_cond_wait(&cart->broadcaster, &cart->checkpoint);
+        cart->owner = pthread_self();
+        cart->locked = true;
     }
     
     UnlockWriteGroup(cart);
@@ -1835,7 +1872,7 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
             cart != log_group || 
             (
                 cart->currstate == RUNNING ||
-                /*cart->currstate == FLUSHING ||  FLUSHING should be fine because it is not a completed state */
+                cart->currstate == FLUSHING ||
                 cart->currstate == LOGGED ||
                 cart->currstate == SYNCED ||
                 cart->currstate == COMPLETED ||
@@ -1844,6 +1881,14 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
             ( forcommit && cart->numberOfTrans == maxtrans )
           ) {
         bool wasCurrent = (cart == log_group);
+        if (wasCurrent && cart->currstate == FLUSHING) {
+            cart->owner = 0;
+            cart->locked = false;
+            pthread_cond_wait(&cart->broadcaster, &cart->checkpoint);
+            cart->owner = pthread_self();
+            cart->locked = true;
+            continue;
+        }
         UnlockWriteGroup(cart);
         if (wasCurrent) {
             sched_yield();
@@ -1852,6 +1897,17 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
     }
 
     return cart;
+}
+
+static int LockWriteGroup(WriteGroup  cart) {
+    int             err;
+
+    if ((err = pthread_mutex_lock(&cart->checkpoint))) {
+        elog(FATAL, "[DBWriter]error locking cart");
+    }
+    cart->owner = pthread_self();
+    cart->locked = true;
+    return err;
 }
 
 int UnlockWriteGroup(WriteGroup  cart) {

@@ -51,6 +51,8 @@ extern long probe_copy_buffer_images(int buf_id, void *data_out, void *shadow_ou
 extern int probe_verify_advance_shadow_crc(int buf_id, long gen);
 extern int probe_test_advance_locking(int buf_id);
 extern int probe_test_software_cow(const char *dbname, unsigned long dbid, const char *relname);
+extern int probe_test_flush_writelock_no_deadlock(const char *dbname, unsigned long dbid, const char *relname);
+extern int probe_verify_shadow_contains(const char *relname, const char *needle);
 
 /* Internal B-tree helpers from btree_reap_helper.c. */
 extern int test_btree_reap_empty_leaf(const char *dbname, unsigned long dbid, const char *indexname);
@@ -1753,6 +1755,223 @@ case_software_cow_read_vs_write(const char *datadir)
 	return rc;
 }
 
+static int
+case_flush_writelock_no_deadlock(const char *datadir)
+{
+	OpaqueWConn conn;
+	char out[64];
+	unsigned long dbid;
+	int rc;
+
+	if (init_engine(datadir, "waittime=2000;synctimeout=5000;transcareful=true;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_flush_t (id int4, val varchar(64))") != 0 ||
+		exec_sql(conn, "insert into cio_flush_t values (1, 'init')") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (query_scalar(conn, "select oid from weaver_database where datname = 'template1'",
+					 out, sizeof(out)) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+	dbid = strtoul(out, NULL, 10);
+	rc = probe_test_flush_writelock_no_deadlock("template1", dbid, "cio_flush_t");
+	WDestroyConnection(conn);
+	return rc;
+}
+
+typedef struct {
+	int			worker_id;
+	int			rows;
+	int			rc;
+} FlushWriterArgs;
+
+static void *
+flush_stress_writer(void *arg)
+{
+	FlushWriterArgs *w = (FlushWriterArgs *) arg;
+	OpaqueWConn conn = WCreateConnection("", "", "template1");
+	char		sql[256];
+	int			i;
+
+	if (conn == NULL || !WIsValidConnection(conn)) {
+		w->rc = 1;
+		return NULL;
+	}
+
+	for (i = 0; i < w->rows; i++) {
+		int id = w->worker_id * 1000 + i;
+		snprintf(sql, sizeof(sql),
+				 "insert into cio_fstress values (%d, 'worker_%d_row_%d_padding_data_0123456789')",
+				 id, w->worker_id, i);
+		if (exec_sql(conn, sql) != 0) {
+			w->rc = 1;
+			break;
+		}
+		if ((i % 5) == 0) {
+			snprintf(sql, sizeof(sql),
+					 "update cio_fstress set val = 'updated_%d_%d' where id = %d",
+					 w->worker_id, i, id);
+			if (exec_sql(conn, sql) != 0) {
+				w->rc = 1;
+				break;
+			}
+		}
+	}
+
+	WDestroyConnection(conn);
+	return NULL;
+}
+
+static void *
+flush_stress_flusher(void *arg)
+{
+	volatile int *stop = (volatile int *) arg;
+	void	   *env = CreateEnv(NULL);
+	int			i = 0;
+
+	SetEnv(env);
+	while (!(*stop)) {
+		FlushAllDirtyBuffers((i++ % 2) == 0);
+		sleep_ms(2);
+	}
+	SetEnv(NULL);
+	DestroyEnv(env);
+	return NULL;
+}
+
+static int
+case_flush_concurrent_writes_small_pool(const char *datadir)
+{
+	enum { NWORKERS = 4, ROWS_PER_WORKER = 40 };
+	OpaqueWConn conn;
+	pthread_t	wtids[NWORKERS];
+	pthread_t	ftid;
+	FlushWriterArgs wargs[NWORKERS];
+	volatile int stop_flush = 0;
+	char		out[64];
+	int			i;
+	int			expected = NWORKERS * ROWS_PER_WORKER;
+
+	if (init_engine(datadir, "buffers=64;waittime=200;synctimeout=500;transcareful=false;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_fstress (id int4, val varchar(128))") != 0 ||
+		exec_sql(conn, "create index cio_fstress_idx on cio_fstress (id)") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (pthread_create(&ftid, NULL, flush_stress_flusher, (void *) &stop_flush) != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	for (i = 0; i < NWORKERS; i++) {
+		wargs[i].worker_id = i + 1;
+		wargs[i].rows = ROWS_PER_WORKER;
+		wargs[i].rc = 0;
+		if (pthread_create(&wtids[i], NULL, flush_stress_writer, &wargs[i]) != 0) {
+			stop_flush = 1;
+			pthread_join(ftid, NULL);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	for (i = 0; i < NWORKERS; i++)
+		pthread_join(wtids[i], NULL);
+
+	stop_flush = 1;
+	pthread_join(ftid, NULL);
+
+	for (i = 0; i < NWORKERS; i++) {
+		if (wargs[i].rc != 0) {
+			fprintf(stderr, "flush_concurrent_writes_small_pool: worker %d failed\n", i);
+			WDestroyConnection(conn);
+			return 1;
+		}
+	}
+
+	if (query_scalar(conn, "select count(*) from cio_fstress", out, sizeof(out)) != 0 ||
+		atoi(out) != expected) {
+		fprintf(stderr, "flush_concurrent_writes_small_pool: expected %d rows, got %s\n",
+				expected, out);
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
+static int
+case_flush_shadow_recopy(const char *datadir)
+{
+	OpaqueWConn conn;
+	void	   *env;
+
+	/*
+	 * Long waittime + synctimeout keeps the active cart on the same
+	 * generation across a mid-cart FlushAllDirtyBuffers(true) and a
+	 * follow-up write before commit.
+	 */
+	if (init_engine(datadir, "waittime=3000;synctimeout=5000;transcareful=true;") != 0)
+		return 1;
+
+	conn = WCreateConnection("", "", "template1");
+	if (conn == NULL || !WIsValidConnection(conn))
+		return 1;
+
+	if (exec_sql(conn, "create table cio_recopy_t (id int4, val varchar(64))") != 0 ||
+		exec_sql(conn, "begin") != 0 ||
+		exec_sql(conn, "insert into cio_recopy_t values (1, 'MARKER_BEFORE_FLUSH_111')") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	/* Mid-cart flush on the active generation before commit. */
+	env = CreateEnv(NULL);
+	SetEnv(env);
+	FlushAllDirtyBuffers(true);
+	SetEnv(NULL);
+	DestroyEnv(env);
+
+	/*
+	 * Second write to the same page in the same cart (still the same
+	 * generation), then commit.  Because the mid-cart flush wrote directly
+	 * from data without advancing bufHdr->generation to the cart generation,
+	 * LogBuffers at commit time must copy data -> shadow so the shadow log
+	 * captures both the pre-flush and post-flush writes.
+	 */
+	if (exec_sql(conn, "insert into cio_recopy_t values (2, 'MARKER_AFTER_FLUSH_222')") != 0 ||
+		exec_sql(conn, "commit") != 0) {
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	if (!probe_verify_shadow_contains("cio_recopy_t", "MARKER_BEFORE_FLUSH_111") ||
+		!probe_verify_shadow_contains("cio_recopy_t", "MARKER_AFTER_FLUSH_222")) {
+		fprintf(stderr, "flush_shadow_recopy: shadow stale after mid-cart flush (missing expected markers)\n");
+		WDestroyConnection(conn);
+		return 1;
+	}
+
+	WDestroyConnection(conn);
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1783,7 +2002,8 @@ main(int argc, char **argv)
 		strncmp(test_case, "pgvector_", 9) == 0 ||
 		strncmp(test_case, "pipeline_", 9) == 0 ||
 		strncmp(test_case, "full_vacuum_", 12) == 0 ||
-		strncmp(test_case, "catalog_", 8) == 0)
+		strncmp(test_case, "catalog_", 8) == 0 ||
+		strncmp(test_case, "flush_concurrent_", 17) == 0)
 		alarm(60);
 	else
 		alarm(15);
@@ -1824,6 +2044,12 @@ main(int argc, char **argv)
 		rc = case_advance_buffer_locking(datadir);
 	else if (strcmp(test_case, "software_cow_read_vs_write") == 0)
 		rc = case_software_cow_read_vs_write(datadir);
+	else if (strcmp(test_case, "flush_writelock_no_deadlock") == 0)
+		rc = case_flush_writelock_no_deadlock(datadir);
+	else if (strcmp(test_case, "flush_concurrent_writes_small_pool") == 0)
+		rc = case_flush_concurrent_writes_small_pool(datadir);
+	else if (strcmp(test_case, "flush_shadow_recopy") == 0)
+		rc = case_flush_shadow_recopy(datadir);
 	else {
 		fprintf(stderr, "unknown test case: %s\n", test_case);
 		return 2;

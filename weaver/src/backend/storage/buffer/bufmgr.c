@@ -1105,7 +1105,8 @@ LockBuffer(Relation rel, Buffer buffer, int mode) {
              */
             Assert(!(BL_R_LOCK & buflock));
             Assert(!(BL_W_LOCK & buflock));
-            while ((buf->pageaccess) > (buf->e_waiting + 1)) {
+            while ((buf->pageaccess) > (buf->e_waiting + 1) ||
+                   buf->r_locks > 0 || (buf->locflags & BM_WRITELOCK)) {
                 buf->e_waiting++;
                 pthread_cond_wait(&buf->cntx_lock.gate, &(buf->cntx_lock.guard));
                 buf->e_waiting--;
@@ -1320,6 +1321,17 @@ LogBufferIO(BufferDesc *buf) {  /*  clears the inbound flag  */
     return iostatus;
 }
 
+void
+CancelLogBufferIO(BufferDesc *buf) {
+    pthread_mutex_lock(&buf->io_in_progress_lock.guard);
+    if (buf->ioflags & BM_LOG_IN_PROGRESS) {
+        buf->ioflags &= ~(BM_LOG_IN_PROGRESS);
+        buf->ioflags |= BM_DIRTY;
+        pthread_cond_broadcast(&buf->io_in_progress_lock.gate);
+    }
+    pthread_mutex_unlock(&buf->io_in_progress_lock.guard);
+}
+
 IOStatus
 WriteBufferIO(BufferDesc *buf, WriteMode mode) {  /*  clears the inbound flag  */
     int dirty = 0;
@@ -1367,6 +1379,17 @@ WriteBufferIO(BufferDesc *buf, WriteMode mode) {  /*  clears the inbound flag  *
     pthread_mutex_unlock(&buf->io_in_progress_lock.guard);
     
     return iostatus;
+}
+
+void
+CancelWriteBufferIO(BufferDesc *buf, int restore_flags) {
+    pthread_mutex_lock(&buf->io_in_progress_lock.guard);
+    if (buf->ioflags & BM_WRITE_IN_PROGRESS) {
+        buf->ioflags &= ~(BM_WRITE_IN_PROGRESS);
+        buf->ioflags |= restore_flags;
+        pthread_cond_broadcast(&buf->io_in_progress_lock.gate);
+    }
+    pthread_mutex_unlock(&buf->io_in_progress_lock.guard);
 }
 
 bool
@@ -1740,6 +1763,41 @@ bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
     pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
 
     return shadowed;
+}
+
+/*
+ * Acquire a shared content lock (r_locks) on bufHdr so no write lock
+ * (BM_WRITELOCK) is held during checksum + disk write, and no write lock can
+ * be taken on bufHdr until UnlockBufferForIO() runs after the write finishes.
+ *
+ * When wait is true, waits for any active BM_WRITELOCK to release.
+ * When wait is false, returns false immediately if BM_WRITELOCK is held so
+ * mid-cart FLUSHING passes (and the first pass of SyncBuffers) never block
+ * on a writer.
+ */
+bool
+LockBufferForIO(BufferDesc *bufHdr, bool wait) {
+    pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
+    if (wait) {
+        while (bufHdr->locflags & BM_WRITELOCK) {
+            bufHdr->r_waiting++;
+            pthread_cond_wait(&(bufHdr->cntx_lock.gate), &(bufHdr->cntx_lock.guard));
+            bufHdr->r_waiting--;
+        }
+    } else if (bufHdr->locflags & BM_WRITELOCK) {
+        pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
+        return false;
+    }
+    bufHdr->r_locks++;
+    pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
+    return true;
+}
+
+void
+UnlockBufferForIO(BufferDesc *bufHdr) {
+    pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
+    UnlockIndividualBuffer(BL_R_LOCK, bufHdr);
+    pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
 }
 
 

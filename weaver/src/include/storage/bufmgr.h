@@ -174,9 +174,13 @@ PG_EXTERN bool IsDirtyBufferIO(BufferDesc* buf);
         
 PG_EXTERN IOStatus ReadBufferIO(BufferDesc *buf);
 PG_EXTERN IOStatus WriteBufferIO(BufferDesc *buf, WriteMode mode);
+PG_EXTERN void CancelWriteBufferIO(BufferDesc *buf, int restore_flags);
 PG_EXTERN IOStatus LogBufferIO(BufferDesc *buf);
+PG_EXTERN void CancelLogBufferIO(BufferDesc *buf);
 PG_EXTERN void TerminateBufferIO(IOStatus locks, BufferDesc *buf);
 PG_EXTERN Block AdvanceBufferIO(long gen, BufferDesc *buf, bool forflush);
+PG_EXTERN bool LockBufferForIO(BufferDesc *buf, bool wait);
+PG_EXTERN void UnlockBufferForIO(BufferDesc *buf);
 PG_EXTERN bool TraceBufferFlushEnabled(void);
 
 PG_EXTERN void BeginCriticalIO(void);
