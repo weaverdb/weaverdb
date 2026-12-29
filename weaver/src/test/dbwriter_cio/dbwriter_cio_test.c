@@ -1948,16 +1948,12 @@ case_flush_shadow_recopy(const char *datadir)
 	SetEnv(NULL);
 	DestroyEnv(env);
 
-	if (!probe_verify_shadow_contains("cio_recopy_t", "MARKER_BEFORE_FLUSH_111")) {
-		fprintf(stderr, "flush_shadow_recopy: shadow missing pre-flush marker\n");
-		WDestroyConnection(conn);
-		return 1;
-	}
-
 	/*
 	 * Second write to the same page in the same cart (still the same
-	 * generation), then commit.  LogBuffers must recopy data -> shadow so
-	 * the shadow log captures the post-flush write too.
+	 * generation), then commit.  Because the mid-cart flush wrote directly
+	 * from data without advancing bufHdr->generation to the cart generation,
+	 * LogBuffers at commit time must copy data -> shadow so the shadow log
+	 * captures both the pre-flush and post-flush writes.
 	 */
 	if (exec_sql(conn, "insert into cio_recopy_t values (2, 'MARKER_AFTER_FLUSH_222')") != 0 ||
 		exec_sql(conn, "commit") != 0) {
@@ -1965,8 +1961,9 @@ case_flush_shadow_recopy(const char *datadir)
 		return 1;
 	}
 
-	if (!probe_verify_shadow_contains("cio_recopy_t", "MARKER_AFTER_FLUSH_222")) {
-		fprintf(stderr, "flush_shadow_recopy: shadow stale after mid-cart flush (missing post-flush marker)\n");
+	if (!probe_verify_shadow_contains("cio_recopy_t", "MARKER_BEFORE_FLUSH_111") ||
+		!probe_verify_shadow_contains("cio_recopy_t", "MARKER_AFTER_FLUSH_222")) {
+		fprintf(stderr, "flush_shadow_recopy: shadow stale after mid-cart flush (missing expected markers)\n");
 		WDestroyConnection(conn);
 		return 1;
 	}
