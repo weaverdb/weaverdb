@@ -1271,7 +1271,7 @@ int LogBuffers(WriteGroup list) {
                         defer_count++;
                         continue;
                     }
-                    copied = 1;
+                    copied = (list->generation > 0 && shadow_before < list->generation) ? 1 : 0;
                 } else {
                     blk = AdvanceBufferIO(list->generation, bufHdr, false);
                     copied = bufHdr->generation != shadow_before;

@@ -1764,9 +1764,14 @@ BufferIsWriteLocked(BufferDesc *bufHdr) {
 /*
  * Non-blocking shadow snapshot for a mid-cart FLUSHING pass in LogBuffers.
  *
- * Unlike AdvanceBufferIO(..., false), this returns NULL if BM_WRITELOCK is
- * held (avoiding deadlock with a writer blocked in GetCurrentWriteGroup),
- * and it caps bufHdr->generation at gen - 1 rather than advancing it to gen:
+ * Follows the same generation rules as ShadowBufferIfNeeded: if gen <= 0 or
+ * bufHdr->generation >= gen, bufHdr->shadow is already frozen for gen and
+ * must not be overwritten with newer live mutations.
+ *
+ * When bufHdr->generation < gen, this returns NULL if BM_WRITELOCK is held
+ * (avoiding deadlock with a writer blocked in GetCurrentWriteGroup), copies
+ * data -> shadow otherwise, and caps bufHdr->generation at gen - 1 rather
+ * than advancing it to gen:
  *  - Active BeginCriticalIO holders on this cart (pinned_generation == gen - 1)
  *    see bufHdr->generation >= gen - 1 and will not overwrite bufHdr->shadow
  *    while smgrlog() is reading it.
@@ -1780,16 +1785,20 @@ TryAdvanceBufferIO(long gen, BufferDesc *bufHdr) {
         return (Block) bufHdr->data;
     }
 
-    pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
-    if (bufHdr->locflags & BM_WRITELOCK) {
+    if (gen > 0 && bufHdr->generation < gen) {
+        pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
+        if (bufHdr->generation < gen) {
+            if (bufHdr->locflags & BM_WRITELOCK) {
+                pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
+                return NULL;
+            }
+            memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
+            if (bufHdr->generation < gen - 1) {
+                bufHdr->generation = gen - 1;
+            }
+        }
         pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
-        return NULL;
     }
-    memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
-    if (gen > 0 && bufHdr->generation < gen - 1) {
-        bufHdr->generation = gen - 1;
-    }
-    pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
 
     PageInsertChecksum((Page) bufHdr->shadow);
     return (Block) bufHdr->shadow;
