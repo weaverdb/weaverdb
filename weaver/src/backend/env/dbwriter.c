@@ -121,6 +121,7 @@ struct writegroups {
     bool                                loggable;
     bool                                log_started;
     bool                                waiting_cio;
+    bool                                flush_requested;
     
     bool				isTransFriendly;
     bool				locked;
@@ -197,8 +198,6 @@ static int MergeWriteGroups(WriteGroup target, WriteGroup src);
 static int ResetThreadState(THREAD*  t);
 static void ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
                                     int *freecount, int *releasecount);
-static int ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
-                                    const bool *synced_ok, int *releasecount);
 
 static int TakeFileSystemSnapshot(char* cmd);
 
@@ -515,11 +514,14 @@ int FlushWriteGroup(WriteGroup cart) {
     int release = 0;
     struct timeval t1,t2;
     long elapsed;
-    
+    WriterState prev = cart->currstate;
+
+    cart->currstate = FLUSHING;
+    cart->flush_requested = false;
     pthread_mutex_unlock(&cart->checkpoint);
 
     /*
-     * Idle the background syncer before taking the generation wrlock.
+     * Idle the background syncer before touching sync_group or logging.
      * SyncBuffers can read catalog pages, and those reads take the rdlock.
      */
     WriteGroup sync = GetSyncGroup();
@@ -546,7 +548,11 @@ int FlushWriteGroup(WriteGroup cart) {
     flush_time = elapsed;   
     
     pthread_mutex_lock(&cart->checkpoint);
-    cart->currstate = READY;
+    if (prev == NOT_READY || prev == WAITING || prev == COMPLETED || prev == FLUSHING) {
+        cart->currstate = READY;
+    } else {
+        cart->currstate = prev;
+    }
     pthread_cond_broadcast(&cart->broadcaster);
     
     return release;
@@ -604,7 +610,7 @@ void* DBWriter(void *jones) {
         }
         
         while (CheckWriteGroupState(cart, (sync_buffers > 0))) {
-            if ( cart->currstate == FLUSHING ) {
+            if ( cart->flush_requested ) {
                 FlushWriteGroup(cart);
             }
             if ( stopped ) break;
@@ -720,6 +726,10 @@ static bool WaitOnWriteGroup(WriteGroup cart, int timeout_ms, bool for_cio) {
 bool CheckWriteGroupState(WriteGroup cart, bool timed) {
     bool timed_out;
 
+    if (cart->flush_requested) {
+        return true;
+    }
+
     switch (cart->currstate) {
         case COMPLETED:
             cart->currstate = NOT_READY;
@@ -737,7 +747,7 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
              * then sync buffers; otherwise wait for a write signal
              */
             timed_out = WaitOnWriteGroup(cart, timed ? sync_timeout : -1, false);
-            if (cart->currstate == FLUSHING) {
+            if (cart->flush_requested) {
                 return true;
             }
             if (timed_out || (!timed && sync_timeout == 0)) {
@@ -752,7 +762,7 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
                 !(stopped) &&
                 cart->numberOfTrans < maxtrans) {
                 timed_out = WaitOnWriteGroup(cart, wait_timeout, false);
-                if (cart->currstate == FLUSHING) {
+                if (cart->flush_requested) {
                     return true;
                 }
                 if (!timed_out) {
@@ -774,7 +784,8 @@ bool CheckWriteGroupState(WriteGroup cart, bool timed) {
         WriterState prev = cart->currstate;
 
         WaitOnWriteGroup(cart, (wait_timeout > 0) ? wait_timeout : 10, true);
-        if (cart->currstate == FLUSHING) {
+        if (cart->flush_requested) {
+            cart->currstate = prev;
             return true;
         }
         cart->currstate = prev;
@@ -859,6 +870,7 @@ int FinishWriteGroup(WriteGroup cart) {
 
     pthread_mutex_lock(&cart->checkpoint);
     cart->currstate = COMPLETED;
+    cart->flush_requested = false;
     pthread_cond_broadcast(&cart->broadcaster);
     pthread_mutex_unlock(&cart->checkpoint);
     
@@ -875,7 +887,9 @@ void CommitPackage(WriteGroup cart) {
  * Drop this cart's claim on a buffer and release only the pins that claim
  * transferred to the write group. The write-group pin is what keeps the
  * descriptor in cache until the cart is actually done with it.
- * ReleaseWriteGroupBuffers holds list->checkpoint while this runs.
+ * Callers (LogBuffers and SyncBuffers) have exclusive ownership of list
+ * because GetCurrentWriteGroup blocks other threads during FLUSHING and
+ * RUNNING states, and sync_group is owned by SyncWriter.
  */
 static void
 ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
@@ -895,37 +909,6 @@ ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
         if (releasecount != NULL)
             (*releasecount)++;
     }
-}
-
-/*
- * Release every buffer named by release_slot. synced_ok may be NULL; when it
- * is set and the page is dirty again, a write landed after the sync and the
- * cart keeps that buffer. The checkpoint lock is taken and released here.
- */
-static int
-ReleaseWriteGroupBuffers(WriteGroup list, const bool *release_slot,
-                         const bool *synced_ok, int *releasecount)
-{
-    int i;
-    int freecount = 0;
-    BufferDesc *bufHdr;
-
-    pthread_mutex_lock(&list->checkpoint);
-    for (i = 0, bufHdr = BufferDescriptors; i < MaxBuffers; i++, bufHdr++) {
-        if (!release_slot[i])
-            continue;
-        if (synced_ok != NULL && synced_ok[i] &&
-            CheckBufferId(bufHdr,
-                          list->descriptions[i].blockNum,
-                          list->descriptions[i].relId.relId,
-                          list->descriptions[i].relId.dbId) &&
-            (bufHdr->ioflags & BM_DIRTY))
-            continue;
-        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, releasecount);
-    }
-    pthread_mutex_unlock(&list->checkpoint);
-
-    return freecount;
 }
 
 void ResetWriteGroup(WriteGroup cart) {
@@ -949,6 +932,7 @@ void ResetWriteGroup(WriteGroup cart) {
     cart->loggable = logging;
     cart->log_started = false;
     cart->waiting_cio = false;
+    cart->flush_requested = false;
     cart->snapshot = NULL;
 }
 
@@ -1159,6 +1143,7 @@ long RegisterBufferWrite(BufferDesc * bufHdr, bool defer, bool release) {
                     bufHdr->tag.blockNum);
         }
     }
+    DirtyBufferIO(bufHdr);
     if (defer) {
         cart->defers[bufHdr->buf_id] += 1;
     }
@@ -1272,9 +1257,6 @@ int LogBuffers(WriteGroup list) {
     int             buffer_hits = 0;
     int defer_count = 0;
     IOStatus        iostatus;
-    bool            release_slot[MaxBuffers];
-
-    memset(release_slot, 0, sizeof(release_slot));
 
     smgrbeginlog();
 
@@ -1308,8 +1290,21 @@ int LogBuffers(WriteGroup list) {
             iostatus = LogBufferIO(bufHdr);
             if ( iostatus == IO_SUCCESS ) {
                 long shadow_before = bufHdr->generation;
-                Block blk = AdvanceBufferIO(list->generation, bufHdr, false);
-                int copied = bufHdr->generation != shadow_before;
+                Block blk;
+                int copied;
+
+                if (list->currstate == FLUSHING) {
+                    blk = TryAdvanceBufferIO(list->generation, bufHdr);
+                    if (blk == NULL) {
+                        CancelLogBufferIO(bufHdr);
+                        defer_count++;
+                        continue;
+                    }
+                    copied = 1;
+                } else {
+                    blk = AdvanceBufferIO(list->generation, bufHdr, false);
+                    copied = bufHdr->generation != shadow_before;
+                }
                 buffer_hits++;
                 if (TraceBufferFlushEnabled()) {
                     fprintf(stderr,
@@ -1400,12 +1395,10 @@ int LogBuffers(WriteGroup list) {
                 /* releasing because this is no longer part of the write group
                    it has been flushed out for reuse due to buffer exhaustion
                 */
-                release_slot[i] = true;
+                ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
             }
         }
     }
-
-    freecount = ReleaseWriteGroupBuffers(list, release_slot, NULL, &releasecount);
 
     if (TraceBufferFlushEnabled()) {
         fprintf(stderr, "FLUSH: LogBuffers end gen=%ld pages=%d release=%d free=%d defer=%d\n",
@@ -1438,11 +1431,7 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
     IOStatus        iostatus;
     int status = STATUS_OK;
     int iomode = WRITE_NORMAL;
-    bool            release_slot[MaxBuffers];
-    bool            synced_ok[MaxBuffers];
-
-    memset(release_slot, 0, sizeof(release_slot));
-    memset(synced_ok, 0, sizeof(synced_ok));
+    bool            mid_flush = (list != sync_group && list->currstate == FLUSHING);
 
 
     if (TraceBufferFlushEnabled()) {
@@ -1470,6 +1459,14 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                 list->descriptions[i].relId.relId, 
                 list->descriptions[i].relId.dbId) ) {
             /*
+             * During a mid-cart FLUSHING pass, skip buffers that are currently
+             * write-locked so we never sync a half-mutated page or drop its
+             * cart pin while a writer is blocked waiting for FLUSHING to end.
+             */
+            if (mid_flush && BufferIsWriteLocked(bufHdr)) {
+                continue;
+            }
+            /*
              * skip over any log relation
              * buffer
              */
@@ -1496,7 +1493,6 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     } else {
                         buffer_hits++;
                         TerminateBufferIO(iostatus, bufHdr);
-                        synced_ok[i] = true;
                     }
                     
                     RelationClose(target);
@@ -1509,6 +1505,15 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                     ErrorBufferIO(iostatus, bufHdr);
                 }
             } else {
+                /*
+                 * In loggable mode during a mid-cart flush, a page that still
+                 * has BM_DIRTY set was skipped by LogBuffers (for example
+                 * because it was write-locked). Keep it in the cart until it
+                 * can be logged and synced together.
+                 */
+                if (mid_flush && list->loggable && IsDirtyBufferIO(bufHdr)) {
+                    continue;
+                }
                 PathCache*   cache = NULL;
 
                 cache = GetPathCache((forcommit) ?  HASH_ENTER : HASH_FIND, bufHdr->blind.relname, bufHdr->blind.dbname, bufHdr->tag.relId.relId, bufHdr->tag.relId.dbId);
@@ -1557,7 +1562,6 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
                                 bufHdr->tag.blockNum, bufHdr->blind.relname, bufHdr->blind.dbname);
                     } else {
                         TerminateBufferIO(iostatus, bufHdr);
-                        synced_ok[i] = true;
                     }
                 } else {
                     elog(WARN, "DBWriter: buffer failed sync for writeio bufid:%d dbid:%ld relid:%ld blk:%ld",
@@ -1588,10 +1592,8 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
             }
         }
 
-        release_slot[i] = true;
+        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
     }
-
-    freecount = ReleaseWriteGroupBuffers(list, release_slot, synced_ok, &releasecount);
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
     return freecount;
@@ -1602,8 +1604,39 @@ bool FlushAllDirtyBuffers(bool wait) {
         return false;
     }
 
+    if (IsDBWriter()) {
+        WriteGroup cart = log_group;
+        int releasecount = 0;
+
+        if (cart == NULL) {
+            return false;
+        }
+        pthread_mutex_lock(&cart->checkpoint);
+        if (cart->currstate == FLUSHING) {
+            pthread_mutex_unlock(&cart->checkpoint);
+            return false;
+        }
+        cart->owner = pthread_self();
+        cart->locked = true;
+        while ((releasecount = FlushWriteGroup(cart)) == 0) {
+            WriteGroup next = cart->next;
+            UnlockWriteGroup(cart);
+            if (next == log_group) {
+                return false;
+            }
+            cart = GetNextTarget(cart);
+            if (cart->currstate == FLUSHING) {
+                UnlockWriteGroup(cart);
+                return false;
+            }
+        }
+        UnlockWriteGroup(cart);
+        DTRACE_PROBE2(weaver_engine, dbwriter__circularflush, sync_buffers, releasecount);
+        elog(DEBUG, "released %d", releasecount);
+        return false;
+    }
+
     WriteGroup          cart =  GetCurrentWriteGroup(false);
-    int                 releasecount = 0;
     bool iflushed = false;
         
     if (TraceBufferFlushEnabled()) {
@@ -1613,22 +1646,17 @@ bool FlushAllDirtyBuffers(bool wait) {
         fflush(stderr);
     }
 
-    if (IsDBWriter()) {
-        while ( FlushWriteGroup(cart) == 0 ) {
-            UnlockWriteGroup(cart);
-            cart = GetNextTarget(cart);
-        }
-        DTRACE_PROBE2(weaver_engine, dbwriter__circularflush, sync_buffers, releasecount);
-        elog(DEBUG, "released %d", releasecount);
-    } else {      
-        if ( cart->currstate != FLUSHING ) {
-            SignalDBWriter(cart);
-            cart->currstate = FLUSHING;
-            iflushed = true;
-        }
-        while ( wait && cart->currstate == FLUSHING ) {
-            pthread_cond_wait(&cart->broadcaster, &cart->checkpoint);
-        }
+    if (!cart->flush_requested) {
+        cart->flush_requested = true;
+        SignalDBWriter(cart);
+        iflushed = true;
+    }
+    while (wait && (cart->flush_requested || cart->currstate == FLUSHING)) {
+        cart->owner = 0;
+        cart->locked = false;
+        pthread_cond_wait(&cart->broadcaster, &cart->checkpoint);
+        cart->owner = pthread_self();
+        cart->locked = true;
     }
     
     UnlockWriteGroup(cart);
@@ -1835,7 +1863,7 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
             cart != log_group || 
             (
                 cart->currstate == RUNNING ||
-                /*cart->currstate == FLUSHING ||  FLUSHING should be fine because it is not a completed state */
+                cart->currstate == FLUSHING ||
                 cart->currstate == LOGGED ||
                 cart->currstate == SYNCED ||
                 cart->currstate == COMPLETED ||
@@ -1844,6 +1872,14 @@ WriteGroup GetCurrentWriteGroup(bool forcommit) {
             ( forcommit && cart->numberOfTrans == maxtrans )
           ) {
         bool wasCurrent = (cart == log_group);
+        if (wasCurrent && cart->currstate == FLUSHING) {
+            cart->owner = 0;
+            cart->locked = false;
+            pthread_cond_wait(&cart->broadcaster, &cart->checkpoint);
+            cart->owner = pthread_self();
+            cart->locked = true;
+            continue;
+        }
         UnlockWriteGroup(cart);
         if (wasCurrent) {
             sched_yield();

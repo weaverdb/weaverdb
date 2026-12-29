@@ -86,7 +86,6 @@ static bits8 UnlockIndividualBuffer(bits8 buflock, BufferDesc* buffer);
 static bool InboundBufferIO(BufferDesc* header);
 static bool CancelInboundBufferIO(BufferDesc* header);
 static bool ClearBufferIO(BufferDesc* header);
-static bool DirtyBufferIO(BufferDesc* header);
 static bool WaitBufferIO(bool write_mode, BufferDesc *buf);
 
 static bool ShadowBufferIfNeeded(long gen, BufferDesc* buf);
@@ -537,7 +536,6 @@ WriteBuffer(Relation rel, Buffer buffer) {
         unlock the io guard before registering the write
         b/c the Register command locks the buffer on its own
      */
-    DirtyBufferIO(bufHdr);
     /*
      * Defer writes for any active loggable CriticalIO section, including
      * the first write group (generation 1, where pinned_generation is 0;
@@ -668,10 +666,9 @@ WriteNoReleaseBufferGen(Relation rel, Buffer buffer) {
 
     /*
      * See WriteBuffer for why we did this. Mark dirty in RegisterBufferWrite
-     * so we only grab the mutex once. Unlock the IO guard before registering
-     * the write; Register locks the buffer on its own.
+     * under the write-group lock so a concurrent FLUSHING pass cannot clear
+     * BM_DIRTY while this caller waits for the flush to finish.
      */
-    DirtyBufferIO(bufHdr);
     bool defer = env->critical_io_depth > 0 && env->pinned_generation >= 0;
     generation = RegisterBufferWrite(bufHdr, defer, false);
     if (defer) {
@@ -1320,6 +1317,17 @@ LogBufferIO(BufferDesc *buf) {  /*  clears the inbound flag  */
     return iostatus;
 }
 
+void
+CancelLogBufferIO(BufferDesc *buf) {
+    pthread_mutex_lock(&buf->io_in_progress_lock.guard);
+    if (buf->ioflags & BM_LOG_IN_PROGRESS) {
+        buf->ioflags &= ~(BM_LOG_IN_PROGRESS);
+        buf->ioflags |= BM_DIRTY;
+        pthread_cond_broadcast(&buf->io_in_progress_lock.gate);
+    }
+    pthread_mutex_unlock(&buf->io_in_progress_lock.guard);
+}
+
 IOStatus
 WriteBufferIO(BufferDesc *buf, WriteMode mode) {  /*  clears the inbound flag  */
     int dirty = 0;
@@ -1740,6 +1748,51 @@ bool ShadowBufferIfNeeded(long generation, BufferDesc* bufHdr) {
     pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
 
     return shadowed;
+}
+
+bool
+BufferIsWriteLocked(BufferDesc *bufHdr) {
+    bool locked;
+
+    pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
+    locked = (bufHdr->locflags & BM_WRITELOCK) != 0;
+    pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
+
+    return locked;
+}
+
+/*
+ * Non-blocking shadow snapshot for a mid-cart FLUSHING pass in LogBuffers.
+ *
+ * Unlike AdvanceBufferIO(..., false), this returns NULL if BM_WRITELOCK is
+ * held (avoiding deadlock with a writer blocked in GetCurrentWriteGroup),
+ * and it caps bufHdr->generation at gen - 1 rather than advancing it to gen:
+ *  - Active BeginCriticalIO holders on this cart (pinned_generation == gen - 1)
+ *    see bufHdr->generation >= gen - 1 and will not overwrite bufHdr->shadow
+ *    while smgrlog() is reading it.
+ *  - Subsequent mutations to this page in the same cart (still at generation
+ *    gen) still see bufHdr->generation < gen and will recopy data -> shadow
+ *    on a later flush or at commit time.
+ */
+Block
+TryAdvanceBufferIO(long gen, BufferDesc *bufHdr) {
+    if (bufHdr->kind == RELKIND_SPECIAL) {
+        return (Block) bufHdr->data;
+    }
+
+    pthread_mutex_lock(&(bufHdr->cntx_lock.guard));
+    if (bufHdr->locflags & BM_WRITELOCK) {
+        pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
+        return NULL;
+    }
+    memmove(bufHdr->shadow, bufHdr->data, BLCKSZ);
+    if (gen > 0 && bufHdr->generation < gen - 1) {
+        bufHdr->generation = gen - 1;
+    }
+    pthread_mutex_unlock(&(bufHdr->cntx_lock.guard));
+
+    PageInsertChecksum((Page) bufHdr->shadow);
+    return (Block) bufHdr->shadow;
 }
 
 

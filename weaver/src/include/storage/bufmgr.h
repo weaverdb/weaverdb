@@ -170,13 +170,17 @@ PG_EXTERN bool BufferPrivateCheck(Relation relation, Buffer buffer,buffer_check 
 
 PG_EXTERN void AbortBufferIO(void);
 PG_EXTERN void ErrorBufferIO(IOStatus locks, BufferDesc* buf);
+PG_EXTERN bool DirtyBufferIO(BufferDesc *buf);
 PG_EXTERN bool IsDirtyBufferIO(BufferDesc* buf);
+PG_EXTERN bool BufferIsWriteLocked(BufferDesc *buf);
         
 PG_EXTERN IOStatus ReadBufferIO(BufferDesc *buf);
 PG_EXTERN IOStatus WriteBufferIO(BufferDesc *buf, WriteMode mode);
 PG_EXTERN IOStatus LogBufferIO(BufferDesc *buf);
+PG_EXTERN void CancelLogBufferIO(BufferDesc *buf);
 PG_EXTERN void TerminateBufferIO(IOStatus locks, BufferDesc *buf);
 PG_EXTERN Block AdvanceBufferIO(long gen, BufferDesc *buf, bool forflush);
+PG_EXTERN Block TryAdvanceBufferIO(long gen, BufferDesc *buf);
 PG_EXTERN bool TraceBufferFlushEnabled(void);
 
 PG_EXTERN void BeginCriticalIO(void);
