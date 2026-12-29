@@ -32,7 +32,7 @@ mkdir build_test && cmake -S . -B build_test && cmake --build build_test
 
 This writes the native libraries to `build_test/weaver/lib` (`libweaver` and `libweaver_jni`) and the `initdb` tool to `build_test/weaver/bin`. The Java jars are written under each module's `build/libs`. The `connect17` jar (`weaver-1.1.0.jar`) is Java-only. Native libraries for the build platform ship in a classifier jar next to it, for example `weaver-1.1.0-natives-linux-x86_64.jar`.
 
-`./gradlew assemble` compiles the Java modules and packs the classifier jar. `./gradlew build` also runs the tests. On current `main`, `:connect25:compileTestJava` fails because `RelhasindexInvalidationFfmTest` imports `org.weaverdb.RelhasindexInvalidationHarness` and `RelhasindexInvalidationTest`, which live under `pgjava_c/` and are not part of the `connect17` test classes.
+`./gradlew assemble` compiles the Java modules and packs the classifier jar. `./gradlew build` also runs the tests, which need the native engine and `initdb` under `build_test/weaver`, so run the CMake step above first. The Java sources of `connect17`, `connect21` and `connect25` compile on current `main`, test sources included.
 
 ### 2. Create a data directory
 
@@ -182,7 +182,7 @@ mkdir build_test && cmake -S . -B build_test && cmake --build build_test
 
 The CMake step builds the native engine into `build_test/weaver`. The CMake target for the backend program is `weaverdb` (formerly `postgres`). Gradle builds the native targets again as needed and builds the Java modules.
 
-A single entry point, `./gradlew check`, that builds the native engine and runs the unit and integration tests is on the `cursor/gradle-single-entry-e56d` branch and is not merged into `main` yet. Once merged, it will be the recommended command. See `BUILDING.md` on that branch, which still uses the old module name `pgjava_c` because that branch predates the rename to `connect17`. On `main`, the long crash test can be run with `./gradlew :connect17:indexHeapCrashLong`. `./gradlew build` currently fails while compiling `connect25` tests, as described under [Getting started](#getting-started).
+A single entry point, `./gradlew check`, that builds the native engine and runs the unit and integration tests is on the `cursor/gradle-single-entry-e56d` branch and is not merged into `main` yet. Once merged, it will be the recommended command. See `BUILDING.md` on that branch, which still uses the old module name `pgjava_c` because that branch predates the rename to `connect17`. On `main`, the long crash test can be run with `./gradlew :connect17:indexHeapCrashLong`. `./gradlew compileJava compileTestJava` compiles `connect17`, `connect21` and `connect25`, test sources included — verified on Ubuntu 24.04 with JDK 17, 21 and 25, on current `main`. Running the test tasks themselves additionally needs the native engine and `initdb` under `build_test/weaver`, as described under [Getting started](#getting-started).
 
 Publish the Java modules to the local repository `build/repo` with `./gradlew publish`. That local publication is not a Maven Central release. The Maven version is set once, as `version` in the root `build.gradle` (currently `1.1.0`). Planned JVM coordinates in the build are `org.weaverdb:weaverdb`, `org.weaverdb:connect21` and `org.weaverdb:connect25`. To pack natives for several platforms into classifier jars, stage them under `natives-staging/<os>-<arch>/` (or `-Pweaver.natives.dir=...`) before the `connect17` `nativesJars` task.
 
