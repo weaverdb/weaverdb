@@ -196,8 +196,6 @@ static int ForgetPathCache(Oid relid, Oid dbid);
 
 static int MergeWriteGroups(WriteGroup target, WriteGroup src);
 static int ResetThreadState(THREAD*  t);
-static void ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
-                                    int *freecount, int *releasecount);
 
 static int TakeFileSystemSnapshot(char* cmd);
 
@@ -883,34 +881,6 @@ void CommitPackage(WriteGroup cart) {
     HashTableWalk(db_table, (HashtFunc)PathCacheCompleteWalker, 0);
 }
 
-/*
- * Drop this cart's claim on a buffer and release only the pins that claim
- * transferred to the write group. The write-group pin is what keeps the
- * descriptor in cache until the cart is actually done with it.
- * Callers (LogBuffers and SyncBuffers) have exclusive ownership of list
- * because GetCurrentWriteGroup blocks other threads during FLUSHING and
- * RUNNING states, and sync_group is owned by SyncWriter.
- */
-static void
-ReleaseWriteGroupBuffer(WriteGroup list, BufferDesc *bufHdr, int i,
-                        int *freecount, int *releasecount)
-{
-    int n;
-
-    n = list->release[i];
-    list->release[i] = 0;
-    list->buffers[i] = false;
-
-    while (n-- > 0) {
-        if (ManualUnpin(bufHdr, false)) {
-            if (freecount != NULL)
-                (*freecount)++;
-        }
-        if (releasecount != NULL)
-            (*releasecount)++;
-    }
-}
-
 void ResetWriteGroup(WriteGroup cart) {
     Assert(cart->currstate == COMPLETED || cart->currstate == NOT_READY);
 
@@ -1395,7 +1365,14 @@ int LogBuffers(WriteGroup list) {
                 /* releasing because this is no longer part of the write group
                    it has been flushed out for reuse due to buffer exhaustion
                 */
-                ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
+                list->buffers[i] = false;
+                while (list->release[i] > 0) {
+                    if ( ManualUnpin(bufHdr, false)) {
+                        freecount++;
+                    }
+                    list->release[i]--;
+                    releasecount++;
+                }
             }
         }
     }
@@ -1592,7 +1569,14 @@ int SyncBuffers(WriteGroup list,bool forcommit) {
             }
         }
 
-        ReleaseWriteGroupBuffer(list, bufHdr, i, &freecount, &releasecount);
+        list->buffers[i] = false;
+        while(list->release[i] > 0) {
+            if ( ManualUnpin(bufHdr, false) ) {
+                freecount++;
+            }
+            list->release[i]--;
+            releasecount++;
+        }
     }
 
     DTRACE_PROBE4(weaver_engine, dbwriter__syncedbuffers, buffer_hits, releasecount, freecount, forcommit);
