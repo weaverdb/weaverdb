@@ -191,46 +191,45 @@ FindExec(char *full_path, char *argv0, char *binary_name)
 		if (bslash && (!slash || bslash > slash))
 			slash = bslash;
 		absolute = (argv0 && (argv0[0] == '/' || argv0[0] == '\\' ||
-							  (argv0[0] != '\0' && argv0[1] == ':')));
+							  (argv0[0] != '\0' && argv0[1] == ':' &&
+							   (argv0[2] == '\\' || argv0[2] == '/'))));
 #else
 		int			absolute = (argv0 && argv0[0] == '/');
 #endif
 		if (slash && slash[1])
 		{
-			if (absolute || !getcwd(buf, MAXPGPATH))
-				buf[0] = '\0';
-			else
-			{
-				strcat(buf, "/");
-			}
-			strcat(buf, argv0);
-#ifdef _WIN32
-			{
-				char	   *cut = strrchr(buf, '/');
-				char	   *bcut = strrchr(buf, '\\');
+			char		cwd[MAXPGPATH];
+			size_t		dirlen = (size_t) (slash - argv0) + 1;
 
-				if (bcut && (!cut || bcut > cut))
-					cut = bcut;
-				p = cut;
-			}
-#else
-			p = strrchr(buf, '/');
-#endif
-			strcpy(++p, binary_name);
+			if (absolute || !getcwd(cwd, sizeof(cwd)))
+				snprintf(buf, sizeof(buf), "%.*s%s", (int) dirlen, argv0, binary_name);
+			else
+				snprintf(buf, sizeof(buf), "%s/%.*s%s", cwd, (int) dirlen, argv0, binary_name);
+
 			if (!ValidateBinary(buf))
 			{
-				strncpy(full_path, buf, MAXPGPATH);
+				snprintf(full_path, MAXPGPATH, "%s", buf);
 				if (DebugLvl)
 					fprintf(stderr, "FindExec: found \"%s\" using argv[0]\n",
 							full_path);
 				return 0;
 			}
 #ifdef _WIN32
-			strcat(buf, ".exe");
-			if (!ValidateBinary(buf))
 			{
-				strncpy(full_path, buf, MAXPGPATH);
-				return 0;
+				size_t		blen = strlen(buf);
+
+				if (blen < 4 || strcasecmp(buf + blen - 4, ".exe") != 0)
+				{
+					if (blen + 4 < sizeof(buf))
+					{
+						strcat(buf, ".exe");
+						if (!ValidateBinary(buf))
+						{
+							snprintf(full_path, MAXPGPATH, "%s", buf);
+							return 0;
+						}
+					}
+				}
 			}
 #endif
 			fprintf(stderr, "FindExec: invalid binary \"%s\"\n",
@@ -260,48 +259,86 @@ FindExec(char *full_path, char *argv0, char *binary_name)
 			 startp = endp + 1, endp = strchr(startp, ':'))
 #endif
 		{
-			if (startp == endp) /* it's a "::" */
+			char	   *entry = startp;
+			int			vrc;
+
+			if (startp == endp) /* it's a "::" or ";;" */
 				continue;
 			if (endp)
 				*endp = '\0';
 #ifdef _WIN32
-			if ((startp[0] == '/' || startp[0] == '\\' ||
-				 (startp[0] != '\0' && startp[1] == ':')) ||
-				!getcwd(buf, MAXPGPATH))
-#else
-			if (*startp == '/' || !getcwd(buf, MAXPGPATH))
-#endif
-				buf[0] = '\0';
-			strcat(buf, startp);
-			strcat(buf, "/");
-			strcat(buf, binary_name);
-#ifdef _WIN32
-			if (ValidateBinary(buf) != 0)
+			/* Strip surrounding quotes used in Windows PATH entries. */
+			if (entry[0] == '"')
 			{
-				strcat(buf, ".exe");
+				size_t		elen;
+
+				entry++;
+				elen = strlen(entry);
+				if (elen > 0 && entry[elen - 1] == '"')
+					entry[elen - 1] = '\0';
+			}
+			if (entry[0] == '\0')
+			{
+				if (!endp)
+					break;
+				continue;
+			}
+			{
+				char		cwd[MAXPGPATH];
+				int			is_abs = (entry[0] == '/' || entry[0] == '\\' ||
+									  (entry[0] != '\0' && entry[1] == ':' &&
+									   (entry[2] == '\\' || entry[2] == '/')));
+
+				if (is_abs || !getcwd(cwd, sizeof(cwd)))
+					snprintf(buf, sizeof(buf), "%s/%s", entry, binary_name);
+				else
+					snprintf(buf, sizeof(buf), "%s/%s/%s", cwd, entry, binary_name);
+			}
+#else
+			{
+				char		cwd[MAXPGPATH];
+
+				if (*entry == '/' || !getcwd(cwd, sizeof(cwd)))
+					snprintf(buf, sizeof(buf), "%s/%s", entry, binary_name);
+				else
+					snprintf(buf, sizeof(buf), "%s/%s/%s", cwd, entry, binary_name);
 			}
 #endif
-			switch (ValidateBinary(buf))
+			vrc = ValidateBinary(buf);
+#ifdef _WIN32
+			if (vrc == -1)
+			{
+				size_t		blen = strlen(buf);
+
+				if ((blen < 4 || strcasecmp(buf + blen - 4, ".exe") != 0) &&
+					blen + 4 < sizeof(buf))
+				{
+					strcat(buf, ".exe");
+					vrc = ValidateBinary(buf);
+				}
+			}
+#endif
+			switch (vrc)
 			{
 				case 0: /* found ok */
-					strncpy(full_path, buf, MAXPGPATH);
+					snprintf(full_path, MAXPGPATH, "%s", buf);
 					if (DebugLvl)
 						fprintf(stderr, "FindExec: found \"%s\" using PATH\n",
 								full_path);
-					free(path);
+					os_free(path);
 					return 0;
 				case -1:		/* wasn't even a candidate, keep looking */
 					break;
 				case -2:		/* found but disqualified */
 					fprintf(stderr, "FindExec: could not read binary \"%s\"\n",
 							buf);
-					free(path);
+					os_free(path);
 					return -1;
 			}
 			if (!endp)			/* last one */
 				break;
 		}
-		free(path);
+		os_free(path);
 	}
 
 	fprintf(stderr, "FindExec: could not find a %s to execute...\n", binary_name);

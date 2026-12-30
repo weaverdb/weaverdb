@@ -54,10 +54,24 @@ ExpandDatabasePath(const char *dbpath)
 		return NULL;			/* ain't gonna fit nohow */
 
 	/* leading path delimiter? then already absolute path */
+#ifdef _WIN32
+	if (dbpath[0] == '/' || dbpath[0] == '\\' ||
+		(dbpath[0] != '\0' && dbpath[1] == ':' &&
+		 (dbpath[2] == '\\' || dbpath[2] == '/')))
+#else
 	if (*dbpath == SEP_CHAR)
+#endif
 	{
 #ifdef ALLOW_ABSOLUTE_DBPATHS
 		cp = strrchr(dbpath, SEP_CHAR);
+#ifdef _WIN32
+		{
+			const char *alt = strrchr(dbpath, '/');
+
+			if (alt && (!cp || alt > cp))
+				cp = alt;
+		}
+#endif
 		len = cp - dbpath;
 		strncpy(buf, dbpath, len);
 		snprintf(&buf[len], MAXPGPATH - len, "%cbase%c%s",
@@ -112,7 +126,8 @@ ExpandDatabasePath(const char *dbpath)
 			if (*cp == *cx)
 				return NULL;
 		/* don't allow access to parent dirs */
-		if (strncmp(cp, "/../", 4) == 0)
+		if (strncmp(cp, "/../", 4) == 0 || strncmp(cp, "\\..\\", 4) == 0 ||
+			strncmp(cp, "/..\\", 4) == 0 || strncmp(cp, "\\../", 4) == 0)
 			return NULL;
 	}
 

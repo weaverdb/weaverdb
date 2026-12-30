@@ -51,11 +51,15 @@ m_lock_stuck(slock_t *lock)
 void
 m_lock_sleep(int spin)
 {
+#ifdef _WIN32
+	weaver_win32_usleep((unsigned int) m_spincycle[spin % M_NSPINCYCLE]);
+#else
 	struct timeval delay;
 
 	delay.tv_sec = 0;
 	delay.tv_usec = m_spincycle[spin % M_NSPINCYCLE];
 	(void) select(0, NULL, NULL, NULL, &delay);
+#endif
 }
 
 

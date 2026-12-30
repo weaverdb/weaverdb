@@ -44,11 +44,11 @@ static void
 s_lock_stuck(volatile slock_t *lock, const char *file, const int line)
 {
 	fprintf(stderr,
-			"\nFATAL: s_lock(%08x) at %s:%d, stuck spinlock. Aborting.\n",
-			(unsigned int) lock, file, line);
+			"\nFATAL: s_lock(%" PRIxPTR ") at %s:%d, stuck spinlock. Aborting.\n",
+			(uintptr_t) lock, file, line);
 	fprintf(stdout,
-			"\nFATAL: s_lock(%08x) at %s:%d, stuck spinlock. Aborting.\n",
-			(unsigned int) lock, file, line);
+			"\nFATAL: s_lock(%" PRIxPTR ") at %s:%d, stuck spinlock. Aborting.\n",
+			(uintptr_t) lock, file, line);
 	abort();
 }
 
@@ -56,11 +56,15 @@ s_lock_stuck(volatile slock_t *lock, const char *file, const int line)
 void
 s_lock_sleep(unsigned spin)
 {
+#ifdef _WIN32
+	weaver_win32_usleep((unsigned int) s_spincycle[spin % S_NSPINCYCLE]);
+#else
 	struct timeval delay;
 
 	delay.tv_sec = 0;
 	delay.tv_usec = s_spincycle[spin % S_NSPINCYCLE];
 	(void) select(0, NULL, NULL, NULL, &delay);
+#endif
 }
 
 

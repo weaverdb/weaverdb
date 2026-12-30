@@ -54,6 +54,10 @@ typedef struct StandardChunkHeader
 #ifdef MEMORY_CONTEXT_CHECKING
 	/* when debugging memory usage, also store actual requested size */
 	Size		requested_size;
+#ifdef _WIN32
+	/* Keep 16-byte chunk alignment on Windows x64 (required by setjmp). */
+	Size		align_pad;
+#endif
 #endif
 } StandardChunkHeader;
 

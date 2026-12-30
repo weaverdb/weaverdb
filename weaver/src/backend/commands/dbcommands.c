@@ -150,6 +150,17 @@ createdb(const char *dbname, const char *dbpath, int encoding)
 	if (mkdir(loc, S_IRWXU) != 0)
 		elog(ERROR, "CREATE DATABASE: unable to create database directory '%s': %s", loc, strerror(errno));
 
+#ifdef _WIN32
+	snprintf(buf, sizeof(buf), "%s%cbase%ctemplate1",
+			 DataDir, SEP_CHAR, SEP_CHAR);
+	if (weaver_win32_copy_dir_files(buf, loc) != 0)
+	{
+		if (weaver_win32_remove_tree(loc) == 0)
+			elog(ERROR, "CREATE DATABASE: could not initialize database directory");
+		else
+			elog(ERROR, "CREATE DATABASE: Could not initialize database directory. Delete failed as well");
+	}
+#else
 	snprintf(buf, sizeof(buf), "cp %s%cbase%ctemplate1%c* '%s'",
 			 DataDir, SEP_CHAR, SEP_CHAR, SEP_CHAR, loc);
 	if (my_system(buf) != 0)
@@ -164,6 +175,7 @@ createdb(const char *dbname, const char *dbpath, int encoding)
 		else
 			elog(ERROR, "CREATE DATABASE: Could not initialize database directory. Delete failed as well");
 	}
+#endif
 }
 
 /*
@@ -474,9 +486,14 @@ dropdb(const char *dbname)
 	/*
 	 * Remove the database's subdirectory and everything in it.
 	 */
+#ifdef _WIN32
+	if (weaver_win32_remove_tree(path) != 0)
+		elog(NOTICE, "DROP DATABASE: The database directory '%s' could not be removed", path);
+#else
 	snprintf(buf, sizeof(buf), "rm -rf '%s'", path);
 	if (my_system(buf) != 0)
 		elog(NOTICE, "DROP DATABASE: The database directory '%s' could not be removed", path);
+#endif
 }
 
 

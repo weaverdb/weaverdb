@@ -731,7 +731,7 @@ checklockfile(void)
 
 	while (exclusive_lock < 0)
 	{
-		exclusive_lock = open(lock_name, (O_WRONLY | O_EXCL | O_CREAT), 0500);
+		exclusive_lock = open(lock_name, (O_WRONLY | O_EXCL | O_CREAT | O_BINARY), 0600);
 		if (exclusive_lock < 0)
 		{
 			saved = errno;

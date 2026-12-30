@@ -108,40 +108,40 @@ typedef char *caddr_t;
 #endif
 
 #ifndef SIGPIPE
-#define SIGPIPE 13
+#define SIGPIPE 35
 #endif
 #ifndef SIGQUIT
-#define SIGQUIT 3
+#define SIGQUIT 34
 #endif
 #ifndef SIGHUP
-#define SIGHUP 1
+#define SIGHUP 33
 #endif
 #ifndef SIGUSR1
-#define SIGUSR1 10
+#define SIGUSR1 37
 #endif
 #ifndef SIGUSR2
-#define SIGUSR2 12
+#define SIGUSR2 38
 #endif
 #ifndef SIGCHLD
-#define SIGCHLD 17
+#define SIGCHLD 39
 #endif
 #ifndef SIGALRM
-#define SIGALRM 14
+#define SIGALRM 36
 #endif
 #ifndef SIGSTOP
-#define SIGSTOP 23
+#define SIGSTOP 41
 #endif
 #ifndef SIGTTIN
-#define SIGTTIN 21
+#define SIGTTIN 42
 #endif
 #ifndef SIGTTOU
-#define SIGTTOU 22
+#define SIGTTOU 43
 #endif
 #ifndef SIGWINCH
-#define SIGWINCH 28
+#define SIGWINCH 44
 #endif
 #ifndef SIGCONT
-#define SIGCONT 18
+#define SIGCONT 40
 #endif
 #ifndef O_LARGEFILE
 #define O_LARGEFILE 0
@@ -193,9 +193,12 @@ uid_t		weaver_win32_geteuid(void);
 int			weaver_win32_setuid(uid_t uid);
 int			weaver_win32_mlock(const void *addr, size_t len);
 int			weaver_win32_munlock(const void *addr, size_t len);
-unsigned int weaver_win32_sleep(unsigned int seconds);
-int			weaver_win32_gettimeofday(struct timeval *tv, void *tz);
 long		weaver_win32_sysconf(int name);
+int			weaver_win32_rename(const char *oldpath, const char *newpath);
+void		weaver_win32_usleep(unsigned int usec);
+int			weaver_win32_get_created_java_vms(void **vmBuf, int bufLen, int *nVMs);
+int			weaver_win32_copy_dir_files(const char *src_dir, const char *dst_dir);
+int			weaver_win32_remove_tree(const char *path);
 
 #ifndef _SC_OPEN_MAX
 #define _SC_OPEN_MAX 4
@@ -207,9 +210,14 @@ long		weaver_win32_sysconf(int name);
 #define sysconf(name) weaver_win32_sysconf(name)
 #endif
 
+#include <direct.h>
+#include <io.h>
 /* MinGW mkdir() takes only a path; POSIX callers pass a mode. */
 #define mkdir(path, ...) _mkdir(path)
 
+#ifndef rename
+#define rename(oldpath, newpath) weaver_win32_rename((oldpath), (newpath))
+#endif
 
 #ifndef fsync
 #define fsync(fd) weaver_win32_fsync(fd)

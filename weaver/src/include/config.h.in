@@ -452,6 +452,8 @@ int  gethostname(char *name, int namelen);
 #   endif
 #   include <arpa/inet.h>
 #  endif
+# else
+struct in_addr;
 # endif
 extern int  inet_aton(const char *cp, struct in_addr * addr);
 #endif
@@ -478,18 +480,18 @@ extern int  inet_aton(const char *cp, struct in_addr * addr);
  * that case.
  */
 #ifndef HAVE_SIGSETJMP
-# define sigjmp_buf jmp_buf
-# define sigsetjmp(x,y)	setjmp(x)
-# define siglongjmp longjmp
+# ifndef sigsetjmp
+#  define sigjmp_buf jmp_buf
+#  define sigsetjmp(x,y)	setjmp(x)
+#  define siglongjmp longjmp
+# endif
 #endif
 
 /* Set to 1 if you have sysconf() */
 #define HAVE_SYSCONF 1
 
 /* Set to 1 if you have getrusage() */
-#ifndef _WIN32
 #define HAVE_GETRUSAGE 1
-#endif
 
 /* Set to 1 if you have waitpid() */
 #define HAVE_WAITPID 1

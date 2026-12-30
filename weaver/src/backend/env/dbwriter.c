@@ -1129,6 +1129,7 @@ void CommitDBBufferWrites(TransactionId xid, int setstate) {
     cart = GetCurrentWriteGroup(true);
     
     if (cart->currstate == RUNNING) {
+        UnlockWriteGroup(cart);
         elog(FATAL, "[DBWriter]commit in running state");
     }
     

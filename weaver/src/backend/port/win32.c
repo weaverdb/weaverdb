@@ -36,15 +36,29 @@
 
 /*
  * CRT open()/fopen() default to text mode on Windows, which would
- * translate CRLF and treat 0x1A as EOF in heap/WAL files.
+ * translate CRLF and treat 0x1A as EOF in heap/WAL files. Also raise the
+ * CRT stdio descriptor limit to match _SC_OPEN_MAX (default is only 512).
  */
+static void
+win32_set_stream_binary(FILE *stream)
+{
+	int			fd;
+
+	if (stream == NULL)
+		return;
+	fd = _fileno(stream);
+	if (fd >= 0 && _get_osfhandle(fd) != (intptr_t) INVALID_HANDLE_VALUE)
+		_setmode(fd, _O_BINARY);
+}
+
 static void
 win32_set_binary_mode(void)
 {
 	_fmode = _O_BINARY;
-	_setmode(_fileno(stdin), _O_BINARY);
-	_setmode(_fileno(stdout), _O_BINARY);
-	_setmode(_fileno(stderr), _O_BINARY);
+	_setmaxstdio(2048);
+	win32_set_stream_binary(stdin);
+	win32_set_stream_binary(stdout);
+	win32_set_stream_binary(stderr);
 }
 
 #ifdef __GNUC__
@@ -56,17 +70,20 @@ win32_binary_ctor(void)
 }
 #endif
 
+static INIT_ONCE win32_user_once = INIT_ONCE_STATIC_INIT;
 static struct passwd win32_passwd;
+static struct passwd win32_anon_passwd;
 static char win32_username[256];
 static char win32_homedir[MAX_PATH];
 
-static void
-win32_fill_user(void)
+static BOOL CALLBACK
+win32_fill_user_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
 	DWORD		n = sizeof(win32_username);
 
-	if (win32_username[0] != '\0')
-		return;
+	(void) once;
+	(void) param;
+	(void) ctx;
 
 	if (!GetUserNameA(win32_username, &n) || win32_username[0] == '\0')
 	{
@@ -88,6 +105,20 @@ win32_fill_user(void)
 	win32_passwd.pw_gecos = win32_username;
 	win32_passwd.pw_dir = win32_homedir;
 	win32_passwd.pw_shell = "";
+
+	win32_anon_passwd = win32_passwd;
+	win32_anon_passwd.pw_name = "anonymous";
+	win32_anon_passwd.pw_gecos = "anonymous";
+	win32_anon_passwd.pw_uid = 0;
+	win32_anon_passwd.pw_gid = 0;
+
+	return TRUE;
+}
+
+static void
+win32_fill_user(void)
+{
+	InitOnceExecuteOnce(&win32_user_once, win32_fill_user_once, NULL, NULL);
 }
 
 int
@@ -118,6 +149,7 @@ int
 weaver_win32_kill(pid_t pid, int sig)
 {
 	HANDLE		process;
+	DWORD		access;
 
 	if (pid <= 0)
 	{
@@ -125,26 +157,40 @@ weaver_win32_kill(pid_t pid, int sig)
 		return -1;
 	}
 
-	process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
-						  FALSE, (DWORD) pid);
+	if (sig == 0)
+	{
+		DWORD		wait_res;
+
+		access = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+		process = OpenProcess(access, FALSE, (DWORD) pid);
+		if (process == NULL)
+		{
+			errno = (GetLastError() == ERROR_ACCESS_DENIED) ? EPERM : ESRCH;
+			return -1;
+		}
+		wait_res = WaitForSingleObject(process, 0);
+		CloseHandle(process);
+		if (wait_res == WAIT_TIMEOUT)
+			return 0;
+		errno = ESRCH;
+		return -1;
+	}
+
+	/*
+	 * Non-terminating POSIX signals (SIGHUP, SIGUSR1, SIGUSR2, etc.) cannot
+	 * be delivered via TerminateProcess. Only hard-terminate for fatal signals.
+	 */
+	if (sig != SIGTERM && sig != SIGINT && sig != SIGQUIT && sig != 9)
+	{
+		errno = ENOSYS;
+		return -1;
+	}
+
+	process = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD) pid);
 	if (process == NULL)
 	{
 		errno = (GetLastError() == ERROR_ACCESS_DENIED) ? EPERM : ESRCH;
 		return -1;
-	}
-
-	if (sig == 0)
-	{
-		DWORD		code = 0;
-
-		if (!GetExitCodeProcess(process, &code) || code != STILL_ACTIVE)
-		{
-			CloseHandle(process);
-			errno = ESRCH;
-			return -1;
-		}
-		CloseHandle(process);
-		return 0;
 	}
 
 	if (!TerminateProcess(process, 1))
@@ -207,25 +253,158 @@ weaver_win32_munlock(const void *addr, size_t len)
 }
 
 int
-weaver_win32_gettimeofday(struct timeval *tv, void *tz)
+weaver_win32_rename(const char *oldpath, const char *newpath)
 {
-	FILETIME	ft;
-	ULARGE_INTEGER uli;
+	if (MoveFileExA(oldpath, newpath,
+					MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
+		return 0;
 
-	(void) tz;
-	if (tv == NULL)
+	switch (GetLastError())
 	{
-		errno = EFAULT;
+		case ERROR_FILE_NOT_FOUND:
+		case ERROR_PATH_NOT_FOUND:
+			errno = ENOENT;
+			break;
+		case ERROR_ALREADY_EXISTS:
+		case ERROR_FILE_EXISTS:
+			errno = EEXIST;
+			break;
+		case ERROR_ACCESS_DENIED:
+		case ERROR_SHARING_VIOLATION:
+		case ERROR_LOCK_VIOLATION:
+			errno = EACCES;
+			break;
+		default:
+			errno = EIO;
+			break;
+	}
+	return -1;
+}
+
+void
+weaver_win32_usleep(unsigned int usec)
+{
+	if (usec == 0)
+		SwitchToThread();
+	else
+		Sleep((DWORD) ((usec + 999U) / 1000U));
+}
+
+int
+weaver_win32_get_created_java_vms(void **vmBuf, int bufLen, int *nVMs)
+{
+	typedef int (__stdcall *GetCreatedJavaVMsFn) (void **, int, int *);
+	HMODULE		hJvm;
+	GetCreatedJavaVMsFn fn;
+
+	hJvm = GetModuleHandleA("jvm.dll");
+	if (hJvm == NULL)
+		return -1;
+	fn = (GetCreatedJavaVMsFn) (uintptr_t) GetProcAddress(hJvm, "JNI_GetCreatedJavaVMs");
+	if (fn == NULL)
+		return -1;
+	return fn(vmBuf, bufLen, nVMs);
+}
+
+int
+weaver_win32_copy_dir_files(const char *src_dir, const char *dst_dir)
+{
+	char		pattern[MAX_PATH * 2];
+	WIN32_FIND_DATAA fd;
+	HANDLE		hFind;
+
+	snprintf(pattern, sizeof(pattern), "%s\\*", src_dir);
+	hFind = FindFirstFileA(pattern, &fd);
+	if (hFind == INVALID_HANDLE_VALUE)
+	{
+		errno = ENOENT;
 		return -1;
 	}
-	GetSystemTimeAsFileTime(&ft);
-	uli.LowPart = ft.dwLowDateTime;
-	uli.HighPart = ft.dwHighDateTime;
-	/* FILETIME is 100ns ticks since 1601-01-01. */
-	uli.QuadPart -= 116444736000000000ULL;
-	tv->tv_sec = (long) (uli.QuadPart / 10000000ULL);
-	tv->tv_usec = (long) ((uli.QuadPart / 10ULL) % 1000000ULL);
+
+	do
+	{
+		char		src_path[MAX_PATH * 2];
+		char		dst_path[MAX_PATH * 2];
+
+		if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
+			continue;
+
+		snprintf(src_path, sizeof(src_path), "%s\\%s", src_dir, fd.cFileName);
+		snprintf(dst_path, sizeof(dst_path), "%s\\%s", dst_dir, fd.cFileName);
+
+		if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		{
+			if (!CreateDirectoryA(dst_path, NULL) &&
+				GetLastError() != ERROR_ALREADY_EXISTS)
+			{
+				FindClose(hFind);
+				errno = EIO;
+				return -1;
+			}
+			if (weaver_win32_copy_dir_files(src_path, dst_path) != 0)
+			{
+				FindClose(hFind);
+				return -1;
+			}
+		}
+		else
+		{
+			if (!CopyFileA(src_path, dst_path, FALSE))
+			{
+				FindClose(hFind);
+				errno = EIO;
+				return -1;
+			}
+		}
+	} while (FindNextFileA(hFind, &fd));
+
+	FindClose(hFind);
 	return 0;
+}
+
+int
+weaver_win32_remove_tree(const char *path)
+{
+	DWORD		attrs;
+	char		pattern[MAX_PATH * 2];
+	WIN32_FIND_DATAA fd;
+	HANDLE		hFind;
+
+	attrs = GetFileAttributesA(path);
+	if (attrs == INVALID_FILE_ATTRIBUTES)
+		return 0;
+
+	if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
+	{
+		if (attrs & FILE_ATTRIBUTE_READONLY)
+			SetFileAttributesA(path, attrs & ~FILE_ATTRIBUTE_READONLY);
+		return DeleteFileA(path) ? 0 : -1;
+	}
+
+	snprintf(pattern, sizeof(pattern), "%s\\*", path);
+	hFind = FindFirstFileA(pattern, &fd);
+	if (hFind != INVALID_HANDLE_VALUE)
+	{
+		do
+		{
+			char		child[MAX_PATH * 2];
+
+			if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
+				continue;
+
+			snprintf(child, sizeof(child), "%s\\%s", path, fd.cFileName);
+			if (weaver_win32_remove_tree(child) != 0)
+			{
+				FindClose(hFind);
+				return -1;
+			}
+		} while (FindNextFileA(hFind, &fd));
+		FindClose(hFind);
+	}
+
+	if (attrs & FILE_ATTRIBUTE_READONLY)
+		SetFileAttributesA(path, attrs & ~FILE_ATTRIBUTE_READONLY);
+	return RemoveDirectoryA(path) ? 0 : -1;
 }
 
 struct passwd *
@@ -240,10 +419,13 @@ struct passwd *
 getpwnam(const char *name)
 {
 	win32_fill_user();
-	if (name != NULL && strcmp(name, win32_username) != 0 &&
-		strcmp(name, "anonymous") != 0)
+	if (name == NULL)
 		return NULL;
-	return &win32_passwd;
+	if (strcmp(name, "anonymous") == 0)
+		return &win32_anon_passwd;
+	if (strcmp(name, win32_username) == 0)
+		return &win32_passwd;
+	return NULL;
 }
 
 struct group *
@@ -263,19 +445,32 @@ getgrnam(const char *name)
 void *
 mmap(void *addr, size_t len, int prot, int flags, int fd, int64_t off)
 {
+	void	   *ptr;
+
 	(void) addr;
 	(void) prot;
 	(void) flags;
 	(void) fd;
 	(void) off;
-	return VirtualAlloc(NULL, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	ptr = VirtualAlloc(NULL, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	if (ptr == NULL)
+	{
+		errno = ENOMEM;
+		return MAP_FAILED;
+	}
+	return ptr;
 }
 
 int
 munmap(void *addr, size_t len)
 {
 	(void) len;
-	return VirtualFree(addr, 0, MEM_RELEASE) ? 0 : -1;
+	if (!VirtualFree(addr, 0, MEM_RELEASE))
+	{
+		errno = EINVAL;
+		return -1;
+	}
+	return 0;
 }
 
 pid_t
@@ -301,11 +496,13 @@ getrusage(int who, struct rusage *usage)
 int
 getrlimit(int resource, struct rlimit *rlp)
 {
+	int			max_fd = _getmaxstdio();
+
 	(void) resource;
 	if (rlp)
 	{
-		rlp->rlim_cur = 2048;
-		rlp->rlim_max = 2048;
+		rlp->rlim_cur = (unsigned long) (max_fd > 0 ? max_fd : 512);
+		rlp->rlim_max = (unsigned long) (max_fd > 0 ? max_fd : 512);
 	}
 	return 0;
 }
@@ -316,7 +513,11 @@ weaver_win32_sysconf(int name)
 	SYSTEM_INFO info;
 
 	if (name == _SC_OPEN_MAX)
-		return 2048;
+	{
+		int			max_fd = _getmaxstdio();
+
+		return max_fd > 0 ? (long) max_fd : 512;
+	}
 	if (name == _SC_NPROCESSORS_ONLN)
 	{
 		GetSystemInfo(&info);
@@ -331,7 +532,8 @@ times(struct tms *buf)
 {
 	if (buf)
 		memset(buf, 0, sizeof(*buf));
-	return (clock_t) GetTickCount();
+	/* CLK_TCK is 100 (10ms per tick); GetTickCount64() is milliseconds. */
+	return (clock_t) (GetTickCount64() / 10ULL);
 }
 
 int
@@ -346,7 +548,7 @@ int
 sigfillset(sigset_t *set)
 {
 	if (set)
-		*set = ~0u;
+		*set = ~(sigset_t) 0;
 	return 0;
 }
 
@@ -368,21 +570,65 @@ sigprocmask(int how, const sigset_t *set, sigset_t *oldset)
 	return 0;
 }
 
+static int
+win32_is_crt_signal(int signum)
+{
+	switch (signum)
+	{
+		case SIGINT:
+		case SIGILL:
+		case SIGFPE:
+		case SIGSEGV:
+		case SIGTERM:
+		case SIGBREAK:
+		case SIGABRT:
+			return 1;
+		default:
+			return 0;
+	}
+}
+
+static void (*win32_sig_handlers[64]) (int);
+
 int
 sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
 {
-	void		(*prev) (int);
+	void		(*prev) (int) = SIG_DFL;
 
-	if (act == NULL)
-		return 0;
-	prev = signal(signum, act->sa_handler);
+	if (signum < 0 || signum >= 64)
+	{
+		errno = EINVAL;
+		return -1;
+	}
+
+	if (win32_is_crt_signal(signum))
+	{
+		if (act != NULL)
+		{
+			prev = signal(signum, act->sa_handler);
+			if (prev == SIG_ERR)
+				return -1;
+			win32_sig_handlers[signum] = act->sa_handler;
+		}
+		else
+		{
+			prev = win32_sig_handlers[signum] ? win32_sig_handlers[signum] : SIG_DFL;
+		}
+	}
+	else
+	{
+		prev = win32_sig_handlers[signum] ? win32_sig_handlers[signum] : SIG_DFL;
+		if (act != NULL)
+			win32_sig_handlers[signum] = act->sa_handler;
+	}
+
 	if (oldact)
 	{
 		oldact->sa_handler = prev;
 		oldact->sa_mask = 0;
 		oldact->sa_flags = 0;
 	}
-	return prev == SIG_ERR ? -1 : 0;
+	return 0;
 }
 
 char *
@@ -432,41 +678,58 @@ stpcpy(char *dst, const char *src)
 struct tm *
 localtime_r(const time_t *timep, struct tm *result)
 {
-	struct tm  *tmp = localtime(timep);
-
-	if (tmp == NULL || result == NULL)
+	if (timep == NULL || result == NULL)
 		return NULL;
-	*result = *tmp;
-	return result;
+	return localtime_s(result, timep) == 0 ? result : NULL;
 }
 
 struct tm *
 gmtime_r(const time_t *timep, struct tm *result)
 {
-	struct tm  *tmp = gmtime(timep);
-
-	if (tmp == NULL || result == NULL)
+	if (timep == NULL || result == NULL)
 		return NULL;
-	*result = *tmp;
-	return result;
+	return gmtime_s(result, timep) == 0 ? result : NULL;
+}
+
+/*
+ * POSIX 48-bit LCG (X_{n+1} = (0x5DEECE66D * X_n + 0xB) mod 2^48).
+ * Windows CRT rand() only has 15-bit RAND_MAX (32767), whereas callers
+ * (pgvector HNSW/IVFFlat, ANALYZE, GEQO, nbtree) scale by MAX_RANDOM_VALUE
+ * (0x7fffffff).
+ */
+static pthread_mutex_t win32_rand_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t win32_rand_state = 0x1234ABCD330EULL;
+
+static uint64_t
+win32_rand48_next(void)
+{
+	uint64_t	next;
+
+	pthread_mutex_lock(&win32_rand_lock);
+	win32_rand_state = (win32_rand_state * 0x5DEECE66DULL + 0xBULL) & ((1ULL << 48) - 1ULL);
+	next = win32_rand_state;
+	pthread_mutex_unlock(&win32_rand_lock);
+	return next;
 }
 
 void
 srand48(long seed)
 {
-	srand((unsigned int) seed);
+	pthread_mutex_lock(&win32_rand_lock);
+	win32_rand_state = (((uint64_t) (uint32_t) seed) << 16) | 0x330EULL;
+	pthread_mutex_unlock(&win32_rand_lock);
 }
 
 long
 lrand48(void)
 {
-	return (long) (rand() & 0x7fffffff);
+	return (long) ((win32_rand48_next() >> 17) & 0x7FFFFFFFULL);
 }
 
 double
 drand48(void)
 {
-	return (double) rand() / ((double) RAND_MAX + 1.0);
+	return (double) win32_rand48_next() / (double) (1ULL << 48);
 }
 
 long

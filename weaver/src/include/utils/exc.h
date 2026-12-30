@@ -40,7 +40,13 @@ typedef char *ExcData;
 typedef struct ExcFrame
 {
 	struct ExcFrame *link;
+#if defined(_WIN32) && defined(_MSC_VER)
+	__declspec(align(16)) ExcContext context;
+#elif defined(_WIN32)
+	ExcContext	context __attribute__((aligned(16)));
+#else
 	ExcContext	context;
+#endif
 	ExcId		id;
 	ExcDetail	detail;
 	ExcData		data;

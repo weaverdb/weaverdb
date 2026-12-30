@@ -364,13 +364,21 @@ DoCopy(char *relname, bool binary, bool oids, bool from, bool pipe,
 		{
 			mode_t		oumask; /* Pre-existing umask value */
 
+#ifdef _WIN32
+			if (!(filename[0] == '/' || filename[0] == '\\' ||
+				  (filename[0] != '\0' && filename[1] == ':' &&
+				   (filename[2] == '\\' || filename[2] == '/'))))
+				elog(ERROR, "Relative path not allowed for server side"
+					 " COPY command.");
+#else
 			if (*filename != '/')
 				elog(ERROR, "Relative path not allowed for server side"
 					 " COPY command.");
+#endif
 
 			oumask = umask((mode_t) 022);
 
-#ifndef __CYGWIN32__
+#if !defined(__CYGWIN32__) && !defined(_WIN32)
 			fp = AllocateFile(filename, "w");
 #else
 			fp = AllocateFile(filename, "wb");

@@ -179,6 +179,10 @@ typedef struct AllocChunkData
 	/* when debugging memory usage, also store actual requested size */
 	/* this is zero in a free chunk */
 	Size		requested_size;
+#ifdef _WIN32
+	/* Keep 16-byte chunk alignment on Windows x64 (required by setjmp). */
+	Size		align_pad;
+#endif
 #endif
 } AllocChunkData;
 

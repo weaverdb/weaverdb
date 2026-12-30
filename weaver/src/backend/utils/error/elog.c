@@ -519,7 +519,7 @@ InitializeElog(const char* logfile, bool debug, bool redirecterr) {
 	 */
 	fd = fileno(stderr);
 #ifdef _WIN32
-	if (fd < 0)
+	if (fd < 0 || _get_osfhandle(fd) == (intptr_t) -1)
 #else
 	if (fcntl(fd, F_GETFD, 0) < 0)
 #endif
