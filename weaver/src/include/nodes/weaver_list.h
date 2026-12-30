@@ -45,7 +45,7 @@ typedef struct Value
 	NodeTag		type;			/* tag appropriately (eg. T_String) */
 	union ValUnion
 	{
-		long		ival;		/* machine integer */
+		intptr_t	ival;		/* machine integer */
 		char	   *str;		/* string */
 	}			val;
 } Value;
@@ -65,7 +65,7 @@ typedef struct List
 	union
 	{
 		void	   *ptr_value;
-		long	    int_value;
+		intptr_t    int_value;
 	}			elem;
 	struct List *next;
 } List;
@@ -103,21 +103,21 @@ typedef struct List
 PG_EXTERN long	length(List *list);
 PG_EXTERN List *nconc(List *list1, List *list2);
 PG_EXTERN List *lcons(void *datum, List *list);
-PG_EXTERN List *lconsi(long datum, List *list);
+PG_EXTERN List *lconsi(intptr_t datum, List *list);
 PG_EXTERN bool member(void *datum, List *list);
-PG_EXTERN bool intMember(long datum, List *list);
-PG_EXTERN Value *makeInteger(long i);
+PG_EXTERN bool intMember(intptr_t datum, List *list);
+PG_EXTERN Value *makeInteger(intptr_t i);
 PG_EXTERN Value *makeFloat(char *numericStr);
 PG_EXTERN Value *makeString(char *str);
 PG_EXTERN List *makeList(void *elem,...);
 PG_EXTERN List *lappend(List *list, void *datum);
-PG_EXTERN List *lappendi(List *list, long datum);
+PG_EXTERN List *lappendi(List *list, intptr_t datum);
 PG_EXTERN List *lremove(void *elem, List *list);
 PG_EXTERN List *LispRemove(void *elem, List *list);
 PG_EXTERN List *ltruncate(long n, List *list);
 
 PG_EXTERN void *nth(long n, List *l);
-PG_EXTERN long	nthi(long n, List *l);
+PG_EXTERN intptr_t nthi(long n, List *l);
 PG_EXTERN void set_nth(List *l, long n, void *elem);
 
 PG_EXTERN List *set_difference(List *list1, List *list2);

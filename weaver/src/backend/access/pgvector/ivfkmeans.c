@@ -151,9 +151,9 @@ RandomCenters(Relation index, VectorArray centers, const IvfflatTypeInfo * typeI
 static void
 ShowMemoryUsage(MemoryContext context, Size estimatedSize)
 {
-	elog(INFO, "total memory: %zu MB",
-		 MemoryContextMemAllocated(context, true) / (1024 * 1024));
-	elog(INFO, "estimated memory: %zu MB", estimatedSize / (1024 * 1024));
+	elog(INFO, "total memory: %" PRIu64 " MB",
+		 (uint64_t) (MemoryContextMemAllocated(context, true) / (1024 * 1024)));
+	elog(INFO, "estimated memory: %" PRIu64 " MB", (uint64_t) (estimatedSize / (1024 * 1024)));
 }
 #endif
 

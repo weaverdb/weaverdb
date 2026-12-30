@@ -216,7 +216,7 @@ GetScanItems(IndexScanDesc scan, Datum value)
 	tuplesort_performsort(so->sortstate);
 
 #if defined(IVFFLAT_MEMORY)
-	elog(INFO, "memory: %zu MB", MemoryContextMemAllocated(CurrentMemoryContext, true) / (1024 * 1024));
+	elog(INFO, "memory: %" PRIu64 " MB", (uint64_t) (MemoryContextMemAllocated(CurrentMemoryContext, true) / (1024 * 1024)));
 #endif
 }
 

@@ -322,7 +322,7 @@ static void
 FlushPages(HnswBuildState * buildstate)
 {
 #ifdef HNSW_MEMORY
-	elog(INFO, "memory: %zu MB", buildstate->graph->memoryUsed / (1024 * 1024));
+	elog(INFO, "memory: %" PRIu64 " MB", (uint64_t) (buildstate->graph->memoryUsed / (1024 * 1024)));
 #endif
 
 	CreateMetaPage(buildstate);

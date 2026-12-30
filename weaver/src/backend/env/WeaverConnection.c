@@ -1303,7 +1303,7 @@ int64_t
 WGetTransactionId(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
-    long xid = -1;
+    int64_t xid = -1;
 
     if (CheckThreadContext(connection)) {
         return GETERROR(connection);
@@ -1314,7 +1314,7 @@ WGetTransactionId(OpaqueWConn conn) {
         elog(ERROR, "Query Cancelled");
     }
 
-    xid = GetCurrentTransactionId();
+    xid = (int64_t) GetCurrentTransactionId();
 
     RELEASE(connection, false);
 
@@ -1325,7 +1325,7 @@ int64_t
 WGetCommandId(OpaqueWConn conn) {
     WConn connection = SETUP(conn);
     long err = 0;
-    long cid = -1;
+    int64_t cid = -1;
 
     if (CheckThreadContext(connection)) {
         return GETERROR(connection);
@@ -1336,7 +1336,7 @@ WGetCommandId(OpaqueWConn conn) {
         elog(ERROR, "Query Cancelled");
     }
 
-    cid = GetCurrentCommandId();
+    cid = (int64_t) GetCurrentCommandId();
 
     RELEASE(connection, false);
 
@@ -1466,7 +1466,7 @@ WCheckMemory(OpaqueWConn conn) {
     int err;
 
     READY(connection, err, false);
-    fprintf(stdout, "memory of connection: %zd\n", MemoryContextStats(conn->memory));
+    fprintf(stdout, "memory of connection: %" PRIu64 "\n", (uint64_t) MemoryContextStats(conn->memory));
    
     RELEASE(connection, false);
 }
@@ -1683,7 +1683,7 @@ WResetQuery(WConn connection,bool err) {
     connection->inselect = NULL;
     MemoryContextSwitchTo(MemoryContextGetEnv()->QueryContext);
 #ifdef MEMORY_STATS
-    fprintf(stderr, "memory at query: %ld\n", MemoryContextStats(MemoryContextGetEnv()->QueryContext));
+    fprintf(stderr, "memory at query: %" PRIu64 "\n", (uint64_t) MemoryContextStats(MemoryContextGetEnv()->QueryContext));
 #endif
     MemoryContextResetAndDeleteChildren(MemoryContextGetEnv()->QueryContext);
 }
@@ -1703,7 +1703,7 @@ WResetExecutor(PreparedPlan * plan) {
 
     if ( plan->exec_cxt != NULL ) {
 #ifdef MEMORY_STATS
-        fprintf(stderr, "memory at exec: %ld\n", MemoryContextStats(plan->exec_cxt));
+        fprintf(stderr, "memory at exec: %" PRIu64 "\n", (uint64_t) MemoryContextStats(plan->exec_cxt));
 #endif
         MemoryContextResetAndDeleteChildren(plan->exec_cxt);
     } else {

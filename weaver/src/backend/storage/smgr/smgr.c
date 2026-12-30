@@ -42,7 +42,7 @@ typedef struct f_smgr {
             char *buffer);
     int (*smgr_markdirty) (SmgrInfo info, BlockNumber blkno);
     int (*smgr_nblocks) (SmgrInfo info);
-    int (*smgr_truncate) (SmgrInfo info, long nblocks);
+    int (*smgr_truncate) (SmgrInfo info, int64_t nblocks);
     int (*smgr_sync) (SmgrInfo info);
     int (*smgr_commit) (void); /* may be NULL */
     int (*smgr_abort) (void); /* may be NULL */
@@ -195,7 +195,7 @@ smgrunlink(SmgrInfo info) {
  *		Returns SM_SUCCESS on success; aborts the current transaction on
  *		failure.
  */
-long
+int64_t
 smgrextend(SmgrInfo info, char *buffer, int count) {
     int status = (*(smgrsw[info->which].smgr_extend)) (info, buffer, count);
 
@@ -298,10 +298,10 @@ smgrread(SmgrInfo info, BlockNumber blocknum, char *buffer) {
          */
         if (status == SM_FAIL_EOF) {
             (void) (*(smgrsw[info->which].smgr_nblocks)) (info);
-            if (info->nblocks == (long) blocknum) {
+            if (info->nblocks == (int64_t) blocknum) {
                 status = SM_SUCCESS;
             } else {
-                elog(DEBUG, "cannot read block %" PRIu64 " of %s-%s code: %d.  The requested block is beyond the end %ld",
+                elog(DEBUG, "cannot read block %" PRIu64 " of %s-%s code: %d.  The requested block is beyond the end %" PRId64,
                         blocknum, NameStr(info->relname), NameStr(info->dbname), status, info->nblocks);
                 status = SM_FAIL;
             }
@@ -387,7 +387,7 @@ smgrmarkdirty(SmgrInfo info, BlockNumber blkno) {
  *		Returns the number of blocks on success, aborts the current
  *		transaction on failure.
  */
-long
+int64_t
 smgrnblocks(SmgrInfo info) {
     if (((*(smgrsw[info->which].smgr_nblocks)) (info)) != SM_SUCCESS)
         elog(WARN, "cannot count blocks for %s-%s",
@@ -404,14 +404,14 @@ smgrnblocks(SmgrInfo info) {
  *		Returns the number of blocks on success, aborts the current
  *		transaction on failure.
  */
-long
-smgrtruncate(SmgrInfo info, long nblocks) {
-    long newblks;
+int64_t
+smgrtruncate(SmgrInfo info, int64_t nblocks) {
+    int64_t newblks;
 
     newblks = nblocks;
     if (smgrsw[info->which].smgr_truncate) {
         if ((newblks = (*(smgrsw[info->which].smgr_truncate)) (info, nblocks)) != SM_SUCCESS)
-            elog(WARN, "cannot truncate %s-%s to %ld blocks",
+            elog(WARN, "cannot truncate %s-%s to %" PRId64 " blocks",
                 NameStr(info->relname), NameStr(info->dbname), nblocks);
     }
 

@@ -65,7 +65,7 @@ makeList(void *elem,...)
  *	makeInteger
  */
 Value *
-makeInteger(long i)
+makeInteger(intptr_t i)
 {
 	Value	   *v = makeNode(Value);
 
@@ -125,7 +125,7 @@ lcons(void *obj, List *list)
  *	Same as lcons, but for integer data
  */
 List *
-lconsi(long datum, List *list)
+lconsi(intptr_t datum, List *list)
 {
 	List	   *l = makeNode(List);
 
@@ -153,7 +153,7 @@ lappend(List *list, void *obj)
  *	Same as lappend, but for integers
  */
 List *
-lappendi(List *list, long datum)
+lappendi(List *list, intptr_t datum)
 {
 	return nconc(list, lconsi(datum, NIL));
 }
@@ -207,7 +207,7 @@ nth(long n, List *l)
  *
  *	Same as nthi, but for integers
  */
-long
+intptr_t
 nthi(long n, List *l)
 {
 	/* XXX assume list is long enough */
@@ -355,7 +355,7 @@ member(void *l1, List *l2)
 }
 
 bool
-intMember(long l1, List *l2)
+intMember(intptr_t l1, List *l2)
 {
 	List	   *i;
 
@@ -508,7 +508,7 @@ nonoverlap_setsi(List *list1, List *list2)
 
 	foreach(x, list1)
 	{
-		long			e = lfirsti(x);
+		intptr_t	e = lfirsti(x);
 
 		if (intMember(e, list2))
 			return false;
@@ -526,7 +526,7 @@ is_subseti(List *list1, List *list2)
 
 	foreach(x, list1)
 	{
-		long			e = lfirsti(x);
+		intptr_t	e = lfirsti(x);
 
 		if (!intMember(e, list2))
 			return false;

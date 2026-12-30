@@ -56,7 +56,7 @@ tidin(const char *str)
 		return NULL;
 	}
 
-	blockNumber = (BlockNumber) atoi(coord[0]);
+	blockNumber = (BlockNumber) strtoull(coord[0], NULL, 10);
 	offsetNumber = (OffsetNumber) atoi(coord[1]);
 
 	result = (ItemPointer) palloc(sizeof(ItemPointerData));
@@ -80,7 +80,7 @@ tidout(ItemPointer itemPtr)
 
 	if (!itemPtr || !ItemPointerIsValid(itemPtr))
 	{
-		str = palloc(strlen(invalidTid));
+		str = palloc(strlen(invalidTid) + 1);
 		strcpy(str, invalidTid);
 		return str;
 	}

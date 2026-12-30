@@ -144,7 +144,7 @@ typedef struct ControlFileData
 	 * compatible with the current backend
 	 */
 	uint32		blcksz;			/* block size for this DB */
-	unsigned long		relseg_size;	/* blocks per segment of large relation */
+	uint64_t	relseg_size;	/* blocks per segment of large relation */
 	uint32		catalog_version_no;		/* internal version number */
 
 	/*
@@ -1584,11 +1584,17 @@ CreateCheckPoint(bool shutdown)
 	/* Get REDO record ptr */
 	while (TAS(&(XLogCtl->insert_lck)))
 	{
-		struct timeval delay = {0, 5000};
-
 		if (shutdown)
 			elog(STOP, "XLog insert lock is busy while data base is shutting down");
-		(void) select(0, NULL, NULL, NULL, &delay);
+#ifdef _WIN32
+		weaver_win32_usleep(5000);
+#else
+		{
+			struct timeval delay = {0, 5000};
+
+			(void) select(0, NULL, NULL, NULL, &delay);
+		}
+#endif
 	}
 	freespace = ((char *) Insert->currpage) + BLCKSZ - Insert->currpos;
 	if (freespace < SizeOfXLogRecord)

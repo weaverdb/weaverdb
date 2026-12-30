@@ -2291,7 +2291,7 @@ vac_update_relstats(Oid relid, BlockNumber num_pages, TupleCount num_tuples,
 
 	/* overwrite the existing statistics in the tuple */
 	pgcform = (Form_weaver_class) GETSTRUCT(&rtup);
-	pgcform->relpages = (long) num_pages;
+	pgcform->relpages = (int64) num_pages;
 	pgcform->reltuples = num_tuples;
 	pgcform->relhasindex = hasindex;
 

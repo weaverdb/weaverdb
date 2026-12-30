@@ -291,7 +291,7 @@ boot_type_thing:
 		;
 
 optoideq:
-			OBJ_ID EQUALS boot_ident { $$ = atol(LexIDStr($3));				}
+			OBJ_ID EQUALS boot_ident { $$ = (Oid) strtoull(LexIDStr($3), NULL, 10); }
 		|						{ extern Oid newoid(); $$ = newoid();	}
 		;
 

@@ -41,8 +41,8 @@
 
 static File     log_file = -1;
 
-static long     log_count;
-static long     log_pos;
+static int64_t  log_count;
+static int64_t  log_pos;
 
 #define HEADER_MAGIC  0xCAFE08072006BABE
 #define SEGMENT_MAGIC  0xABCDEF0123456789
@@ -54,12 +54,12 @@ static long     log_pos;
 #define SHADOWLOG_KEEP		3
 
 typedef struct shadowlogfile {
-    long        seq;
+    int64_t     seq;
     char        path[MAXPGPATH];
 } ShadowLogFile;
 
 static char     log_directory[MAXPGPATH];
-static long     log_file_seq = 0;
+static int64_t  log_file_seq = 0;
 
 #ifdef MACOSX
 #define O_LARGEFILE 0x0
@@ -104,18 +104,18 @@ static bool         log_index = TRUE;
 static BlockNumber _vfdnblocks(File file, Size blcksz);
 static int _vfddumplogtodisk(void);
 
-static long _vfdreplaylogfile(File logfile, bool indexonly);
-static long _vfdreplaysegment(File logfile,bool indexingonly, bool compressed);
+static int64_t _vfdreplaylogfile(File logfile, bool indexonly);
+static int64_t _vfdreplaysegment(File logfile,bool indexingonly, bool compressed);
 
 static File _openlogfile(char* path, bool replay);
 static void _resolvelogdir(void);
 static int _ensurelogdir(void);
 static void _importlegacyfile(const char *srcpath);
 static void _importleftovers(void);
-static bool _parselogfilename(const char *name, long *seq);
+static bool _parselogfilename(const char *name, int64_t *seq);
 static int _cmp_shadowlog(const void *a, const void *b);
 static int _listlogfiles(ShadowLogFile **out_files, int *out_count);
-static void _buildlogpath(char *dst, size_t dstlen, long seq);
+static void _buildlogpath(char *dst, size_t dstlen, int64_t seq);
 static File _opennewlogfile(void);
 static int _prunelogfiles(int keep);
 static void _freeloglist(ShadowLogFile *files);
@@ -132,7 +132,12 @@ _resolvelogdir(void)
         prop = DEFAULT_SHADOWLOG_DIR;
     }
 
+#ifdef _WIN32
+    if (prop[0] == '/' || prop[0] == '\\' ||
+        (prop[0] != '\0' && prop[1] == ':' && (prop[2] == '\\' || prop[2] == '/'))) {
+#else
     if (prop[0] == SEP_CHAR) {
+#endif
         snprintf(log_directory, sizeof(log_directory), "%s", prop);
     } else {
         snprintf(log_directory, sizeof(log_directory), "%s%c%s",
@@ -141,17 +146,17 @@ _resolvelogdir(void)
 }
 
 static void
-_buildlogpath(char *dst, size_t dstlen, long seq)
+_buildlogpath(char *dst, size_t dstlen, int64_t seq)
 {
-    snprintf(dst, dstlen, "%s%c%s%0*ld",
+    snprintf(dst, dstlen, "%s%c%s%0*" PRId64,
              log_directory, SEP_CHAR, SHADOWLOG_PREFIX, SHADOWLOG_DIGITS, seq);
 }
 
 static bool
-_parselogfilename(const char *name, long *seq)
+_parselogfilename(const char *name, int64_t *seq)
 {
     const char *p;
-    long value = 0;
+    int64_t value = 0;
     int digits = 0;
 
     if (strncmp(name, SHADOWLOG_PREFIX, strlen(SHADOWLOG_PREFIX)) != 0) {
@@ -210,7 +215,7 @@ _listlogfiles(ShadowLogFile **out_files, int *out_count)
     }
 
     while ((de = readdir(dir)) != NULL) {
-        long seq;
+        int64_t seq;
         ShadowLogFile *grown;
 
         if (!_parselogfilename(de->d_name, &seq)) {
@@ -705,13 +710,13 @@ vfdclose(SmgrInfo info)
 int
 vfdread(SmgrInfo info, BlockNumber blocknum, char *buffer)
 {
-	long		seekpos;
+	int64_t		seekpos;
 	int		blit = 0;
         File            fd = info->fd;
         int status =  SM_SUCCESS;
 
 
-	seekpos = (long) (BLCKSZ * (blocknum));
+	seekpos = (int64_t) BLCKSZ * (int64_t) blocknum;
 
         if ( fd < 0 ) {
             elog(WARN,"File not valid");
@@ -721,7 +726,7 @@ vfdread(SmgrInfo info, BlockNumber blocknum, char *buffer)
         FilePin(fd, 3);
         Assert(strstr(FileGetName(fd),NameStr(info->relname))!=NULL);
 	if (FileSeek(fd, seekpos, SEEK_SET) != seekpos) {
-            elog(WARN,"bad read seek filename:%s, %ld db:%s,rel:%s,blk no.:%" PRIu64 "",FileGetName(fd),seekpos,NameStr(info->dbname),NameStr(info->relname),blocknum);
+            elog(WARN,"bad read seek filename:%s, %" PRId64 " db:%s,rel:%s,blk no.:%" PRIu64 "",FileGetName(fd),seekpos,NameStr(info->dbname),NameStr(info->relname),blocknum);
             status = SM_FAIL_SEEK;
         } else {
             blit = FileRead(fd, buffer, BLCKSZ);
@@ -729,16 +734,16 @@ vfdread(SmgrInfo info, BlockNumber blocknum, char *buffer)
                 elog(WARN,"bad read %d filename:%s, db:%s,rel:%s,blk no.:%" PRIu64 "",errno,FileGetName(fd),NameStr(info->dbname),NameStr(info->relname),blocknum);
                 status = SM_FAIL_BASE;
             } else if ( blit == 0 ) {
-                long checkpos = FileSeek(fd,0L,SEEK_END);
+                int64_t checkpos = FileSeek(fd, 0, SEEK_END);
                 MemSet(buffer, 0, BLCKSZ);
                 if ( seekpos >= checkpos ) {
                     if ( seekpos > checkpos ) {
-                        elog(WARN,"read past end of file filename: %s, rel: %s %ld %ld",FileGetName(fd), NameStr(info->relname),seekpos,checkpos);
+                        elog(WARN,"read past end of file filename: %s, rel: %s %" PRId64 " %" PRId64,FileGetName(fd), NameStr(info->relname),seekpos,checkpos);
                     }
                     status = SM_FAIL_EOF;
                 } else {
                     if (FileSeek(fd, seekpos, SEEK_SET) != seekpos) {
-                        elog(WARN,"read past end of file filename: %s, rel: %s %ld %ld",FileGetName(fd), NameStr(info->relname),seekpos,checkpos);
+                        elog(WARN,"read past end of file filename: %s, rel: %s %" PRId64 " %" PRId64,FileGetName(fd), NameStr(info->relname),seekpos,checkpos);
                         status = SM_FAIL_SEEK;
                     }
                 }
@@ -761,10 +766,10 @@ int
 vfdwrite(SmgrInfo info, BlockNumber blocknum, char *buffer)
 {
 	int			status;
-	long		seekpos;
+	int64_t		seekpos;
         File            fd = info->fd;
 
-	seekpos = (long) (BLCKSZ * (blocknum));
+	seekpos = (int64_t) BLCKSZ * (int64_t) blocknum;
 
         FilePin(fd, 4);
 	if (FileSeek(fd, seekpos, SEEK_SET) != seekpos) {
@@ -778,8 +783,8 @@ vfdwrite(SmgrInfo info, BlockNumber blocknum, char *buffer)
 
         FileUnpin(fd, 4);
 	/* Writing at/past EOF grows the file; keep nblocks in sync. */
-	if (status == SM_SUCCESS && (long) (blocknum + 1) > info->nblocks)
-		info->nblocks = (long) (blocknum + 1);
+	if (status == SM_SUCCESS && (int64_t) (blocknum + 1) > info->nblocks)
+		info->nblocks = (int64_t) (blocknum + 1);
 	return status;
 }
 
@@ -793,11 +798,11 @@ int
 vfdflush(SmgrInfo info, BlockNumber blocknum, char *buffer)
 {
 	int			status;
-	long		seekpos;
+	int64_t		seekpos;
         File            fd = info->fd;
 
 
-	seekpos = (long) (BLCKSZ * (blocknum));
+	seekpos = (int64_t) BLCKSZ * (int64_t) blocknum;
 
         FilePin(fd, 5);
 	if (FileSeek(fd, seekpos, SEEK_SET) != seekpos) {
@@ -816,8 +821,8 @@ vfdflush(SmgrInfo info, BlockNumber blocknum, char *buffer)
         }
             
         FileUnpin(fd, 5);
-	if (status == SM_SUCCESS && (long) (blocknum + 1) > info->nblocks)
-		info->nblocks = (long) (blocknum + 1);
+	if (status == SM_SUCCESS && (int64_t) (blocknum + 1) > info->nblocks)
+		info->nblocks = (int64_t) (blocknum + 1);
 	return status;
 }
 
@@ -853,7 +858,7 @@ vfdnblocks(SmgrInfo info)
         BlockNumber         count = InvalidBlockNumber;
         FilePin(fd, 6);
 	count = _vfdnblocks(fd, BLCKSZ);
-        info->nblocks = count;
+        info->nblocks = (int64_t) count;
         FileUnpin(fd, 6);
         return SM_SUCCESS;
 }
@@ -887,7 +892,7 @@ vfdsync(SmgrInfo info)
  *		Returns # of blocks or -1 on error.
  */
 int
-vfdtruncate(SmgrInfo info, long nblocks)
+vfdtruncate(SmgrInfo info, int64_t nblocks)
 {
 	BlockNumber			curnblk;
         File        fd = info->fd;
@@ -895,23 +900,23 @@ vfdtruncate(SmgrInfo info, long nblocks)
         FilePin(fd, 7);
         
 	curnblk = _vfdnblocks(fd, BLCKSZ);
-	if (nblocks < 0 || nblocks > curnblk) {
+	if (nblocks < 0 || (uint64_t) nblocks > (uint64_t) curnblk) {
             FileUnpin(fd, 7);
 		return -1;				/* bogus request */
         }
-	if (nblocks == curnblk) {
+	if ((uint64_t) nblocks == (uint64_t) curnblk) {
             
             FileUnpin(fd, 7);
             return SM_SUCCESS;			/* no work */
         }
 
 
-	if (FileTruncate(fd, nblocks * BLCKSZ) < 0) {
+	if (FileTruncate(fd, nblocks * (int64_t) BLCKSZ) < 0) {
                 FileUnpin(fd, 7);
 		return -1;
         }
         
-        FileBaseSync(fd,nblocks * BLCKSZ);
+        FileBaseSync(fd, nblocks * (int64_t) BLCKSZ);
         info->nblocks = nblocks;
 
         FileUnpin(fd, 7);
@@ -957,16 +962,16 @@ vfdabort()
 static BlockNumber
 _vfdnblocks(File file, Size blcksz)
 {
-	long		len;
+	int64_t		len;
 
-	len = FileSeek(file, 0L, SEEK_END);
+	len = FileSeek(file, 0, SEEK_END);
         
 	if (len < 0) {
             perror("FileSeek:");
             return 0;	/* on failure, assume file is empty */
         }
         
-	return (BlockNumber) (len / blcksz);
+	return (BlockNumber) ((uint64_t) len / (uint64_t) blcksz);
 }
 
 
@@ -1136,14 +1141,14 @@ vfdreplaylogs() {
     return SM_SUCCESS;
 }
 
-static long
+static int64_t
 _vfdreplaylogfile(File logfile, bool indexonly) {
     int      count;
-    long read = 0;
-    long total = 0;
-    long end = 0;
-    long id = 0;
-    long pid = 0;
+    int64_t  read = 0;
+    int64_t  total = 0;
+    int64_t  end = 0;
+    int64_t  id = 0;
+    int64_t  pid = 0;
     
     if ( logfile < 0 ) {
         vfd_log("Log File not valid. exiting.");
@@ -1164,26 +1169,26 @@ _vfdreplaylogfile(File logfile, bool indexonly) {
         }
         total += read;
         if ( LogBuffer.LogHeader.header_magic != HEADER_MAGIC ) {
-            vfd_log("VFD Log ID: %ld-%d invalid log file. exiting.",LogBuffer.LogHeader.process,LogBuffer.LogHeader.log_id);
+            vfd_log("VFD Log ID: %" PRId64 "-%" PRId64 " invalid log file. exiting.",LogBuffer.LogHeader.process,LogBuffer.LogHeader.log_id);
             break;
         }
         if ( !LogBuffer.LogHeader.completed ) {
-            vfd_log("VFD Log ID: %ld-%d not completed. exiting.",LogBuffer.LogHeader.process,LogBuffer.LogHeader.log_id);
+            vfd_log("VFD Log ID: %" PRId64 "-%" PRId64 " not completed. exiting.",LogBuffer.LogHeader.process,LogBuffer.LogHeader.log_id);
             break;
         }
         if ( id != 0 && id+1 != LogBuffer.LogHeader.log_id ) {
-            vfd_log("VFD Log ID: %ld-%d out of sequence. exiting.",LogBuffer.LogHeader.process,LogBuffer.LogHeader.log_id);
+            vfd_log("VFD Log ID: %" PRId64 "-%" PRId64 " out of sequence. exiting.",LogBuffer.LogHeader.process,LogBuffer.LogHeader.log_id);
             break;
         } else {
             id =  LogBuffer.LogHeader.log_id;
         }
         pid = LogBuffer.LogHeader.process;
-        vfd_log("VFD Log ID: %ld-%d, complete: %s, segments: %d",LogBuffer.LogHeader.process, 
+        vfd_log("VFD Log ID: %" PRId64 "-%" PRId64 ", complete: %s, segments: %" PRId64,LogBuffer.LogHeader.process, 
             LogBuffer.LogHeader.log_id,
             (LogBuffer.LogHeader.completed) ? "true":"false",LogBuffer.LogHeader.segments);   
         
         for ( count=0;count<LogBuffer.LogHeader.segments;count++) {
-            long add =  _vfdreplaysegment(logfile,indexonly,LogBuffer.LogHeader.compressed);
+            int64_t add =  _vfdreplaysegment(logfile,indexonly,LogBuffer.LogHeader.compressed);
             if ( add < 0 ) {
                 vfd_log("exiting due to invalid segment");
                 break;
@@ -1197,11 +1202,11 @@ _vfdreplaylogfile(File logfile, bool indexonly) {
     return pid;    
 }
 
-static long
+static int64_t
 _vfdreplaysegment(File logfile,bool indexingonly, bool compressed) {
         int count = 0;
-        long ret = 0;
-        long total = 0;
+        int64_t ret = 0;
+        int64_t total = 0;
         File fd = -1;
         Oid crel = 0,cdb = 0;
         char* read_block = scratch_space;
@@ -1217,17 +1222,17 @@ _vfdreplaysegment(File logfile,bool indexingonly, bool compressed) {
         }
         
         if ( SegmentStore.header.segment_magic != SEGMENT_MAGIC ) {
-            vfd_log("VFD Seg ID: %d segment is invalid skipping",SegmentStore.header.seg_id);
+            vfd_log("VFD Seg ID: %" PRId64 " segment is invalid skipping",SegmentStore.header.seg_id);
             return -1;
         }
         
-        vfd_log("VFD Seg ID: %d count: %d",SegmentStore.header.seg_id,SegmentStore.header.count);
+        vfd_log("VFD Seg ID: %" PRId64 " count: %d",SegmentStore.header.seg_id,SegmentStore.header.count);
             
         for (count=0;count<SegmentStore.header.count;count++) {
             SmgrInfo info = &SegmentStore.header.blocks[count];
 
-            vfd_log("replay %s-%s relid:%d dbid:%d block:%d",NameStr(info->relname),
-                NameStr(info->dbname),info->relid,info->dbid,info->nblocks);
+            vfd_log("replay %s-%s relid:%" PRIu64 " dbid:%" PRIu64 " block:%" PRId64,NameStr(info->relname),
+                NameStr(info->dbname),(uint64_t)info->relid,(uint64_t)info->dbid,info->nblocks);
 
             if ( compressed ) {
                 int32  get = BLCKSZ;
@@ -1248,7 +1253,7 @@ _vfdreplaysegment(File logfile,bool indexingonly, bool compressed) {
             
             if ( indexingonly ) {
                 if (info->relkind == RELKIND_INDEX ) {
-                        smgraddrecoveredpage(NameStr(info->dbname),info->dbid,info->relid,info->nblocks);
+                        smgraddrecoveredpage(NameStr(info->dbname),info->dbid,info->relid,(BlockNumber)info->nblocks);
                 }
             } else if ( ret == BLCKSZ ) {
                 total += ret;
@@ -1258,7 +1263,7 @@ _vfdreplaysegment(File logfile,bool indexingonly, bool compressed) {
                         FileUnpin(fd,0);
                         FileClose(fd);
                     }
-                    fd = FileNameOpenFile(path, O_WRONLY | O_LARGEFILE, 0600);
+                    fd = FileNameOpenFile(path, O_WRONLY | O_LARGEFILE | O_BINARY, 0600);
                     if ( fd >= 0 ) {
                         FilePin(fd,0);
                         cdb = info->dbid;
@@ -1268,10 +1273,10 @@ _vfdreplaysegment(File logfile,bool indexingonly, bool compressed) {
                 }
 
                 if ( fd > 0 ) {
-                    FileSeek(fd,info->nblocks * BLCKSZ,SEEK_SET);
+                    FileSeek(fd, info->nblocks * (int64_t) BLCKSZ, SEEK_SET);
                     FileWrite(fd,write_block,BLCKSZ);
                     if (info->relkind == RELKIND_INDEX ) {
-                        smgraddrecoveredpage(NameStr(info->dbname),cdb,crel,info->nblocks);
+                        smgraddrecoveredpage(NameStr(info->dbname),cdb,crel,(BlockNumber)info->nblocks);
                     }
                 } else {
                     vfd_log("%s-%s not opened, no block written",NameStr(info->dbname),NameStr(info->relname));

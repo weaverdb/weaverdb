@@ -177,11 +177,11 @@ _readSortClause()
 
 	token = lsptok(NULL, &length);		/* skip :tleSortGroupRef */
 	token = lsptok(NULL, &length);		/* get tleSortGroupRef */
-	local_node->tleSortGroupRef = strtoul(token, NULL, 10);
+	local_node->tleSortGroupRef = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* skip :sortop */
 	token = lsptok(NULL, &length);		/* get sortop */
-	local_node->sortop = strtoul(token, NULL, 10);
+	local_node->sortop = strtoull(token, NULL, 10);
 
 	return local_node;
 }
@@ -201,11 +201,11 @@ _readGroupClause()
 
 	token = lsptok(NULL, &length);		/* skip :tleSortGroupRef */
 	token = lsptok(NULL, &length);		/* get tleSortGroupRef */
-	local_node->tleSortGroupRef = strtoul(token, NULL, 10);
+	local_node->tleSortGroupRef = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* skip :sortop */
 	token = lsptok(NULL, &length);		/* get sortop */
-	local_node->sortop = strtoul(token, NULL, 10);
+	local_node->sortop = strtoull(token, NULL, 10);
 
 	return local_node;
 }
@@ -329,7 +329,7 @@ _readAppend()
 
 	token = lsptok(NULL, &length);		/* eat :inheritrelid */
 	token = lsptok(NULL, &length);		/* get inheritrelid */
-	local_node->inheritrelid = strtoul(token, NULL, 10);
+	local_node->inheritrelid = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :inheritrtable */
 	local_node->inheritrtable = nodeRead(true); /* now read it */
@@ -431,7 +431,7 @@ _readHashJoin()
 
 	token = lsptok(NULL, &length);		/* eat :hashjoinop */
 	token = lsptok(NULL, &length);		/* get hashjoinop */
-	local_node->hashjoinop = strtoul(token, NULL, 10);
+	local_node->hashjoinop = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :hashdone */
 	token = lsptok(NULL, &length);		/* eat hashdone */
@@ -460,7 +460,7 @@ _getScan(Scan *node)
 
 	token = lsptok(NULL, &length);		/* eat :scanrelid */
 	token = lsptok(NULL, &length);		/* get scanrelid */
-	node->scanrelid = strtoul(token, NULL, 10);
+	node->scanrelid = strtoull(token, NULL, 10);
 }
 
 /* ----------------
@@ -578,7 +578,7 @@ _readNoname()
 
 	token = lsptok(NULL, &length);		/* eat :nonameid */
 	token = lsptok(NULL, &length);		/* get nonameid */
-	local_node->nonameid = atol(token);
+	local_node->nonameid = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :keycount */
 	token = lsptok(NULL, &length);		/* get keycount */
@@ -606,7 +606,7 @@ _readSort()
 
 	token = lsptok(NULL, &length);		/* eat :nonameid */
 	token = lsptok(NULL, &length);		/* get nonameid */
-	local_node->nonameid = atol(token);
+	local_node->nonameid = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :keycount */
 	token = lsptok(NULL, &length);		/* get keycount */
@@ -674,7 +674,7 @@ _readResdom()
 
 	token = lsptok(NULL, &length);		/* eat :restype */
 	token = lsptok(NULL, &length);		/* get restype */
-	local_node->restype = atol(token);
+	local_node->restype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :restypmod */
 	token = lsptok(NULL, &length);		/* get restypmod */
@@ -689,15 +689,15 @@ _readResdom()
 
 	token = lsptok(NULL, &length);		/* eat :reskey */
 	token = lsptok(NULL, &length);		/* get reskey */
-	local_node->reskey = strtoul(token, NULL, 10);
+	local_node->reskey = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :reskeyop */
 	token = lsptok(NULL, &length);		/* get reskeyop */
-	local_node->reskeyop = (Oid) atol(token);
+	local_node->reskeyop = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :ressortgroupref */
 	token = lsptok(NULL, &length);		/* get ressortgroupref */
-	local_node->ressortgroupref = strtoul(token, NULL, 10);
+	local_node->ressortgroupref = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :resjunk */
 	token = lsptok(NULL, &length);		/* get resjunk */
@@ -723,7 +723,7 @@ _readExpr()
 
 	token = lsptok(NULL, &length);		/* eat :typeOid */
 	token = lsptok(NULL, &length);		/* get typeOid */
-	local_node->typeOid = (Oid) atol(token);
+	local_node->typeOid = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :opType */
 	token = lsptok(NULL, &length);		/* get opType */
@@ -812,7 +812,7 @@ _readVar()
 
 	token = lsptok(NULL, &length);		/* eat :varno */
 	token = lsptok(NULL, &length);		/* get varno */
-	local_node->varno = strtoul(token, NULL, 10);
+	local_node->varno = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :varattno */
 	token = lsptok(NULL, &length);		/* get varattno */
@@ -820,7 +820,7 @@ _readVar()
 
 	token = lsptok(NULL, &length);		/* eat :vartype */
 	token = lsptok(NULL, &length);		/* get vartype */
-	local_node->vartype = (Oid) atol(token);
+	local_node->vartype = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :vartypmod */
 	token = lsptok(NULL, &length);		/* get vartypmod */
@@ -828,15 +828,15 @@ _readVar()
 
 	token = lsptok(NULL, &length);		/* eat :varlevelsup */
 	token = lsptok(NULL, &length);		/* get varlevelsup */
-	local_node->varlevelsup = (Oid) atol(token);
+	local_node->varlevelsup = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :varnoold */
 	token = lsptok(NULL, &length);		/* get varnoold */
-	local_node->varnoold = (Oid) atol(token);
+	local_node->varnoold = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :varoattno */
 	token = lsptok(NULL, &length);		/* eat :varoattno */
-	local_node->varoattno = (int) atol(token);
+	local_node->varoattno = (int) strtoll(token, NULL, 10);
 
 	return local_node;
 }
@@ -858,7 +858,7 @@ _readArray()
 
 	token = lsptok(NULL, &length);		/* eat :arrayelemtype */
 	token = lsptok(NULL, &length);		/* get arrayelemtype */
-	local_node->arrayelemtype = strtoul(token, NULL, 10);
+	local_node->arrayelemtype = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :arrayelemlength */
 	token = lsptok(NULL, &length);		/* get arrayelemlength */
@@ -900,7 +900,7 @@ _readArrayRef()
 
 	token = lsptok(NULL, &length);		/* eat :refelemtype */
 	token = lsptok(NULL, &length);		/* get refelemtype */
-	local_node->refelemtype = strtoul(token, NULL, 10);
+	local_node->refelemtype = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :refattrlength */
 	token = lsptok(NULL, &length);		/* get refattrlength */
@@ -946,7 +946,7 @@ _readConst()
 
 	token = lsptok(NULL, &length);		/* get :consttype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->consttype = atol(token);
+	local_node->consttype = strtoll(token, NULL, 10);
 
 
 	token = lsptok(NULL, &length);		/* get :constlen */
@@ -1005,11 +1005,11 @@ _readFunc()
 
 	token = lsptok(NULL, &length);		/* get :funcid */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->funcid = atol(token);
+	local_node->funcid = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :functype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->functype = atol(token);
+	local_node->functype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :funcisindex */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1021,7 +1021,7 @@ _readFunc()
 
 	token = lsptok(NULL, &length);		/* get :funcsize */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->funcsize = atol(token);
+	local_node->funcsize = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :func_fcache */
 	token = lsptok(NULL, &length);		/* get @ */
@@ -1055,15 +1055,15 @@ _readOper()
 
 	token = lsptok(NULL, &length);		/* get :opno */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->opno = atol(token);
+	local_node->opno = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :opid */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->opid = atol(token);
+	local_node->opid = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :opresulttype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->opresulttype = atol(token);
+	local_node->opresulttype = strtoll(token, NULL, 10);
 
 	/*
 	 * NOTE: Alternatively we can call 'replace_opid' which initializes
@@ -1095,7 +1095,7 @@ _readParam()
 
 	token = lsptok(NULL, &length);		/* get :paramid */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->paramid = atol(token);
+	local_node->paramid = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :paramname */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1107,7 +1107,7 @@ _readParam()
 	token = lsptok(NULL, &length);		/* get :paramtype */
 	token = lsptok(NULL, &length);		/* now read it */
 
-	local_node->paramtype = atol(token);
+	local_node->paramtype = strtoll(token, NULL, 10);
 	token = lsptok(NULL, &length);		/* get :param_tlist */
 	local_node->param_tlist = nodeRead(true);	/* now read it */
 
@@ -1135,11 +1135,11 @@ _readAggref()
 
 	token = lsptok(NULL, &length);		/* eat :basetype */
 	token = lsptok(NULL, &length);		/* get basetype */
-	local_node->basetype = (Oid) atol(token);
+	local_node->basetype = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :aggtype */
 	token = lsptok(NULL, &length);		/* get aggtype */
-	local_node->aggtype = (Oid) atol(token);
+	local_node->aggtype = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :target */
 	local_node->target = nodeRead(true);		/* now read it */
@@ -1214,7 +1214,7 @@ _readRelabelType()
 
 	token = lsptok(NULL, &length);		/* eat :resulttype */
 	token = lsptok(NULL, &length);		/* get resulttype */
-	local_node->resulttype = (Oid) atol(token);
+	local_node->resulttype = (Oid) strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :resulttypmod */
 	token = lsptok(NULL, &length);		/* get resulttypmod */
@@ -1255,7 +1255,12 @@ _readEState()
 	token = lsptok(NULL, &length);		/* get @ */
 	token = lsptok(NULL, &length);		/* now read it */
 
-	sscanf(token, "%x", (unsigned int *) &local_node->es_result_relation_info);
+	{
+		uintptr_t	ptr = 0;
+
+		if (sscanf(token, "%" SCNxPTR, &ptr) == 1)
+			local_node->es_result_relation_info = (void *) ptr;
+	}
 
 	return local_node;
 }
@@ -1298,7 +1303,7 @@ _readRelOptInfo()
 
 	token = lsptok(NULL, &length);		/* get :pages */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->pages = atol(token);
+	local_node->pages = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :tuples */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1398,7 +1403,7 @@ _readRangeTblEntry()
 
 	token = lsptok(NULL, &length);		/* eat :relid */
 	token = lsptok(NULL, &length);		/* get :relid */
-	local_node->relid = strtoul(token, NULL, 10);
+	local_node->relid = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :inh */
 	token = lsptok(NULL, &length);		/* get :inh */
@@ -1428,11 +1433,11 @@ _readRowMark()
 
 	token = lsptok(NULL, &length);		/* eat :rti */
 	token = lsptok(NULL, &length);		/* get :rti */
-	local_node->rti = strtoul(token, NULL, 10);
+	local_node->rti = strtoull(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* eat :info */
 	token = lsptok(NULL, &length);		/* get :info */
-	local_node->info = strtoul(token, NULL, 10);
+	local_node->info = strtoull(token, NULL, 10);
 
 	return local_node;
 }
@@ -1454,7 +1459,7 @@ _readPath()
 
 	token = lsptok(NULL, &length);		/* get :pathtype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->pathtype = atol(token);
+	local_node->pathtype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :startup_cost */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1487,7 +1492,7 @@ _readIndexPath()
 
 	token = lsptok(NULL, &length);		/* get :pathtype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->path.pathtype = atol(token);
+	local_node->path.pathtype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :startup_cost */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1537,7 +1542,7 @@ _readTidPath()
 
 	token = lsptok(NULL, &length);		/* get :pathtype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->path.pathtype = atol(token);
+	local_node->path.pathtype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :startup_cost */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1576,7 +1581,7 @@ _readNestPath()
 
 	token = lsptok(NULL, &length);		/* get :pathtype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->path.pathtype = atol(token);
+	local_node->path.pathtype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :startup_cost */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1618,7 +1623,7 @@ _readMergePath()
 
 	token = lsptok(NULL, &length);		/* get :pathtype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->jpath.path.pathtype = atol(token);
+	local_node->jpath.path.pathtype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :startup_cost */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1669,7 +1674,7 @@ _readHashPath()
 
 	token = lsptok(NULL, &length);		/* get :pathtype */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->jpath.path.pathtype = atol(token);
+	local_node->jpath.path.pathtype = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :startup_cost */
 	token = lsptok(NULL, &length);		/* now read it */
@@ -1715,7 +1720,7 @@ _readPathKeyItem()
 	token = lsptok(NULL, &length);		/* get :sortop */
 	token = lsptok(NULL, &length);		/* now read it */
 
-	local_node->sortop = atol(token);
+	local_node->sortop = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :key */
 	local_node->key = nodeRead(true);	/* now read it */
@@ -1746,19 +1751,19 @@ _readRestrictInfo()
 
 	token = lsptok(NULL, &length);		/* get :mergejoinoperator */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->mergejoinoperator = atol(token);
+	local_node->mergejoinoperator = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :left_sortop */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->left_sortop = atol(token);
+	local_node->left_sortop = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :right_sortop */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->right_sortop = atol(token);
+	local_node->right_sortop = strtoll(token, NULL, 10);
 
 	token = lsptok(NULL, &length);		/* get :hashjoinoperator */
 	token = lsptok(NULL, &length);		/* now read it */
-	local_node->hashjoinoperator = atol(token);
+	local_node->hashjoinoperator = strtoll(token, NULL, 10);
 
 	return local_node;
 }

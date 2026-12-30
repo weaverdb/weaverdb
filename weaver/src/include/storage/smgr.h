@@ -42,7 +42,7 @@ PG_EXTERN int	smgrshutdown(void);
 PG_EXTERN SmgrInfo  smgrcreate(int16 which, char *dbname, char *relname, 
 			  Oid dbid, Oid relid);
 PG_EXTERN int	smgrunlink(SmgrInfo info);
-PG_EXTERN long	smgrextend(SmgrInfo info, char *buffer, int count);
+PG_EXTERN int64_t	smgrextend(SmgrInfo info, char *buffer, int count);
 PG_EXTERN SmgrInfo  smgropen(int16 which, char *dbname, char *relname,
 			  Oid dbid, Oid relid);
 PG_EXTERN int	smgrclose(SmgrInfo info);
@@ -53,8 +53,8 @@ PG_EXTERN int smgrwrite(SmgrInfo info, BlockNumber blocknum,
 PG_EXTERN int smgrflush(SmgrInfo info, BlockNumber blocknum,
 		  char *buffer);
 PG_EXTERN int	smgrmarkdirty(SmgrInfo info, BlockNumber blkno);
-PG_EXTERN long	smgrnblocks(SmgrInfo info);
-PG_EXTERN long	smgrtruncate(SmgrInfo info, long nblocks);
+PG_EXTERN int64_t	smgrnblocks(SmgrInfo info);
+PG_EXTERN int64_t	smgrtruncate(SmgrInfo info, int64_t nblocks);
 PG_EXTERN int	smgrsync(SmgrInfo info);
 PG_EXTERN int	smgrcommit(void);
 PG_EXTERN int	smgrabort(void);
@@ -87,7 +87,7 @@ PG_EXTERN int	mmdwrite(SmgrInfo info, BlockNumber blocknum, char *buffer);
 PG_EXTERN int	mmdflush(SmgrInfo info, BlockNumber blocknum, char *buffer);
 PG_EXTERN int	mmdmarkdirty(SmgrInfo info, BlockNumber blkno);
 PG_EXTERN int	mmdnblocks(SmgrInfo info);
-PG_EXTERN int	mmdtruncate(SmgrInfo info, long nblocks);
+PG_EXTERN int	mmdtruncate(SmgrInfo info, int64_t nblocks);
 PG_EXTERN int	mmdsync(SmgrInfo info);
 PG_EXTERN int	mmdcommit(void);
 PG_EXTERN int	mmdabort(void);
@@ -106,7 +106,7 @@ PG_EXTERN int	vfdwrite(SmgrInfo info, BlockNumber blocknum, char *buffer);
 PG_EXTERN int	vfdflush(SmgrInfo info, BlockNumber blocknum, char *buffer);
 PG_EXTERN int	vfdmarkdirty(SmgrInfo info, BlockNumber blkno);
 PG_EXTERN int	vfdnblocks(SmgrInfo info);
-PG_EXTERN int	vfdtruncate(SmgrInfo info, long nblocks);
+PG_EXTERN int	vfdtruncate(SmgrInfo info, int64_t nblocks);
 PG_EXTERN int	vfdsync(SmgrInfo info);
 PG_EXTERN int	vfdcommit(void);
 PG_EXTERN int	vfdabort(void);

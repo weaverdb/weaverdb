@@ -117,7 +117,7 @@ typedef struct RelOptInfo
 
 	/* statistics from weaver_class (only valid if it's a base rel!) */
 	bool		indexed;
-	long		pages;
+	int64_t		pages;
 	double		tuples;
 	Size		ave_tuple_size;
 	Size		max_tuple_size;
@@ -168,7 +168,7 @@ typedef struct IndexOptInfo
 	Oid			indexoid;		/* OID of the index relation */
 
 	/* statistics from weaver_class */
-	long		pages;
+	int64_t		pages;
 	double		tuples;
 
 	/* index descriptor information */

@@ -26,7 +26,7 @@ typedef struct smgrdata {
     bool        unlinked;
     char        relkind;
     
-    long        nblocks;
+    int64_t     nblocks;
         
     Oid         relid;
     Oid         dbid;

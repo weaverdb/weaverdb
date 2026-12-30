@@ -153,7 +153,7 @@ IndirectDateCopyValue(InputOutput* output, Datum value) {
 }
 
 static int
-DirectDateCopyValue(InputOutput* output,long value) {
+DirectDateCopyValue(InputOutput* output, int64 value) {
     return output->transfer(output->userargs, TIMESTAMPOID, &value, 8);
 }
 
@@ -163,7 +163,7 @@ IndirectLongCopyValue(InputOutput* output, Datum value) {
 }
 
 static int
-DirectLongCopyValue(InputOutput* output,long value) {
+DirectLongCopyValue(InputOutput* output, int64 value) {
     return output->transfer(output->userargs, INT8OID, &value, 8);
 }
 
@@ -217,15 +217,15 @@ TransferInteger(InputOutput *output, Form_weaver_attribute desc, Datum value)
 
     if (output->varType == INT2OID) {
         if (wide < SHRT_MIN || wide > SHRT_MAX)
-            coded_elog(ERROR, 107, "integer value %ld is out of range for int2", (long) wide);
+            coded_elog(ERROR, 107, "integer value %" PRId64 " is out of range for int2", wide);
         return DirectShortCopyValue(output, Int32GetDatum((int32) (int16) wide));
     }
     if (output->varType == INT4OID) {
         if (wide < (int64) INT_MIN || wide > (int64) INT_MAX)
-            coded_elog(ERROR, 107, "integer value %ld is out of range for int4", (long) wide);
+            coded_elog(ERROR, 107, "integer value %" PRId64 " is out of range for int4", wide);
         return DirectIntCopyValue(output, Int32GetDatum((int32) wide));
     }
-    return DirectLongCopyValue(output, (long) wide);
+    return DirectLongCopyValue(output, wide);
 }
 
 bool

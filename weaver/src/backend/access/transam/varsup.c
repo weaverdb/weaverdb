@@ -569,7 +569,7 @@ SetTransactionLowWaterMark(TransactionId lowwater)
 	}
 	
 	area->lowwater = lowwater;
-	elog(DEBUG,"recording transaction low water mark for db %lu at %llu",dbid,lowwater);
+	elog(DEBUG,"recording transaction low water mark for db %" PRIu64 " at %" PRIu64,(uint64_t)dbid,(uint64_t)lowwater);
 
 		
 /*	UnlockRelation(VariableRelation,ExclusiveLock);    */
@@ -705,9 +705,9 @@ ExtendLogForReservedXid(TransactionId xid)
 {
 	Relation	logRelation;
 	BlockNumber	blockNumber;
-	long		nblocks;
+	int64_t		nblocks;
 	int		count;
-	long		grown;
+	int64_t		grown;
 	union {
 		double		align;
 		char		data[BLCKSZ];
@@ -726,16 +726,16 @@ ExtendLogForReservedXid(TransactionId xid)
 
 	blockNumber = TransComputeBlockNumber(logRelation, xid);
 	nblocks = smgrnblocks(logRelation->rd_smgr);
-	if (nblocks >= 0 && (long) blockNumber >= nblocks)
+	if (nblocks >= 0 && (int64_t) blockNumber >= nblocks)
 	{
 		MemSet(zero.data, 0, BLCKSZ);
-		count = (int) ((long) blockNumber + 1 - nblocks);
+		count = (int) ((int64_t) blockNumber + 1 - nblocks);
 		grown = smgrextend(logRelation->rd_smgr, zero.data, count);
 		if (grown < 0)
 		{
 			RelationClose(logRelation);
-			elog(ERROR, "cannot extend transaction log to block %lu",
-				(unsigned long) blockNumber);
+			elog(ERROR, "cannot extend transaction log to block %" PRIu64,
+				(uint64_t) blockNumber);
 		}
 		logRelation->rd_nblocks = grown;
 	}

@@ -89,8 +89,8 @@ oidvectorout(Oid *oidArray)
 		if (oidArray[maxnum] != 0)
 			break;
 
-	/* assumes sign, 10 digits, ' ' */
-	rp = result = (char *) palloc((maxnum + 1) * 12 + 1);
+	/* 64-bit signed/unsigned decimal up to 20 digits + sign + space */
+	rp = result = (char *) palloc((maxnum + 1) * 24 + 1);
 	for (num = 0; num <= maxnum; num++)
 	{
         int64 process;
@@ -122,11 +122,7 @@ oidout(Oid o)
 int64
 longin(char *s)
 {
-#ifdef MACOSX
-    int64 send = (int64)atoi(s);
-#else
 	int64 send = (int64)atoll(s);
-#endif
     return send;
 }
 

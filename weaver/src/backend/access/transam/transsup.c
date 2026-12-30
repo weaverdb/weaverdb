@@ -117,9 +117,9 @@ TransComputeBlockNumber(Relation relation,		/* relation to test */
 						TransactionId transactionId)
 {
 	BlockNumber		compublock = InvalidBlockNumber;
-        unsigned long		itemsPerBlock = 0;
-	unsigned long 		blocksToRemove = 0;
-	unsigned long		absoluteBlocks = 0;
+	uint64_t		itemsPerBlock = 0;
+	uint64_t		blocksToRemove = 0;
+	uint64_t		absoluteBlocks = 0;
 
 	/* ----------------
 	 *	we calculate the block number of our transaction
@@ -144,18 +144,18 @@ TransComputeBlockNumber(Relation relation,		/* relation to test */
 	 *	-mer 5/24/92
 	 * ----------------
 	 */
-	 blocksToRemove = (unsigned long)(ShmemVariableCache->xid_low_water_mark / itemsPerBlock);
-	 if ( blocksToRemove < 0 ) elog(FATAL,"negative blocks to remove in weaver_log code: %d",998);
-	 
-	absoluteBlocks = ((unsigned long)((transactionId) / itemsPerBlock));
-	compublock = (absoluteBlocks - blocksToRemove);
-	if ((absoluteBlocks - blocksToRemove) < 0 ) {
-		elog(FATAL,"transaction id %llu block number %lu",(transactionId),compublock);
+	blocksToRemove = (uint64_t) ShmemVariableCache->xid_low_water_mark / itemsPerBlock;
+	absoluteBlocks = (uint64_t) transactionId / itemsPerBlock;
+	if (absoluteBlocks < blocksToRemove) {
+		elog(FATAL, "transaction id %" PRIu64 " block underflow (%" PRIu64 " < %" PRIu64 ")",
+			 (uint64_t) transactionId, absoluteBlocks, blocksToRemove);
 	}
-	if ( compublock > 8192 ) {
-		elog(WARN,"Transaction Log is very large vacuum all databases soon. transaction id %llu block number %lu",(transactionId),compublock);
-        }
-        return compublock;
+	compublock = (BlockNumber) (absoluteBlocks - blocksToRemove);
+	if (compublock > 8192) {
+		elog(WARN, "Transaction Log is very large vacuum all databases soon. transaction id %" PRIu64 " block number %" PRIu64,
+			 (uint64_t) transactionId, (uint64_t) compublock);
+	}
+	return compublock;
 }
 
 

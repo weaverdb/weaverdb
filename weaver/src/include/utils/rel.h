@@ -109,7 +109,7 @@ typedef struct BufferTrigger {
 typedef struct RelationData
 {
 	SmgrInfo        rd_smgr;		/* open file descriptor */
-        long            rd_nblocks;
+        int64_t         rd_nblocks;
 	uint16		rd_refcnt;		/* reference count */
 	bool		rd_myxactonly;	/* rel uses the local buffer mgr */
 	bool		rd_isnailed;	/* rel is nailed in cache */

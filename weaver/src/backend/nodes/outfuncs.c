@@ -689,7 +689,7 @@ _outFjoin(StringInfo str, Fjoin *node)
 	appendStringInfo(str, " :innerNode ");
 	_outNode(str, node->fj_innerNode);
 
-	appendStringInfo(str, " :results @ 0x%x :alwaysdone",
+	appendStringInfo(str, " :results @ 0x%" PRIxPTR " :alwaysdone",
 					 (uintptr_t) node->fj_results);
 
 	for (i = 0; i < node->fj_nNodes; i++)
@@ -704,8 +704,8 @@ _outExpr(StringInfo str, Expr *node)
 {
 	char	   *opstr = NULL;
 
-	appendStringInfo(str, " EXPR :typeOid %u ",
-					 node->typeOid);
+	appendStringInfo(str, " EXPR :typeOid %" PRIu64 " ",
+					 (uint64_t) node->typeOid);
 
 	switch (node->opType)
 	{
@@ -744,10 +744,10 @@ static void
 _outVar(StringInfo str, Var *node)
 {
 	appendStringInfo(str,
-				" VAR :varno %d :varattno %d :vartype %u :vartypmod %d ",
+				" VAR :varno %d :varattno %d :vartype %" PRIu64 " :vartypmod %d ",
 					 node->varno,
 					 node->varattno,
-					 node->vartype,
+					 (uint64_t) node->vartype,
 					 node->vartypmod);
 
 	appendStringInfo(str, " :varlevelsup %u :varnoold %d :varoattno %d",
@@ -763,8 +763,8 @@ static void
 _outConst(StringInfo str, Const *node)
 {
 	appendStringInfo(str,
-		" CONST :consttype %u :constlen %d :constisnull %s :constvalue ",
-					 node->consttype,
+		" CONST :consttype %" PRIu64 " :constlen %d :constisnull %s :constvalue ",
+					 (uint64_t) node->consttype,
 					 node->constlen,
 					 node->constisnull ? "true" : "false");
 
@@ -785,9 +785,9 @@ _outAggref(StringInfo str, Aggref *node)
 {
 	appendStringInfo(str, " AGGREG :aggname ");
 	_outToken(str, node->aggname);
-	appendStringInfo(str, " :basetype %u :aggtype %u :target ",
-					 node->basetype,
-					 node->aggtype);
+	appendStringInfo(str, " :basetype %" PRIu64 " :aggtype %" PRIu64 " :target ",
+					 (uint64_t) node->basetype,
+					 (uint64_t) node->aggtype);
 	_outNode(str, node->target);
 
 	appendStringInfo(str, " :usenulls %s :aggstar %s :aggdistinct %s ",
@@ -825,8 +825,8 @@ _outRelabelType(StringInfo str, RelabelType *node)
 	appendStringInfo(str, " RELABELTYPE :arg ");
 	_outNode(str, node->arg);
 
-	appendStringInfo(str, " :resulttype %u :resulttypmod %d ",
-					 node->resulttype, node->resulttypmod);
+	appendStringInfo(str, " :resulttype %" PRIu64 " :resulttypmod %d ",
+					 (uint64_t) node->resulttype, node->resulttypmod);
 }
 
 /*
@@ -838,8 +838,8 @@ _outArray(StringInfo str, Array *node)
 	int			i;
 
 	appendStringInfo(str,
-	  " ARRAY :arrayelemtype %u :arrayelemlength %d :arrayelembyval %c ",
-					 node->arrayelemtype,
+	  " ARRAY :arrayelemtype %" PRIu64 " :arrayelemlength %d :arrayelembyval %c ",
+					 (uint64_t) node->arrayelemtype,
 					 node->arrayelemlength,
 					 node->arrayelembyval ? 't' : 'f');
 
@@ -859,8 +859,8 @@ static void
 _outArrayRef(StringInfo str, ArrayRef *node)
 {
 	appendStringInfo(str,
-		" ARRAYREF :refelemtype %u :refattrlength %d :refelemlength %d ",
-					 node->refelemtype,
+		" ARRAYREF :refelemtype %" PRIu64 " :refattrlength %d :refelemlength %d ",
+					 (uint64_t) node->refelemtype,
 					 node->refattrlength,
 					 node->refelemlength);
 
@@ -885,13 +885,13 @@ static void
 _outFunc(StringInfo str, Func *node)
 {
 	appendStringInfo(str,
-		   " FUNC :funcid %u :functype %u :funcisindex %s :funcsize %d ",
-					 node->funcid,
-					 node->functype,
+		   " FUNC :funcid %" PRIu64 " :functype %" PRIu64 " :funcisindex %s :funcsize %d ",
+					 (uint64_t) node->funcid,
+					 (uint64_t) node->functype,
 					 node->funcisindex ? "true" : "false",
 					 node->funcsize);
 
-	appendStringInfo(str, " :func_fcache @ 0x%x :func_tlist ",
+	appendStringInfo(str, " :func_fcache @ 0x%" PRIxPTR " :func_tlist ",
 					 (uintptr_t) node->func_fcache);
 	_outNode(str, node->func_tlist);
 
@@ -906,10 +906,10 @@ static void
 _outOper(StringInfo str, Oper *node)
 {
 	appendStringInfo(str,
-					 " OPER :opno %u :opid %u :opresulttype %u ",
-					 node->opno,
-					 node->opid,
-					 node->opresulttype);
+					 " OPER :opno %" PRIu64 " :opid %" PRIu64 " :opresulttype %" PRIu64 " ",
+					 (uint64_t) node->opno,
+					 (uint64_t) node->opid,
+					 (uint64_t) node->opresulttype);
 }
 
 /*
@@ -922,8 +922,8 @@ _outParam(StringInfo str, Param *node)
 					 node->paramkind,
 					 node->paramid);
 	_outToken(str, node->paramname);
-	appendStringInfo(str, " :paramtype %u :param_tlist ",
-					 node->paramtype);
+	appendStringInfo(str, " :paramtype %" PRIu64 " :param_tlist ",
+					 (uint64_t) node->paramtype);
 	_outNode(str, node->param_tlist);
 }
 
@@ -942,7 +942,7 @@ _outEState(StringInfo str, EState *node)
 					 node->es_direction);
 	_outNode(str, node->es_range_table);
 
-	appendStringInfo(str, " :result_relation_info @ 0x%x ",
+	appendStringInfo(str, " :result_relation_info @ 0x%" PRIxPTR " ",
 					 (uintptr_t) (node->es_result_relation_info));
 }
 
@@ -957,7 +957,7 @@ _outRelOptInfo(StringInfo str, RelOptInfo *node)
 	_outIntList(str, node->relids);
 
 	appendStringInfo(str,
-					 " :rows %.0f :width %d :indexed %s :pages %ld :tuples %.0f :targetlist ",
+					 " :rows %.0f :width %d :indexed %s :pages %" PRId64 " :tuples %.0f :targetlist ",
 					 node->rows,
 					 node->width,
 					 node->indexed ? "true" : "false",
@@ -988,8 +988,8 @@ _outRelOptInfo(StringInfo str, RelOptInfo *node)
 static void
 _outIndexOptInfo(StringInfo str, IndexOptInfo *node)
 {
-	appendStringInfo(str, " INDEXOPTINFO :indexoid %u :pages %ld :tuples %g ",
-					 node->indexoid,
+	appendStringInfo(str, " INDEXOPTINFO :indexoid %" PRIu64 " :pages %" PRId64 " :tuples %g ",
+					 (uint64_t) node->indexoid,
 					 node->pages,
 					 node->tuples);
 }
@@ -1265,14 +1265,14 @@ static void
 _outStream(StringInfo str, Stream *node)
 {
 	appendStringInfo(str,
-					 " STREAM :pathptr @ 0x%x :cinfo @ 0x%x :clausetype %d :upstream @ 0x%x ",
+					 " STREAM :pathptr @ 0x%" PRIxPTR " :cinfo @ 0x%" PRIxPTR " :clausetype %" PRIdPTR " :upstream @ 0x%" PRIxPTR " ",
 					 (uintptr_t) node->pathptr,
 					 (uintptr_t) node->cinfo,
-					 (uintptr_t) node->clausetype,
+					 (intptr_t) node->clausetype,
 					 (uintptr_t) node->upstream);
 
 	appendStringInfo(str,
-		   " :downstream @ 0x%x :groupup %d :groupcost %f :groupsel %f ",
+		   " :downstream @ 0x%" PRIxPTR " :groupup %d :groupcost %f :groupsel %f ",
 					 (uintptr_t) node->downstream,
 					 node->groupup,
 					 node->groupcost,

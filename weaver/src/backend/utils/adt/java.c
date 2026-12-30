@@ -292,7 +292,7 @@ BuildArgBlockFromDatums(JavaFunction def, int nargs, Datum *args, char **outBloc
             case INT8OID:
                 *(int *)(buf + pos) = INV_TAG_INT8; pos += 4;
                 *(int *)(buf + pos) = 8; pos += 4;
-                *(long *)(buf + pos) = *(long *)DatumGetPointer(args[i]); pos += 8;
+                memcpy(buf + pos, DatumGetPointer(args[i]), 8); pos += 8;
                 break;
             case FLOAT8OID:
                 *(int *)(buf + pos) = INV_TAG_FLOAT8; pos += 4;
@@ -324,7 +324,7 @@ BuildArgBlockFromDatums(JavaFunction def, int nargs, Datum *args, char **outBloc
                 }
                 break;
             default:
-                elog(ERROR, "java argument type %lu is not supported on the FFM path", (unsigned long) argtype);
+                elog(ERROR, "java argument type %" PRIu64 " is not supported on the FFM path", (uint64_t) argtype);
         }
         count++;
     }
@@ -510,15 +510,15 @@ InspectWrittenResultSize(const char *buf, int bufSize)
     int num = *(int*)buf;
     if (num <= 0) return 4;
 
-    long off = 4;
-    long totalNeeded = 4;
+    int64_t off = 4;
+    int64_t totalNeeded = 4;
 
     for (int i = 0; i < num && off + 8 <= bufSize; i++) {
         off += 4;
         int vlen = *(int*)(buf + off); off += 4;
         if (vlen < 0)
             return -1;
-        totalNeeded = off + (long) vlen;
+        totalNeeded = off + (int64_t) vlen;
 
         if (totalNeeded > bufSize) {
             /* Java probably wanted to write more */
@@ -547,7 +547,7 @@ ResultLooksLikeError(const char *buf, int bufSize)
 static Datum
 ParseInvokerResultToDatum(const char *buf, int bufLen, Oid returnType, bool *isNull)
 {
-    long offset;
+    int64_t offset;
     int tag;
     int vlen;
 
@@ -573,7 +573,7 @@ ParseInvokerResultToDatum(const char *buf, int bufLen, Oid returnType, bool *isN
     if (vlen < 0)
         elog(ERROR, "Java function returned a malformed result length (%d)", vlen);
 
-    if (tag != INV_TAG_NULL && tag != INV_TAG_ERROR && offset + (long) vlen > bufLen)
+    if (tag != INV_TAG_NULL && tag != INV_TAG_ERROR && offset + (int64_t) vlen > bufLen)
         elog(ERROR, "Java function returned a truncated result");
 
     switch (tag) {
@@ -637,7 +637,7 @@ ParseInvokerResultToDatum(const char *buf, int bufLen, Oid returnType, bool *isN
                 *isNull = true;
             return PointerGetDatum(NULL);
         default:
-            elog(ERROR, "Java function returned unsupported result tag %d (sql type %lu)", tag, (unsigned long) returnType);
+            elog(ERROR, "Java function returned unsupported result tag %d (sql type %" PRIu64 ")", tag, (uint64_t) returnType);
     }
 
     return PointerGetDatum(NULL);
@@ -704,8 +704,13 @@ ActiveJavaVM(void)
 
 	if (jvm != NULL)
 		return jvm;
+#ifdef _WIN32
+	if (weaver_win32_get_created_java_vms((void **) vms, 1, &n) == JNI_OK && n > 0)
+		return vms[0];
+#else
 	if (JNI_GetCreatedJavaVMs(vms, 1, &n) == JNI_OK && n > 0)
 		return vms[0];
+#endif
 	return NULL;
 }
 
@@ -1346,19 +1351,19 @@ Oid GetJavaReturnType(JavaFunction function) {
 }
 
 void FormJavaFunctionSig(char* buffer, int buflen, const char *name, int nargs, Oid * types) {
-        char                 args[128];
-        const char*           argformat = "%ld,";
+        char                 args[256];
+        const char*           argformat = "%" PRIu64 ",";
 
         int x;
         char*   insert = args;
 
-        memset(args, '\0', 128);
+        memset(args, '\0', sizeof(args));
 
         for (x=0;x<nargs;x++) {
-            sprintf(insert, argformat, types[x]);
+            sprintf(insert, argformat, (uint64_t) types[x]);
             insert = strchr(insert, '\0');
         }
-        if (*(--insert) == ',') *insert = '\0';
+        if (insert > args && *(--insert) == ',') *insert = '\0';
 
         snprintf(buffer, buflen, "%s(%s)", name, args);
 }

@@ -123,7 +123,7 @@ GetScanValue(IndexScanDesc scan)
 static void
 ShowMemoryUsage(HnswScanOpaque so)
 {
-	elog(INFO, "memory: %zu KB, tuples: " INT64_FORMAT, MemoryContextMemAllocated(so->tmpCtx, false) / 1024, so->tuples);
+	elog(INFO, "memory: %" PRIu64 " KB, tuples: %" PRId64, (uint64_t) (MemoryContextMemAllocated(so->tmpCtx, false) / 1024), (int64_t) so->tuples);
 }
 #endif
 

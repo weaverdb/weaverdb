@@ -70,7 +70,7 @@ struct BufFile
 	 * file. Position as seen by user of BufFile is (curFile, curOffset +
 	 * pos).
 	 */
-	int			curOffset;		/* offset part of current pos */
+	int64_t		curOffset;		/* offset part of current pos */
 	int			pos;			/* next read/write position in buffer */
 	int			nbytes;			/* total # of valid bytes in buffer */
 	char		buffer[BLCKSZ];
