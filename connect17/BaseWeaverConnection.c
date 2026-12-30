@@ -179,7 +179,7 @@ JNIEXPORT void JNICALL Java_org_weaverdb_base_BaseWeaverConnection_disposeConnec
 	if ( (*env)->ExceptionOccurred(env) ) (*env)->ExceptionClear(env);
         
         if (connid != 0L) {
-            DestroyWeaverConnection((ConnMgr)connid); 
+            DestroyWeaverConnection((ConnMgr) (intptr_t) connid); 
         }
 }
 

@@ -278,11 +278,13 @@ public final class NativeLoader {
         }
 
         Path cache;
+        Path enginePath;
+        Path jniPath = null;
         try {
             cache = cacheDirectory(nativeVersion(), platform);
-            extractLibrary(engineResource, cache.resolve(mappedName("weaver")));
+            enginePath = extractLibrary(engineResource, cache.resolve(mappedName("weaver")));
             if (jni) {
-                extractLibrary(jniResource, cache.resolve(jniFileName(jniLibrary)));
+                jniPath = extractLibrary(jniResource, cache.resolve(jniFileName(jniLibrary)));
             }
         } catch (IOException e) {
             UnsatisfiedLinkError error = new UnsatisfiedLinkError(
@@ -291,37 +293,94 @@ public final class NativeLoader {
             error.initCause(e);
             throw error;
         }
-        return tryLoadFromDirectory(cache, jni, jniLibrary, "classifier");
+        return tryLoadPaths(enginePath, jni ? jniPath : null, "classifier");
     }
 
-    private static void extractLibrary(String resource, Path dest) throws IOException {
+    private static boolean tryLoadPaths(Path engine, Path jniLib, String source) {
+        if (!Files.isRegularFile(engine)) {
+            return false;
+        }
+        boolean jni = jniLib != null;
+        if (jni && !Files.isRegularFile(jniLib)) {
+            return false;
+        }
+        loadAbsolute(engine);
+        loadedEnginePath = engine.toAbsolutePath().normalize().toString();
+        if (jni) {
+            loadAbsolute(jniLib);
+            loadedJniPath = jniLib.toAbsolutePath().normalize().toString();
+        }
+        loadSource = source;
+        markLoaded(jni);
+        return true;
+    }
+
+    private static Path extractLibrary(String resource, Path dest) throws IOException {
         Path dir = dest.getParent();
         Files.createDirectories(dir);
         Path lockFile = dir.resolve(".extract.lock");
         try (FileChannel channel = FileChannel.open(lockFile,
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 FileLock lock = lockWithRetry(channel)) {
-            if (alreadyExtracted(resource, dest)) {
-                return;
-            }
-            Path tmp = dir.resolve(dest.getFileName().toString() + ".tmp."
-                    + ProcessHandle.current().pid() + "." + Thread.currentThread().getId());
-            try (InputStream in = openResource(resource)) {
-                if (in == null) {
-                    throw new IOException("missing classpath resource /" + resource);
-                }
-                try (OutputStream out = Files.newOutputStream(tmp,
-                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
-                    in.transferTo(out);
-                }
-            }
             try {
-                Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+                if (alreadyExtracted(resource, dest)) {
+                    return dest;
+                }
+                Path tmp = dir.resolve(dest.getFileName().toString() + ".tmp."
+                        + ProcessHandle.current().pid() + "." + Thread.currentThread().getId());
+                String hash;
+                try (InputStream in = openResource(resource)) {
+                    if (in == null) {
+                        throw new IOException("missing classpath resource /" + resource);
+                    }
+                    MessageDigest digest = sha256Digest();
+                    try (DigestInputStream din = new DigestInputStream(in, digest);
+                            OutputStream out = Files.newOutputStream(tmp,
+                                    StandardOpenOption.CREATE,
+                                    StandardOpenOption.TRUNCATE_EXISTING,
+                                    StandardOpenOption.WRITE)) {
+                        din.transferTo(out);
+                    }
+                    hash = HexFormat.of().formatHex(digest.digest());
+                }
+                try {
+                    moveReplace(tmp, dest);
+                    return dest;
+                } catch (java.nio.file.AccessDeniedException locked) {
+                    /*
+                     * On Windows, a DLL mapped by another running JVM cannot be
+                     * overwritten in place. Place this distinct build under a
+                     * content-addressed subdirectory keeping the exact filename.
+                     */
+                    Path versionedDir = dir.resolve(hash.substring(0, 16));
+                    Files.createDirectories(versionedDir);
+                    Path versionedDest = versionedDir.resolve(dest.getFileName());
+                    if (Files.isRegularFile(versionedDest) && hash.equals(sha256(versionedDest))) {
+                        Files.deleteIfExists(tmp);
+                        return versionedDest;
+                    }
+                    moveReplace(tmp, versionedDest);
+                    return versionedDest;
+                }
+            } finally {
+                cleanupTempFiles(dir, dest.getFileName().toString());
             }
-        } finally {
-            cleanupTempFiles(dir, dest.getFileName().toString());
+        }
+    }
+
+    private static void moveReplace(Path src, Path dest) throws IOException {
+        try {
+            Files.move(src, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(src, dest, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static MessageDigest sha256Digest() throws IOException {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException("SHA-256 not available", e);
         }
     }
 

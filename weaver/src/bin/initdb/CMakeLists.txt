@@ -3,7 +3,7 @@ get_property(INSTL_EXE_OPTS GLOBAL PROPERTY INSTALL_EXE_OPTS)
 
 if (WIN32)
     add_executable(initdb initdb.c)
-    target_link_libraries(initdb PRIVATE Threads::Threads)
+    target_link_options(initdb PRIVATE -static-libgcc)
 else()
     add_custom_command(
         OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/initdb

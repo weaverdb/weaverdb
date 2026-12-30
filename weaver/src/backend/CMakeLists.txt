@@ -84,16 +84,16 @@ if (APPLE)
 elseif (WIN32)
     target_link_libraries(weaver PRIVATE
         -Wl,--whole-archive weaver_engine -Wl,--no-whole-archive
-        JNI::JVM ws2_32)
+        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+        ws2_32)
 else()
     target_link_libraries(weaver PRIVATE
         -Wl,--whole-archive weaver_engine -Wl,--no-whole-archive
         JNI::JVM)
 endif()
 
-target_link_libraries(weaver PUBLIC Threads::Threads)
 if (NOT WIN32)
-    target_link_libraries(weaver PUBLIC m)
+    target_link_libraries(weaver PUBLIC Threads::Threads m)
 endif()
 
 # Export maps differ by object format: Mach-O uses -exported_symbols_list with
@@ -106,8 +106,7 @@ if (APPLE)
 elseif (WIN32)
     target_link_options(weaver PRIVATE
         -fvisibility=hidden
-        -static-libgcc
-        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+        -static-libgcc)
     set_target_properties(weaver PROPERTIES
         PREFIX ""
         OUTPUT_NAME "weaver"
@@ -132,8 +131,11 @@ add_executable(weaverdb
 )
 
 if (WIN32)
-    target_link_libraries(weaverdb PRIVATE weaver_engine Threads::Threads JNI::JVM ws2_32)
-    target_link_options(weaverdb PRIVATE -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    target_link_libraries(weaverdb PRIVATE
+        weaver_engine
+        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+        ws2_32)
+    target_link_options(weaverdb PRIVATE -static-libgcc)
 else()
     target_link_libraries(weaverdb PRIVATE weaver_engine Threads::Threads m JNI::JVM)
 endif()

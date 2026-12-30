@@ -194,7 +194,8 @@ public final class NativeLoadCases {
                 String name = entries.nextElement().getName();
                 Assertions.assertFalse(name.startsWith("org/weaverdb/natives/"),
                         jarPath + " must stay Java-only, found " + name);
-                Assertions.assertFalse(name.endsWith(".so") || name.endsWith(".dylib"),
+                Assertions.assertFalse(
+                        name.endsWith(".so") || name.endsWith(".dylib") || name.endsWith(".dll"),
                         jarPath + " must stay Java-only, found " + name);
             }
         }

@@ -4,7 +4,11 @@ add_library(weaver_jni SHARED
 	WeaverValueExtractor.c
 )
 
-target_link_libraries(weaver_jni PRIVATE weaver Threads::Threads)
+if (WIN32)
+    target_link_libraries(weaver_jni PRIVATE weaver -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+else()
+    target_link_libraries(weaver_jni PRIVATE weaver Threads::Threads)
+endif()
 target_compile_definitions(weaver_jni PRIVATE WEAVER_JAVA LIB_EXTERN=extern)
 target_include_directories(weaver_jni PRIVATE ${JNI_INCLUDE_DIRS})
 
@@ -21,8 +25,7 @@ if (APPLE)
 elseif (WIN32)
     target_link_options(weaver_jni PRIVATE
         -fvisibility=hidden
-        -static-libgcc
-        -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+        -static-libgcc)
     set_target_properties(weaver_jni PROPERTIES
         PREFIX ""
         OUTPUT_NAME "weaver_jni"

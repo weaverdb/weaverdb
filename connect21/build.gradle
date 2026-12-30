@@ -50,8 +50,8 @@ tasks.named('test', Test) {
         systemProperty 'weaver.test.connect17.classes', connect17.sourceSets.main.output.classesDirs.asPath
         systemProperty 'weaver.test.connect17.resources', connect17.sourceSets.main.output.resourcesDir.absolutePath
         systemProperty 'weaver.test.child.classpath', connect17.sourceSets.test.output.classesDirs.asPath
-        def osName = System.getProperty('os.name').toLowerCase()
-        def osArch = System.getProperty('os.arch')
+        def osName = System.getProperty('os.name', '').toLowerCase(Locale.ROOT)
+        def osArch = System.getProperty('os.arch', '').toLowerCase(Locale.ROOT)
         def platform = osName.contains('linux')
                 ? (osArch in ['aarch64', 'arm64'] ? 'linux-aarch64' : 'linux-x86_64')
                 : osName.contains('windows')
