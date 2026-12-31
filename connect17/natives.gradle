@@ -1,3 +1,6 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 // Native library packaging for the connect17 (org.weaverdb:weaverdb) artifact.
 //
 // The main weaver-<version>.jar stays Java-only. Native libraries ship only in
@@ -54,41 +57,73 @@ def stagingDirProperty = findProperty('weaver.natives.dir')
 def stagingDir = stagingDirProperty
         ? rootProject.file(stagingDirProperty.toString())
         : rootProject.file('natives-staging')
+def localNativeLibDir = rootProject.file('build_test/weaver/lib')
+
+def configuredStagedPlatforms = []
+if (stagingDir.isDirectory()) {
+    stagingDir.eachDir { dir ->
+        if (weaverNativePlatforms.contains(dir.name)) {
+            configuredStagedPlatforms << dir.name
+        }
+    }
+    configuredStagedPlatforms.sort()
+}
+
+def activeNativePlatforms = []
+if (!configuredStagedPlatforms.isEmpty()) {
+    activeNativePlatforms.addAll(configuredStagedPlatforms)
+} else {
+    try {
+        activeNativePlatforms << detectWeaverNativePlatform()
+    } catch (GradleException ignored) {
+        // Unsupported host OS/arch: stageNatives will fail if native packaging runs.
+    }
+}
+
+project.ext.stagedNativePlatforms = activeNativePlatforms
+
+def projectVersionProvider = providers.provider { project.version.toString() }
+def detectPlatform = ext.detectWeaverNativePlatform
+def libNamesFor = ext.weaverNativeLibNames
+def supportedPlatforms = weaverNativePlatforms
 
 tasks.register('stageNatives') {
     group = 'build'
     description = 'Copy native libraries into generated resources for classifier jars'
-    dependsOn rootProject.tasks.named('buildNative')
-    inputs.dir(rootProject.file('build_test/weaver/lib')).optional()
-    if (stagingDir.isDirectory()) {
+    if (configuredStagedPlatforms.isEmpty()) {
+        dependsOn rootProject.tasks.named('buildNative')
+        inputs.files(rootProject.fileTree(dir: localNativeLibDir, includes: ['libweaver.*', 'libweaver_jni.*']))
+    } else {
         inputs.dir(stagingDir)
     }
+    inputs.property('weaverVersion', projectVersionProvider)
+    inputs.property('stagedPlatforms', configuredStagedPlatforms)
     outputs.dir(generatedNativesDir)
 
     doLast {
         def outRoot = generatedNativesDir.get().asFile
-        project.delete(outRoot)
+        outRoot.deleteDir()
         outRoot.mkdirs()
 
         def versionFile = new File(outRoot, 'org/weaverdb/natives/VERSION')
         versionFile.parentFile.mkdirs()
-        versionFile.text = project.version.toString() + '\n'
+        versionFile.text = projectVersionProvider.get() + '\n'
 
         def stagedPlatforms = []
         if (stagingDir.isDirectory()) {
             stagingDir.eachDir { dir ->
-                if (weaverNativePlatforms.contains(dir.name)) {
+                if (supportedPlatforms.contains(dir.name)) {
                     stagedPlatforms << dir.name
                 }
             }
+            stagedPlatforms.sort()
         }
 
         if (stagedPlatforms.isEmpty()) {
-            def platform = detectWeaverNativePlatform()
-            def libDir = rootProject.file('build_test/weaver/lib')
-            def names = weaverNativeLibNames(platform)
+            def platform = detectPlatform()
+            def names = libNamesFor(platform)
             names.each { name ->
-                def src = new File(libDir, name)
+                def src = new File(localNativeLibDir, name)
                 if (!src.isFile()) {
                     throw new GradleException("Missing native library ${src}. Build natives first.")
                 }
@@ -96,16 +131,17 @@ tasks.register('stageNatives') {
             def dest = new File(outRoot, "org/weaverdb/natives/${platform}")
             dest.mkdirs()
             names.each { name ->
-                project.copy {
-                    from new File(libDir, name)
-                    into dest
-                }
+                Files.copy(
+                        new File(localNativeLibDir, name).toPath(),
+                        new File(dest, name).toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                )
             }
             stagedPlatforms << platform
         } else {
             stagedPlatforms.each { platform ->
                 def srcDir = new File(stagingDir, platform)
-                def names = weaverNativeLibNames(platform)
+                def names = libNamesFor(platform)
                 names.each { name ->
                     def src = new File(srcDir, name)
                     if (!src.isFile()) {
@@ -115,15 +151,15 @@ tasks.register('stageNatives') {
                 def dest = new File(outRoot, "org/weaverdb/natives/${platform}")
                 dest.mkdirs()
                 names.each { name ->
-                    project.copy {
-                        from new File(srcDir, name)
-                        into dest
-                    }
+                    Files.copy(
+                            new File(srcDir, name).toPath(),
+                            new File(dest, name).toPath(),
+                            StandardCopyOption.REPLACE_EXISTING
+                    )
                 }
             }
         }
 
-        project.ext.stagedNativePlatforms = stagedPlatforms
         logger.lifecycle("Staged WeaverDB natives for ${stagedPlatforms}")
     }
 }
@@ -138,7 +174,7 @@ tasks.named('jar', Jar).configure {
     exclude 'org/weaverdb/natives/VERSION'
 }
 
-def classifierTasks = []
+def classifierTasksByPlatform = [:]
 weaverNativePlatforms.each { platform ->
     def taskName = "nativesJar_${platform.replace('-', '_')}"
     def classifierTask = tasks.register(taskName, Jar) {
@@ -158,13 +194,13 @@ weaverNativePlatforms.each { platform ->
             platformDir.isDirectory()
         }
     }
-    classifierTasks << classifierTask
+    classifierTasksByPlatform[platform] = classifierTask
 }
 
 tasks.register('nativesJars') {
     group = 'build'
     description = 'Build per-platform native classifier jars for every staged platform'
-    dependsOn classifierTasks
+    dependsOn classifierTasksByPlatform.values()
 }
 
 tasks.named('assemble').configure {
@@ -174,9 +210,9 @@ tasks.named('assemble').configure {
 afterEvaluate {
     publishing {
         publications {
-            maven(MavenPublication) {
-                classifierTasks.each { provider ->
-                    artifact provider
+            named('maven', MavenPublication) {
+                activeNativePlatforms.each { platform ->
+                    artifact classifierTasksByPlatform[platform]
                 }
             }
         }
